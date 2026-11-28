@@ -5,16 +5,13 @@ export interface PendingRoll {
   characterId: number;
   characterName: string;
   type: 'characteristic' | 'skill' | 'attack';
-  label: string;
+  displayLabel: string;
   targetNumber: number;
-  unnatural?: number;
+  // Exact key the bot's /test or /attack command expects
+  skillKey?: string;
   weaponName?: string;
   weaponCategory?: 'Melee' | 'Ranged';
   damageFormula?: string;
-  strengthBonus?: number;
-  pen?: number | null;
-  damageType?: string | null;
-  qualities?: string[];
 }
 
 interface DiscordChannel {
@@ -24,17 +21,18 @@ interface DiscordChannel {
   guildName: string;
 }
 
-interface RollResult {
+interface BotCommandSummary {
+  title?: string;
+  description?: string;
+  fields?: { name: string; value: string }[];
+}
+
+interface RollResponse {
+  ok: boolean;
   channelId: string;
   channelName: string;
-  roll: number;
-  target: number;
-  success: boolean;
-  dos: number;
-  dof: number;
-  hitLocation: string | null;
-  damageTotal: number | null;
-  damageDetail: string | null;
+  command: 'test' | 'attack';
+  summary?: BotCommandSummary | null;
 }
 
 interface Props {
@@ -49,6 +47,17 @@ interface Props {
 
 const QUICK_MODS = [-30, -20, -10, 0, 10, 20, 30];
 
+const RANGE_OPTIONS = [
+  { label: 'Standard (+0)', value: '' },
+  { label: 'Point Blank (+30)', value: '30' },
+  { label: 'Short Range (+10)', value: '10' },
+  { label: 'Long Range (-10)', value: '-10' },
+  { label: 'Extreme Range (-30)', value: '-30' },
+];
+
+const RANGED_ACTIONS = ['Half Aim', 'Full Aim', 'Semi-Auto', 'Full Auto', 'Called Shot'];
+const MELEE_ACTIONS = ['Half Aim', 'Full Aim', 'All-Out Attack', 'Charge', 'Called Shot', 'Swift Attack', 'Lightning Attack'];
+
 export default function SendRollModal({ roll, onClose, toast }: Props) {
   const [channels, setChannels] = useState<DiscordChannel[]>([]);
   const [defaultChannelId, setDefaultChannelId] = useState<string | null>(null);
@@ -58,10 +67,13 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
   // Empty string = use server default channel. Non-empty = one-time override for this roll only.
   const [overrideChannelId, setOverrideChannelId] = useState<string>('');
   const [modifier, setModifier] = useState<number>(0);
-  const [notes, setNotes] = useState<string>('');
+  const [range, setRange] = useState<string>('');
+  const [selectedActions, setSelectedActions] = useState<string[]>([]);
+  const [loa, setLoa] = useState<boolean>(false);
+  const [customLabel, setCustomLabel] = useState<string>('');
   const [rolling, setRolling] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<RollResult | null>(null);
+  const [result, setResult] = useState<RollResponse | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -86,13 +98,19 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
 
   const defaultChannelObj = channels.find(c => c.id === defaultChannelId) || null;
   const effectiveChannelId = overrideChannelId || defaultChannelId || '';
-  const effectiveTarget = roll.targetNumber + modifier;
   const multipleGuilds = new Set(channels.map(c => c.guildId)).size > 1;
+  const actionList = roll.weaponCategory === 'Melee' ? MELEE_ACTIONS : RANGED_ACTIONS;
 
   const formatChannelLabel = (ch: DiscordChannel) =>
     multipleGuilds ? `#${ch.name} (${ch.guildName})` : `#${ch.name}`;
 
-  const handleRoll = async () => {
+  const toggleAction = (act: string) => {
+    setSelectedActions(prev =>
+      prev.includes(act) ? prev.filter(a => a !== act) : [...prev, act]
+    );
+  };
+
+  const handleSend = async () => {
     if (!effectiveChannelId) {
       setError('Select a Discord channel first (no default channel is configured yet).');
       return;
@@ -109,27 +127,22 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
           // Only pass channelId if the player chose a one-time override; otherwise server uses default
           channelId: overrideChannelId || undefined,
           type: roll.type,
-          label: roll.label,
-          targetNumber: roll.targetNumber,
+          skill: roll.skillKey,
+          weapon: roll.weaponName,
+          range: roll.type === 'attack' && roll.weaponCategory === 'Ranged' && range ? range : undefined,
+          action: roll.type === 'attack' && selectedActions.length > 0 ? selectedActions.join(', ') : undefined,
+          label: roll.type !== 'attack' && customLabel.trim() ? customLabel.trim() : undefined,
           modifier,
-          unnatural: roll.unnatural || 0,
-          weaponName: roll.weaponName,
-          weaponCategory: roll.weaponCategory,
-          damageFormula: roll.damageFormula,
-          strengthBonus: roll.strengthBonus,
-          pen: roll.pen,
-          damageType: roll.damageType,
-          qualities: roll.qualities,
-          notes: notes.trim() || undefined,
+          loa,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || 'Failed to send roll to Discord');
+        setError(data.error || 'Bot rejected the command');
         return;
       }
-      setResult(data as RollResult);
-      toast?.success(`Sent ${roll.label} roll to #${data.channelName}`);
+      setResult(data as RollResponse);
+      toast?.success(`Sent /${data.command} to #${data.channelName}`);
     } catch {
       setError('Network error reaching server.');
     } finally {
@@ -139,11 +152,11 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
 
   return (
     <EditModal
-      title={roll.type === 'attack' ? `⚔️ Attack — ${roll.weaponName || roll.label}` : `🎲 Roll — ${roll.label}`}
+      title={roll.type === 'attack' ? `⚔️ /attack — ${roll.weaponName}` : `🎲 /test — ${roll.displayLabel}`}
       onClose={onClose}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
-        {/* Target Summary */}
+        {/* Command Preview */}
         <div style={{
           display: 'flex',
           justifyContent: 'space-between',
@@ -155,71 +168,99 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
         }}>
           <div>
             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-              {roll.characterName} · {roll.label}
+              {roll.characterName} · Bot {roll.type === 'attack' ? '/attack' : '/test'}
+            </div>
+            <div style={{ fontSize: '0.82rem', color: 'var(--text-primary)', fontWeight: 600, marginTop: 2 }}>
+              {roll.type === 'attack' ? roll.weaponName : roll.displayLabel}
             </div>
             {roll.type === 'attack' && roll.damageFormula && (
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                Dmg: <strong>{roll.damageFormula}</strong>
-                {roll.weaponCategory === 'Melee' && roll.strengthBonus ? ` + ${roll.strengthBonus} (SB)` : ''}
-                {roll.damageType ? ` ${roll.damageType}` : ''}
-                {roll.pen !== null && roll.pen !== undefined ? ` · Pen ${roll.pen}` : ''}
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                Bot handles qualities, mods, ammo, fatigue &amp; Fate Point buttons
               </div>
             )}
           </div>
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Target</div>
-            <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--theme-color)', lineHeight: 1.1 }}>
-              {effectiveTarget}
-            </div>
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-              {roll.targetNumber} {modifier >= 0 ? `+ ${modifier}` : `- ${Math.abs(modifier)}`}
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Base</div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--theme-color)', lineHeight: 1.1 }}>
+              {roll.targetNumber}
             </div>
           </div>
         </div>
 
-        {/* Result Card (shown after rolling) */}
+        {/* Confirmation banner after bot posts to Discord */}
         {result && (
           <div style={{
-            padding: 'var(--space-md)',
+            padding: 'var(--space-sm) var(--space-md)',
             borderRadius: 'var(--radius-md)',
-            background: result.success ? 'rgba(74, 222, 128, 0.1)' : 'rgba(255, 107, 107, 0.1)',
-            border: `1px solid ${result.success ? 'rgba(74, 222, 128, 0.45)' : 'rgba(255, 107, 107, 0.45)'}`,
+            background: 'rgba(74, 222, 128, 0.1)',
+            border: '1px solid rgba(74, 222, 128, 0.45)',
             display: 'flex',
             flexDirection: 'column',
-            gap: '6px',
+            gap: '4px',
           }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{
-                fontWeight: 800,
-                fontSize: '1.05rem',
-                color: result.success ? 'var(--color-success, #4ade80)' : 'var(--color-danger, #ff6b6b)',
-              }}>
-                {result.success ? `✓ SUCCESS (${result.dos} DoS)` : `✕ FAILURE (${result.dof} DoF)`}
-              </span>
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
-                Posted to <strong>#{result.channelName}</strong>
-              </span>
+            <div style={{ fontWeight: 700, fontSize: '0.9rem', color: 'var(--color-success, #4ade80)' }}>
+              ✓ Bot rolled in #{result.channelName}
             </div>
-            <div style={{ fontSize: '0.9rem', color: 'var(--text-primary)' }}>
-              Rolled <strong>{result.roll}</strong> vs Target <strong>{result.target}</strong>
-            </div>
-            {result.success && result.hitLocation && (
-              <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                Hit Location: <strong style={{ color: 'var(--text-primary)' }}>{result.hitLocation}</strong>
+            {result.summary?.title && (
+              <div style={{ fontSize: '0.82rem', color: 'var(--text-primary)', fontWeight: 600 }}>
+                {result.summary.title}
               </div>
             )}
-            {result.success && result.damageDetail && (
-              <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                Damage: <strong style={{ color: 'var(--color-warning, #fbbf24)' }}>{result.damageDetail.replace(/\*\*/g, '')}</strong>
+            {result.summary?.description && (
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', whiteSpace: 'pre-line' }}>
+                {result.summary.description.replace(/\*\*/g, '')}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Attack-only controls: Range & Combat Actions */}
+        {roll.type === 'attack' && roll.weaponCategory === 'Ranged' && (
+          <div>
+            <label htmlFor="attack-range-select" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: 4 }}>
+              Range
+            </label>
+            <select
+              id="attack-range-select"
+              className="input"
+              value={range}
+              onChange={e => setRange(e.target.value)}
+            >
+              {RANGE_OPTIONS.map(r => (
+                <option key={r.label} value={r.value}>{r.label}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {roll.type === 'attack' && (
+          <div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>
+              Combat Actions
+            </div>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              {actionList.map(act => {
+                const active = selectedActions.includes(act);
+                return (
+                  <button
+                    key={act}
+                    type="button"
+                    className={`btn ${active ? 'btn--primary' : ''}`}
+                    style={{ padding: '4px 9px', fontSize: '0.74rem' }}
+                    onClick={() => toggleAction(act)}
+                  >
+                    {act}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
         {/* Modifier Controls */}
         <div>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>
-            Modifier
+            Misc Modifier
           </div>
           <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginBottom: '8px' }}>
             {QUICK_MODS.map(m => (
@@ -243,6 +284,34 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
             aria-label="Custom modifier"
           />
         </div>
+
+        {/* Law of Averages + Optional Label */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: 'var(--text-primary)', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={loa}
+              onChange={e => setLoa(e.target.checked)}
+            />
+            Law of Averages (forces roll to 50)
+          </label>
+        </div>
+
+        {roll.type !== 'attack' && (
+          <div>
+            <label htmlFor="roll-label-input" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: 4 }}>
+              Label Override (optional)
+            </label>
+            <input
+              id="roll-label-input"
+              className="input"
+              value={customLabel}
+              onChange={e => setCustomLabel(e.target.value)}
+              placeholder="Leave blank for standard bot label"
+              maxLength={140}
+            />
+          </div>
+        )}
 
         {/* Discord Channel Selector (Default + One-Time Override) */}
         <div>
@@ -312,21 +381,6 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
           )}
         </div>
 
-        {/* Optional Notes */}
-        <div>
-          <label htmlFor="roll-notes-input" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: 4 }}>
-            Note (optional)
-          </label>
-          <input
-            id="roll-notes-input"
-            className="input"
-            value={notes}
-            onChange={e => setNotes(e.target.value)}
-            placeholder="e.g. Half Aim, Point Blank, All-Out Attack..."
-            maxLength={200}
-          />
-        </div>
-
         {error && (
           <div style={{
             fontSize: '0.8rem',
@@ -349,9 +403,9 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
             className="btn btn--primary"
             style={{ flex: 1 }}
             disabled={rolling || !botOnline || !effectiveChannelId}
-            onClick={handleRoll}
+            onClick={handleSend}
           >
-            {rolling ? 'Rolling...' : result ? '🎲 Roll Again' : '🎲 Roll & Send to Discord'}
+            {rolling ? 'Sending to Bot...' : result ? '🎲 Roll Again in Discord' : '🎲 Send Roll to Bot'}
           </button>
         </div>
       </div>

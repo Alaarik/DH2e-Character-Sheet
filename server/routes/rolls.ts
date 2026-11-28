@@ -62,7 +62,7 @@ router.put('/default-channel', requireAdmin, (req: Request, res: Response) => {
   res.json({ ok: true, defaultChannelId: val });
 });
 
-// POST /api/rolls — Execute a roll and send it to Discord via the bot
+// POST /api/rolls — Dispatch a /test or /attack command to the Discord bot
 // Accepts optional `channelId` as a ONE-TIME override for this roll (never mutates defaultChannelId)
 router.post('/', async (req: Request, res: Response) => {
   const user = req.user!;
@@ -70,18 +70,17 @@ router.post('/', async (req: Request, res: Response) => {
     characterId,
     channelId,
     type,
+    skill,
     label,
-    targetNumber,
+    weapon,
+    range,
+    action,
+    talent,
+    quality,
+    mod,
+    ammo,
     modifier,
-    unnatural,
-    weaponName,
-    weaponCategory,
-    damageFormula,
-    strengthBonus,
-    pen,
-    damageType,
-    qualities,
-    notes,
+    loa,
   } = req.body;
 
   const targetChannelId = (channelId || '').trim() || getDefaultRollChannelId();
@@ -94,9 +93,9 @@ router.post('/', async (req: Request, res: Response) => {
   const charId = parseInt(String(characterId), 10);
   const canAccessAll = isGmOrAdmin(user.role);
   const character = (canAccessAll
-    ? db.prepare(`SELECT id, name, portrait_url, discord_user_id FROM characters WHERE id = ?`).get(charId)
-    : db.prepare(`SELECT id, name, portrait_url, discord_user_id FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, user.discord_id)) as
-    | { id: number; name: string; portrait_url: string | null; discord_user_id: string }
+    ? db.prepare(`SELECT id, name, discord_user_id FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id, name, discord_user_id FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, user.discord_id)) as
+    | { id: number; name: string; discord_user_id: string }
     | undefined;
 
   if (!character) {
@@ -111,22 +110,21 @@ router.post('/', async (req: Request, res: Response) => {
       body: JSON.stringify({
         channelId: targetChannelId,
         discordUserId: user.discord_id,
+        ownerDiscordId: character.discord_user_id,
         username: user.username,
         characterName: character.name,
-        portraitUrl: character.portrait_url,
         type,
-        label,
-        targetNumber: Number(targetNumber),
-        modifier: Number(modifier || 0),
-        unnatural: Number(unnatural || 0),
-        weaponName,
-        weaponCategory,
-        damageFormula,
-        strengthBonus: Number(strengthBonus || 0),
-        pen: pen !== undefined ? pen : null,
-        damageType: damageType || null,
-        qualities: Array.isArray(qualities) ? qualities : [],
-        notes: notes || undefined,
+        skill: skill || undefined,
+        label: label || undefined,
+        weapon: weapon || undefined,
+        range: range || undefined,
+        action: action || undefined,
+        talent: talent || undefined,
+        quality: quality || undefined,
+        mod: mod || undefined,
+        ammo: ammo || undefined,
+        modifier: modifier !== undefined && modifier !== null ? Number(modifier) : 0,
+        loa: Boolean(loa),
       }),
     });
 
