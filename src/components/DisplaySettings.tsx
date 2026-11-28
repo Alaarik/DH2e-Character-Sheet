@@ -47,6 +47,18 @@ export default function DisplaySettings({ onClose }: Props) {
     localStorage.setItem('ds-display-prefs', JSON.stringify(next));
   };
 
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await fetch('/auth/logout', { method: 'POST', credentials: 'include' });
+    } catch {
+      // Ignore network errors and reload to clear client state
+    }
+    window.location.href = '/';
+  };
+
   return createPortal(
     <div className="disp-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
       <div className="disp-panel">
@@ -90,13 +102,31 @@ export default function DisplaySettings({ onClose }: Props) {
         </div>
 
         {/* Scanlines */}
-        <div className="disp-section" style={{ marginBottom: 0 }}>
+        <div className="disp-section">
           <div className="disp-section__label">CRT SCANLINES</div>
           <button
             className={`disp-toggle${prefs.scanlines ? ' disp-toggle--on' : ''}`}
             onClick={() => update({ scanlines: !prefs.scanlines })}
           >
             {prefs.scanlines ? '● ENABLED' : '○ DISABLED'}
+          </button>
+        </div>
+
+        {/* Session / Log Out */}
+        <div className="disp-section" style={{ marginBottom: 0, paddingTop: '12px', borderTop: '1px solid rgba(51, 255, 51, 0.2)' }}>
+          <div className="disp-section__label">VOX-LINK SESSION</div>
+          <button
+            className="disp-toggle"
+            disabled={loggingOut}
+            onClick={handleLogout}
+            style={{
+              width: '100%',
+              color: '#fca5a5',
+              borderColor: 'rgba(239, 68, 68, 0.55)',
+              background: 'rgba(239, 68, 68, 0.14)',
+            }}
+          >
+            {loggingOut ? 'DISCONNECTING...' : '⏻ LOG OUT'}
           </button>
         </div>
       </div>
