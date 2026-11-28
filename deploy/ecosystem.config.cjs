@@ -27,7 +27,7 @@ module.exports = {
     {
       name: 'dh2e-bot',
       cwd: BOT_DIR,
-      script: 'index.js',
+      script: 'dist/index.js',
       env: {
         NODE_ENV: 'production',
         SHEET_DB_PATH: SHARED_DB,
