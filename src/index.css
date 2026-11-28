@@ -14,22 +14,25 @@
 
   /* ── Text ── */
   --text-primary: #e0d6c8; /* Parchment white */
-  --text-secondary: #a39b8b; /* Aged text */
-  --text-muted: #6b6355;
-  --text-link: #c5a059; /* Brass/Gold */
+  --text-secondary: #b5ad9e; /* Aged text (higher contrast) */
+  --text-muted: #9a9284;
+  --text-link: #d4b068; /* Brass/Gold */
 
   /* ── Borders ── */
-  --border-default: rgba(197, 160, 89, 0.2); /* Faint brass */
-  --border-hover: rgba(197, 160, 89, 0.5); /* Glowing brass */
-  --border-focus: rgba(139, 0, 0, 0.6); /* Inquisition Crimson */
+  --border-default: rgba(197, 160, 89, 0.22); /* Faint brass */
+  --border-hover: rgba(197, 160, 89, 0.55); /* Glowing brass */
+  --border-focus: rgba(255, 107, 107, 0.65); /* Bright Crimson Focus */
 
-  /* ── Accent Colors ── */
-  --color-blue: #3b82f6;
-  --color-purple: #8b5cf6;
-  --color-red: #8b0000; /* Deep Crimson */
-  --color-amber: #c5a059; /* Brass / Gold */
-  --color-green: #166534; /* Dark verdant */
-  --color-cyan: #0891b2;
+  /* ── Accent Colors (High-Contrast on Dark CRT) ── */
+  --color-blue: #60a5fa;
+  --color-purple: #a78bfa;
+  --color-red: #ff6b6b; /* High-contrast Crimson/Coral */
+  --color-danger: #ff6b6b;
+  --color-amber: #fbbf24; /* Bright Brass / Gold */
+  --color-warning: #fbbf24;
+  --color-green: #4ade80; /* Crisp Phosphor Green */
+  --color-success: #4ade80;
+  --color-cyan: #22d3ee;
 
   /* ── Tab Colors ── */
   --tab-stats: var(--color-amber);
@@ -38,7 +41,7 @@
   --tab-powers: var(--color-purple);
 
   /* ── Dynamic Theme (set via JS from character.theme_color) ── */
-  --theme-color: #8b0000; /* Default to Crimson */
+  --theme-color: #c5a059; /* Default to Brass/Gold */
   --theme-glow: color-mix(in srgb, var(--theme-color) 40%, transparent);
   --theme-subtle: color-mix(in srgb, var(--theme-color) 15%, transparent);
 

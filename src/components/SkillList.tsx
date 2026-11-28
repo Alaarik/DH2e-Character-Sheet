@@ -6,6 +6,7 @@ interface Props {
   skills: Skill[];
   characteristics: Characteristic[];
   onUpdateSkills: (newSkills: Skill[]) => void;
+  onRoll?: (skill: Skill) => void;
 }
 
 export const BASE_SKILLS = [
@@ -42,7 +43,7 @@ const ADVANCE_LEVELS = [
   { label: 'Veteran (+30)', type: 'plus_30' }
 ];
 
-export default function SkillList({ skills, characteristics, onUpdateSkills }: Props) {
+export default function SkillList({ skills, characteristics, onUpdateSkills, onRoll }: Props) {
   const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
   const [isNew, setIsNew] = useState(false);
 
@@ -210,6 +211,29 @@ export default function SkillList({ skills, characteristics, onUpdateSkills }: P
               </span>
               <span className="skill-row__char">{skill.characteristic}</span>
               <span className="skill-row__value" style={{ opacity: skill.trained ? 1 : 0.5 }}>{skill.total}</span>
+              {onRoll && (
+                <button
+                  type="button"
+                  title={`Roll ${skill.name} to Discord`}
+                  onClick={e => {
+                    e.stopPropagation();
+                    onRoll(skill);
+                  }}
+                  style={{
+                    marginLeft: 8,
+                    background: 'rgba(197, 160, 89, 0.14)',
+                    border: '1px solid rgba(197, 160, 89, 0.35)',
+                    borderRadius: 4,
+                    padding: '2px 6px',
+                    fontSize: '0.75rem',
+                    lineHeight: 1.2,
+                    cursor: 'pointer',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  🎲
+                </button>
+              )}
             </div>
           ))}
 

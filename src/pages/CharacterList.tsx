@@ -48,6 +48,10 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
   const [preassignRole, setPreassignRole] = useState<UserRole>('gm');
   const [transferCharId, setTransferCharId] = useState('');
   const [transferTargetId, setTransferTargetId] = useState('');
+  const [rollChannels, setRollChannels] = useState<{ id: string; name: string; guildId: string; guildName: string }[]>([]);
+  const [defaultRollChannelId, setDefaultRollChannelId] = useState<string>('');
+  const [botOnline, setBotOnline] = useState<boolean>(false);
+  const [savingDefaultChannel, setSavingDefaultChannel] = useState<boolean>(false);
 
   const setChargen = (val: boolean) => {
     setShowChargen(val);
@@ -62,9 +66,10 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
     if (!isAdmin) return;
     setLoadingUsers(true);
     try {
-      const [usersRes, charsRes] = await Promise.all([
+      const [usersRes, charsRes, channelsRes] = await Promise.all([
         fetch('/api/admin/users', { credentials: 'include' }),
         fetch('/api/characters?scope=all', { credentials: 'include' }),
+        fetch('/api/rolls/channels', { credentials: 'include' }),
       ]);
       if (usersRes.ok) {
         const data = await usersRes.json();
@@ -75,6 +80,12 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
       if (charsRes.ok) {
         const cData = await charsRes.json();
         setAdminChars(Array.isArray(cData) ? cData : []);
+      }
+      if (channelsRes.ok) {
+        const chData = await channelsRes.json();
+        setRollChannels(Array.isArray(chData.channels) ? chData.channels : []);
+        setDefaultRollChannelId(chData.defaultChannelId || '');
+        setBotOnline(Boolean(chData.botOnline));
       }
     } catch {
       toastError('Network error loading users');
@@ -133,6 +144,29 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
       }
     } catch {
       toast.error('Network error assigning role');
+    }
+  };
+
+  const handleSaveDefaultChannel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingDefaultChannel(true);
+    try {
+      const res = await fetch('/api/rolls/default-channel', {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channelId: defaultRollChannelId || null }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        toast.success(defaultRollChannelId ? 'Default Discord roll channel updated' : 'Default Discord roll channel cleared');
+      } else {
+        toast.error(data.error || 'Failed to save default channel');
+      }
+    } catch {
+      toast.error('Network error saving default channel');
+    } finally {
+      setSavingDefaultChannel(false);
     }
   };
 
@@ -342,6 +376,55 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
       {isAdmin && showAdminModal && (
         <EditModal title="⚙ Admin — Manage GM & User Roles" onClose={() => setShowAdminModal(false)}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
+            {/* Default Discord Roll Channel */}
+            <form onSubmit={handleSaveDefaultChannel} style={{
+              padding: 'var(--space-sm)',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--bg-secondary)',
+              border: '1px solid var(--border-color)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>🎲 Default Discord Roll Channel</div>
+                <span style={{
+                  fontSize: '0.68rem',
+                  fontWeight: 700,
+                  color: botOnline ? 'var(--color-success, #4ade80)' : 'var(--color-danger, #ff6b6b)',
+                }}>
+                  {botOnline ? '● Bot Online' : '● Bot Offline'}
+                </span>
+              </div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                All web-sheet rolls post here by default. Players can still pick another channel as a one-time override for individual rolls.
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                <select
+                  className="input"
+                  value={defaultRollChannelId}
+                  onChange={e => setDefaultRollChannelId(e.target.value)}
+                  style={{ flex: 1, minWidth: 180 }}
+                  disabled={!botOnline && rollChannels.length === 0}
+                >
+                  <option value="">— No Default Channel —</option>
+                  {rollChannels.map(ch => (
+                    <option key={ch.id} value={ch.id}>
+                      #{ch.name} ({ch.guildName})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="btn btn--primary"
+                  style={{ padding: '6px 12px' }}
+                  disabled={savingDefaultChannel}
+                >
+                  {savingDefaultChannel ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+            </form>
+
             {/* Pre-assign by Discord ID */}
             <form onSubmit={handlePreassign} style={{
               padding: 'var(--space-sm)',

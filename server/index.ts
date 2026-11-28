@@ -16,6 +16,7 @@ import chargenRoutes from './routes/chargen.js';
 import gearRoutes from './routes/gear.js';
 import botRoutes from './routes/bot.js';
 import adminRoutes from './routes/admin.js';
+import rollRoutes from './routes/rolls.js';
 
 // Initialize
 dotenv.config();
@@ -51,6 +52,7 @@ app.use('/api/chargen', chargenRoutes);
 app.use('/api/gear', gearRoutes);
 app.use('/api/bot', botRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/rolls', rollRoutes);
 
 // Health check
 app.get('/api/health', (_req, res) => {

@@ -20,6 +20,7 @@ module.exports = {
         NODE_ENV: 'production',
         PORT: '3001',
         DB_PATH: SHARED_DB,
+        BOT_INTERNAL_URL: 'http://127.0.0.1:3002',
       },
       max_memory_restart: '400M',
       restart_delay: 3000,
@@ -31,6 +32,7 @@ module.exports = {
       env: {
         NODE_ENV: 'production',
         SHEET_DB_PATH: SHARED_DB,
+        BOT_INTERNAL_PORT: '3002',
       },
       max_memory_restart: '350M',
       restart_delay: 3000,

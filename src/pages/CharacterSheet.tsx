@@ -12,6 +12,7 @@ import ArmorTab from '../components/ArmorTab';
 import InventoryTab from '../components/InventoryTab';
 import AdvancementTab from '../components/AdvancementTab';
 import FeaturesTab from '../components/FeaturesTab';
+import SendRollModal, { PendingRoll } from '../components/SendRollModal';
 
 
 type Tab = 'stats' | 'skills' | 'combat' | 'armor' | 'features' | 'powers' | 'inventory' | 'advancement';
@@ -66,6 +67,27 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
   });
   const [editingInsanity, setEditingInsanity] = useState(false);
   const [insanityState, setInsanityState] = useState<{ base: number, tests: number[] }>({ base: 0, tests: [] });
+  const [pendingRoll, setPendingRoll] = useState<PendingRoll | null>(null);
+
+  const parseWeaponQualities = (raw?: string | null): string[] => {
+    if (!raw) return [];
+    try {
+      let parsed: unknown = JSON.parse(raw);
+      while (typeof parsed === 'string') {
+        try {
+          const next = JSON.parse(parsed);
+          if (next === parsed) break;
+          parsed = next;
+        } catch {
+          break;
+        }
+      }
+      if (Array.isArray(parsed)) return parsed.map(String);
+      return [raw];
+    } catch {
+      return [raw];
+    }
+  };
 
   // Fetch weapon templates
   // Removed fetchWeaponTemplates because weapons are now added via Gear tab
@@ -355,7 +377,20 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
         {activeTab === 'stats' && (
           <div className="stats-layout">
             <div style={{ flex: 1, minWidth: 0, width: '100%' }}>
-              <StatGrid characteristics={character.characteristics} onEdit={handleEditStat} />
+              <StatGrid
+                characteristics={character.characteristics}
+                onEdit={handleEditStat}
+                onRoll={(c) =>
+                  setPendingRoll({
+                    characterId: character.id,
+                    characterName: character.name,
+                    type: 'characteristic',
+                    label: `${CHAR_FULL_NAMES[c.abbrev] || c.abbrev} (${c.abbrev})`,
+                    targetNumber: c.total,
+                    unnatural: c.unnatural,
+                  })
+                }
+              />
             </div>
             <div className="resource-row resource-row--side">
               <div className="resource-item" onClick={() => { setEditField('wounds'); setEditValue(String(character.wounds || 0)); }}>
@@ -448,6 +483,17 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
           <SkillList 
             skills={character.skills} 
             characteristics={character.characteristics}
+            onRoll={(skill) => {
+              const linkedChar = character.characteristics.find(c => c.abbrev === skill.characteristic);
+              setPendingRoll({
+                characterId: character.id,
+                characterName: character.name,
+                type: 'skill',
+                label: `${skill.name} (${skill.characteristic})`,
+                targetNumber: skill.total,
+                unnatural: linkedChar?.unnatural || 0,
+              });
+            }}
             onUpdateSkills={async (newSkills) => {
               try {
                 await update({ skills: newSkills });
@@ -493,6 +539,26 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                     key={w.id} 
                     weapon={w} 
                     onClick={() => setEditingWeapon(w)} 
+                    onRollAttack={() => {
+                      const isMelee = w.category === 'Melee';
+                      const attackStat = character.characteristics.find(c => c.abbrev === (isMelee ? 'WS' : 'BS'));
+                      const strStat = character.characteristics.find(c => c.abbrev === 'S');
+                      setPendingRoll({
+                        characterId: character.id,
+                        characterName: character.name,
+                        type: 'attack',
+                        label: `${isMelee ? 'Weapon Skill (WS)' : 'Ballistic Skill (BS)'} — ${w.display_name}`,
+                        targetNumber: attackStat?.total || 0,
+                        unnatural: attackStat?.unnatural || 0,
+                        weaponName: w.display_name,
+                        weaponCategory: isMelee ? 'Melee' : 'Ranged',
+                        damageFormula: w.damage || undefined,
+                        strengthBonus: strStat?.bonus || 0,
+                        pen: w.pen,
+                        damageType: w.type,
+                        qualities: parseWeaponQualities(w.qualities),
+                      });
+                    }}
                     onToggleEquip={async () => {
                       const updatedWeapons = character.weapons.map(cw => 
                         cw.id === w.id ? { ...cw, is_equipped: !cw.is_equipped } : cw
@@ -1368,6 +1434,15 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
             <button className="btn" style={{ width: '100%' }} onClick={() => setEquippingWeaponCategory(null)}>Close</button>
           </div>
         </EditModal>
+      )}
+
+      {/* Discord Roll Modal */}
+      {pendingRoll && (
+        <SendRollModal
+          roll={pendingRoll}
+          onClose={() => setPendingRoll(null)}
+          toast={toast}
+        />
       )}
     </>
   );

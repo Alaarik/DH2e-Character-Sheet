@@ -4,9 +4,10 @@ interface Props {
   weapon: Weapon;
   onClick?: () => void;
   onToggleEquip?: () => void;
+  onRollAttack?: () => void;
 }
 
-export default function WeaponCard({ weapon, onClick, onToggleEquip }: Props) {
+export default function WeaponCard({ weapon, onClick, onToggleEquip, onRollAttack }: Props) {
   let qualities: string[] = [];
   if (weapon.qualities) {
     try {
@@ -45,6 +46,17 @@ export default function WeaponCard({ weapon, onClick, onToggleEquip }: Props) {
             <span style={{ marginLeft: '8px', color: 'var(--text-secondary)', fontSize: '0.8rem', fontWeight: 'normal' }}>[{weapon.quality}]</span>
           )}
         </span>
+        {onRollAttack && (
+          <button
+            type="button"
+            className="btn btn--primary"
+            style={{ padding: '2px 8px', fontSize: '0.7rem', marginRight: '6px' }}
+            onClick={(e) => { e.stopPropagation(); onRollAttack(); }}
+            title={`Roll ${weapon.display_name} attack to Discord`}
+          >
+            🎲 Attack
+          </button>
+        )}
         {onToggleEquip && (
           <button 
             className="btn" 
