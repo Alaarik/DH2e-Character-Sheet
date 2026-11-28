@@ -64,6 +64,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   const [rannicksMercyUsed, setRannicksMercyUsed] = useState(false);
   const [rannicksMercyMessage, setRannicksMercyMessage] = useState<string | null>(null);
   const [rannicksMercyLog, setRannicksMercyLog] = useState<{ blockIndex: number; abbrev: string; oldRoll: number; newRoll: number; keptRoll: number } | null>(null);
+  const [rannicksMercyPending, setRannicksMercyPending] = useState<{ blockIndex: number; abbrev: string; oldRoll: number; newRoll: number } | null>(null);
   const [initialRolledBlocks, setInitialRolledBlocks] = useState<Record<string, number>[]>([]);
   const [rollerAppliedStats, setRollerAppliedStats] = useState<Record<string, number> | null>(null);
   const [keptRolledStats, setKeptRolledStats] = useState(false);
@@ -200,6 +201,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     setRannicksMercyUsed(false);
     setRannicksMercyMessage(null);
     setRannicksMercyLog(null);
+    setRannicksMercyPending(null);
     setCharStats({});
     setRolledFate(null);
     setFateManual('');
@@ -1116,6 +1118,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     setRannicksMercyUsed(false);
     setRannicksMercyMessage(null);
     setRannicksMercyLog(null);
+    setRannicksMercyPending(null);
     setRollStep('choose');
     setShowRollModal(true);
   };
@@ -2650,51 +2653,75 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                           borderRadius: 'var(--radius-md)'
                         }}>
                           <p style={{ fontSize: '0.85rem', marginBottom: 'var(--space-sm)', textAlign: 'center', color: 'rgba(220, 180, 50, 0.9)' }}>
-                            <strong>⚜ Rannick's Mercy ⚜</strong>
+                            <strong>⚜ Rannick&apos;s Mercy ⚜</strong>
                           </p>
-                          <p style={{ fontSize: '0.8rem', marginBottom: 'var(--space-sm)', textAlign: 'center', color: 'var(--text-secondary)' }}>
-                            You may re-roll ONE characteristic and keep the better result. Select a characteristic to re-roll:
-                          </p>
-                          <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--space-sm)', flexWrap: 'wrap' }}>
-                            {eligibleStats.map(a => (
-                              <button key={a} className="btn" style={{
-                                borderColor: 'rgba(180, 140, 20, 0.5)',
-                                color: 'rgba(220, 180, 50, 0.9)',
-                              }} onClick={() => {
-                                const plusStats = [selHomeworld?.charPlus1, selHomeworld?.charPlus2].filter(Boolean);
-                                const minusStats = [selHomeworld?.charMinus].filter(Boolean);
-                                const getAbbrev = (fullName: string | undefined) => {
-                                  const match = Object.entries(CHAR_FULL).find(([_, v]) => v === fullName);
-                                  return match ? match[0] : null;
-                                };
-                                const plusAbbrevs = plusStats.map(getAbbrev).filter(Boolean) as string[];
-                                const minusAbbrevs = minusStats.map(getAbbrev).filter(Boolean) as string[];
-                                
-                                let count = 2, keep = 2, keepHigh = true;
-                                if (plusAbbrevs.includes(a)) { count = 3; keepHigh = true; }
-                                else if (minusAbbrevs.includes(a)) { count = 3; keepHigh = false; }
-                                
-                                const rolls = Array.from({ length: count }, () => Math.floor(Math.random() * 10) + 1);
-                                rolls.sort((x, y) => x - y);
-                                let kept = [];
-                                if (keepHigh) kept = rolls.slice(-keep);
-                                else kept = rolls.slice(0, keep);
-                                const newRoll = kept.reduce((sum, val) => sum + val, 0);
-                                
-                                const oldRoll = chosenBlock[a];
-                                const finalRoll = Math.max(oldRoll, newRoll);
-                                
-                                const updatedBlocks = [...statBlocks];
-                                updatedBlocks[chosenBlockIndex] = { ...updatedBlocks[chosenBlockIndex], [a]: finalRoll };
-                                setStatBlocks(updatedBlocks);
-                                setRannicksMercyUsed(true);
-                                setRannicksMercyLog({ blockIndex: chosenBlockIndex, abbrev: a, oldRoll, newRoll, keptRoll: finalRoll });
-                                setRannicksMercyMessage(`⚜ Rannick's Mercy on ${a}: Re-rolled ${newRoll}. ${newRoll > oldRoll ? 'The Emperor provides!' : 'Original roll kept.'}`);
-                              }}>
-                                {a} ({chosenBlock[a]})
-                              </button>
-                            ))}
-                          </div>
+                          {!rannicksMercyPending ? (
+                            <>
+                              <p style={{ fontSize: '0.8rem', marginBottom: 'var(--space-sm)', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                                You may re-roll ONE characteristic and keep whichever result you prefer. Select a characteristic to re-roll:
+                              </p>
+                              <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--space-sm)', flexWrap: 'wrap' }}>
+                                {eligibleStats.map(a => (
+                                  <button key={a} className="btn" style={{
+                                    borderColor: 'rgba(180, 140, 20, 0.5)',
+                                    color: 'rgba(220, 180, 50, 0.9)',
+                                  }} onClick={() => {
+                                    const plusStats = [selHomeworld?.charPlus1, selHomeworld?.charPlus2].filter(Boolean);
+                                    const minusStats = [selHomeworld?.charMinus].filter(Boolean);
+                                    const getAbbrev = (fullName: string | undefined) => {
+                                      const match = Object.entries(CHAR_FULL).find(([_, v]) => v === fullName);
+                                      return match ? match[0] : null;
+                                    };
+                                    const plusAbbrevs = plusStats.map(getAbbrev).filter(Boolean) as string[];
+                                    const minusAbbrevs = minusStats.map(getAbbrev).filter(Boolean) as string[];
+                                    
+                                    let count = 2, keep = 2, keepHigh = true;
+                                    if (plusAbbrevs.includes(a)) { count = 3; keepHigh = true; }
+                                    else if (minusAbbrevs.includes(a)) { count = 3; keepHigh = false; }
+                                    
+                                    const rolls = Array.from({ length: count }, () => Math.floor(Math.random() * 10) + 1);
+                                    rolls.sort((x, y) => x - y);
+                                    const kept = keepHigh ? rolls.slice(-keep) : rolls.slice(0, keep);
+                                    const newRoll = kept.reduce((sum, val) => sum + val, 0);
+                                    const oldRoll = chosenBlock[a];
+
+                                    setRannicksMercyPending({ blockIndex: chosenBlockIndex, abbrev: a, oldRoll, newRoll });
+                                  }}>
+                                    {a} ({chosenBlock[a] + 20})
+                                  </button>
+                                ))}
+                              </div>
+                            </>
+                          ) : (
+                            <div style={{ textAlign: 'center' }}>
+                              <p style={{ fontSize: '0.82rem', marginBottom: 'var(--space-sm)', color: 'var(--text-primary)' }}>
+                                Re-rolled <strong>{rannicksMercyPending.abbrev}</strong>: Original <strong>{rannicksMercyPending.oldRoll + 20}</strong> ({rannicksMercyPending.oldRoll}) vs. New Roll <strong>{rannicksMercyPending.newRoll + 20}</strong> ({rannicksMercyPending.newRoll}). Choose which value to keep:
+                              </p>
+                              <div style={{ display: 'flex', justifyContent: 'center', gap: 'var(--space-sm)', flexWrap: 'wrap' }}>
+                                <button className="btn" style={{ borderColor: 'rgba(180, 140, 20, 0.5)', color: 'rgba(220, 180, 50, 0.95)' }} onClick={() => {
+                                  const { blockIndex, abbrev, oldRoll, newRoll } = rannicksMercyPending;
+                                  setRannicksMercyUsed(true);
+                                  setRannicksMercyLog({ blockIndex, abbrev, oldRoll, newRoll, keptRoll: oldRoll });
+                                  setRannicksMercyMessage(`⚜ Rannick's Mercy on ${abbrev}: Re-rolled ${newRoll} (${newRoll + 20}) — kept original ${oldRoll} (${oldRoll + 20}).`);
+                                  setRannicksMercyPending(null);
+                                }}>
+                                  Keep Original: {rannicksMercyPending.oldRoll + 20} ({rannicksMercyPending.oldRoll})
+                                </button>
+                                <button className="btn btn--primary" onClick={() => {
+                                  const { blockIndex, abbrev, oldRoll, newRoll } = rannicksMercyPending;
+                                  const updatedBlocks = [...statBlocks];
+                                  updatedBlocks[blockIndex] = { ...updatedBlocks[blockIndex], [abbrev]: newRoll };
+                                  setStatBlocks(updatedBlocks);
+                                  setRannicksMercyUsed(true);
+                                  setRannicksMercyLog({ blockIndex, abbrev, oldRoll, newRoll, keptRoll: newRoll });
+                                  setRannicksMercyMessage(`⚜ Rannick's Mercy on ${abbrev}: Re-rolled ${newRoll} (${newRoll + 20}) — kept new roll!`);
+                                  setRannicksMercyPending(null);
+                                }}>
+                                  Keep New Roll: {rannicksMercyPending.newRoll + 20} ({rannicksMercyPending.newRoll})
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
                       {rannicksMercyUsed && (
