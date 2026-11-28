@@ -390,6 +390,28 @@ router.put('/:id', (req: Request, res: Response) => {
     for (const c of characteristics) {
       upsertChar.run(charId, c.abbrev, c.base || 0, c.modifier || 0, c.talent || 0, c.advances || 0, c.total || 0, c.unnatural || 0, c.bonus || 0, c.temp_damage || 0, c.perm_damage || 0);
     }
+
+    // Recalculate stored skill totals from the updated characteristics (unless skills are also being replaced in this request)
+    if (!skills || !Array.isArray(skills)) {
+      const charTotals = new Map<string, number>();
+      for (const c of characteristics) {
+        if (c.abbrev) {
+          charTotals.set(String(c.abbrev).toUpperCase(), Number(c.total) || 0);
+        }
+      }
+      const existingSkills = db.prepare(
+        `SELECT id, characteristic, talent, trained, plus_10, plus_20, plus_30 FROM skills WHERE character_id = ?`
+      ).all(charId) as { id: number; characteristic: string; talent: number; trained: number; plus_10: number; plus_20: number; plus_30: number }[];
+      const updateSkillTotal = db.prepare(`UPDATE skills SET total = ? WHERE id = ?`);
+      for (const s of existingSkills) {
+        const key = String(s.characteristic || '').toUpperCase();
+        if (!charTotals.has(key)) continue;
+        const baseStat = charTotals.get(key)!;
+        const advBonus = s.plus_30 ? 30 : s.plus_20 ? 20 : s.plus_10 ? 10 : s.trained ? 0 : -20;
+        const newTotal = Math.max(0, baseStat + (s.talent || 0) + advBonus);
+        updateSkillTotal.run(newTotal, s.id);
+      }
+    }
   }
 
   // Update skills if provided (replace all)

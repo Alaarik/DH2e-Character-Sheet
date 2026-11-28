@@ -2191,7 +2191,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                           <span className="badge" style={{ fontSize: '0.65rem', opacity: 0.7 }}>Origin: {ea.limitedOrigins}</span>
                         )}
                         {hwAlt && hwAltChosen && ea.name === hwAlt.advanceName && (
-                          <span className="badge" style={{ fontSize: '0.65rem', background: 'var(--theme-color, #8b5cf6)', color: '#fff' }}>Homeworld Alt Path</span>
+                          <span className="badge" style={{ fontSize: '0.65rem', background: 'rgba(0, 0, 0, 0.55)', color: 'var(--theme-color, #c5a059)', border: '1px solid var(--theme-color, #c5a059)', fontWeight: 700 }}>Homeworld Alt Path</span>
                         )}
                       </div>
                       <button
