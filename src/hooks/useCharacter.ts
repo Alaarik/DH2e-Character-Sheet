@@ -1,10 +1,46 @@
 import { useState, useEffect, useCallback } from 'react';
 
+export interface ChargenResourceLog {
+  method: 'rolled' | 'manual' | 'default';
+  rolled: number | null;
+  entered: string | null;
+  final: number;
+}
+
+export interface ChargenLog {
+  createdAt: string;
+  homeworld: string | null;
+  background: string | null;
+  role: string | null;
+  characteristics: {
+    method: 'kept' | 'swapped' | 'manual';
+    rolledBlocks: Record<string, number>[];
+    chosenBlockIndex: number | null;
+    rannicksMercy: {
+      abbrev: string;
+      oldRoll: number;
+      newRoll: number;
+      keptRoll: number;
+    } | null;
+    appliedFromRoller: Record<string, number> | null;
+    submittedBase: Record<string, number>;
+    manualOverrides: { abbrev: string; expected: number; entered: number }[];
+  };
+  resources: {
+    fate: ChargenResourceLog;
+    wounds: ChargenResourceLog;
+    insanity: ChargenResourceLog;
+    corruption: ChargenResourceLog;
+  };
+  hasManualEntry: boolean;
+}
+
 export interface CharacterSummary {
   id: number;
   name: string;
   discord_user_id?: string;
   owner_username?: string | null;
+  chargen_has_manual?: boolean | null;
   portrait_url: string | null;
   theme_color: string;
   psy_rating: number | null;
@@ -191,6 +227,7 @@ export interface CharacterFull {
   traits: { name: string; description: string }[];
   cybernetics: Cybernetic[];
   elite_advances: string[];
+  chargen_log?: ChargenLog | null;
 }
 
 export function useCharacterList(scope: 'own' | 'all' = 'own') {

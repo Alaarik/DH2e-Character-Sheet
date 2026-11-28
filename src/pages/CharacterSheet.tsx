@@ -56,6 +56,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
   const [editValue, setEditValue] = useState('');
   const [editingStat, setEditingStat] = useState<{ abbrev: string; base: number; modifier: number; talent: number; advances: number; unnatural: number; temp_damage: number; perm_damage: number } | null>(null);
   const [showDelete, setShowDelete] = useState(false);
+  const [showChargenLog, setShowChargenLog] = useState(false);
   const [editingWeapon, setEditingWeapon] = useState<Partial<Weapon> | null>(null);
   const [editingFate, setEditingFate] = useState<{ current: number; max: number } | null>(null);
   const [equippingWeaponCategory, setEquippingWeaponCategory] = useState<'Melee' | 'Ranged' | null>(null);
@@ -260,6 +261,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
 
   const hasPowers = (character.psy_rating && character.psy_rating > 0) || character.powers.length > 0;
   const isOwner = !currentUser || character.discord_user_id === currentUser.discord_id;
+  const isGmOrAdmin = currentUser?.role === 'gm' || currentUser?.role === 'admin';
   const canDelete = isOwner || currentUser?.role === 'admin';
 
   return (
@@ -288,9 +290,27 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
         )}
 
         {/* Actions */}
-        {canDelete && (
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 'var(--space-md)' }}>
-            <button className="btn btn--danger" onClick={() => setShowDelete(true)} id="delete-btn" title="Delete character" style={{ fontSize: '1.2rem', padding: '4px 12px' }}>✖</button>
+        {(canDelete || isGmOrAdmin) && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', alignItems: 'center', marginBottom: 'var(--space-md)' }}>
+            {isGmOrAdmin && (
+              <button
+                className="btn"
+                onClick={() => setShowChargenLog(true)}
+                title="View Character Creation Roll & Manual Entry Audit Log"
+                style={{
+                  fontSize: '0.76rem',
+                  padding: '5px 10px',
+                  ...(character.chargen_log?.hasManualEntry
+                    ? { borderColor: 'rgba(245, 158, 11, 0.6)', color: '#fcd34d', background: 'rgba(245, 158, 11, 0.12)' }
+                    : {}),
+                }}
+              >
+                📋 Chargen Log{character.chargen_log?.hasManualEntry ? ' ⚠' : ''}
+              </button>
+            )}
+            {canDelete && (
+              <button className="btn btn--danger" onClick={() => setShowDelete(true)} id="delete-btn" title="Delete character" style={{ fontSize: '1.2rem', padding: '4px 12px' }}>✖</button>
+            )}
           </div>
         )}
 
@@ -651,6 +671,165 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
         </EditModal>
       )}
 
+
+      {/* Chargen Audit Log Modal (GM / Admin Only) */}
+      {isGmOrAdmin && showChargenLog && (
+        <EditModal title={`📋 Chargen Audit Log — ${character.name}`} onClose={() => setShowChargenLog(false)}>
+          {!character.chargen_log ? (
+            <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', padding: 'var(--space-md) 0' }}>
+              No character creation log was recorded for this sheet (it was created or imported before Chargen Audit Logging was enabled).
+            </div>
+          ) : (() => {
+            const log = character.chargen_log;
+            const cLog = log.characteristics;
+            const rLog = log.resources;
+            const STAT_KEYS = ['WS', 'BS', 'S', 'T', 'AG', 'INT', 'PER', 'WP', 'FEL'];
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)', fontSize: '0.8rem' }}>
+                {/* Overall Status */}
+                <div style={{
+                  padding: '8px 12px',
+                  borderRadius: 'var(--radius-md)',
+                  background: log.hasManualEntry ? 'rgba(245, 158, 11, 0.14)' : 'rgba(34, 197, 94, 0.12)',
+                  border: `1px solid ${log.hasManualEntry ? 'rgba(245, 158, 11, 0.45)' : 'rgba(34, 197, 94, 0.4)'}`,
+                  color: log.hasManualEntry ? '#fcd34d' : '#86efac',
+                  fontWeight: 600,
+                }}>
+                  {log.hasManualEntry
+                    ? '⚠ Manual entry or post-roll override detected during character creation'
+                    : '✓ All characteristics and rolled resources used the built-in roller'}
+                </div>
+
+                {/* Metadata */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 12px', color: 'var(--text-secondary)' }}>
+                  <div><strong>Created:</strong> {new Date(log.createdAt).toLocaleString()}</div>
+                  <div><strong>Method:</strong> {cLog.method === 'kept' ? 'Kept as Rolled (+400 XP)' : cLog.method === 'swapped' ? 'Rolled & Swapped' : '⚠ Manual Entry (No Roll)'}</div>
+                  {log.homeworld && <div><strong>Homeworld:</strong> {log.homeworld}</div>}
+                  {log.background && <div><strong>Background:</strong> {log.background}</div>}
+                  {log.role && <div><strong>Role:</strong> {log.role}</div>}
+                </div>
+
+                {/* Rolled Blocks */}
+                <div>
+                  <div style={{ fontWeight: 700, marginBottom: '6px' }}>Rolled Characteristic Blocks (Base + 20)</div>
+                  {cLog.rolledBlocks.length === 0 ? (
+                    <div style={{ color: '#fcd34d', fontStyle: 'italic' }}>
+                      Player did not use the characteristic roller — all values were typed manually.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '8px' }}>
+                      {cLog.rolledBlocks.map((block, idx) => {
+                        const isChosen = cLog.chosenBlockIndex === idx;
+                        return (
+                          <div
+                            key={idx}
+                            style={{
+                              padding: '8px 10px',
+                              borderRadius: 'var(--radius-sm)',
+                              background: isChosen ? 'rgba(34, 197, 94, 0.1)' : 'var(--bg-secondary)',
+                              border: `1px solid ${isChosen ? 'rgba(34, 197, 94, 0.5)' : 'var(--border-color)'}`,
+                            }}
+                          >
+                            <div style={{ fontWeight: 700, marginBottom: '6px', display: 'flex', justifyContent: 'space-between' }}>
+                              <span>Block {idx + 1}</span>
+                              {isChosen && <span style={{ color: '#86efac' }}>★ SELECTED</span>}
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '4px', fontSize: '0.75rem' }}>
+                              {STAT_KEYS.map(k => (
+                                <div key={k}><strong>{k}:</strong> {block[k] ?? '—'}</div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Rannick's Mercy */}
+                <div style={{ padding: '6px 10px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)' }}>
+                  <strong>⚜ Rannick&apos;s Mercy:</strong>{' '}
+                  {cLog.rannicksMercy ? (
+                    <span>
+                      Used on <strong>{cLog.rannicksMercy.abbrev}</strong> — original roll <strong>{cLog.rannicksMercy.oldRoll}</strong> ({cLog.rannicksMercy.oldRoll + 20}),
+                      re-rolled <strong>{cLog.rannicksMercy.newRoll}</strong> ({cLog.rannicksMercy.newRoll + 20}),
+                      kept <strong>{cLog.rannicksMercy.keptRoll}</strong> ({cLog.rannicksMercy.keptRoll + 20}).
+                    </span>
+                  ) : (
+                    <span style={{ color: 'var(--text-muted)' }}>Not invoked</span>
+                  )}
+                </div>
+
+                {/* Manual Overrides */}
+                {cLog.manualOverrides.length > 0 && (
+                  <div style={{
+                    padding: '8px 10px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'rgba(239, 68, 68, 0.12)',
+                    border: '1px solid rgba(239, 68, 68, 0.45)',
+                    color: '#fca5a5',
+                  }}>
+                    <div style={{ fontWeight: 700, marginBottom: '4px' }}>⚠ Manually Edited After Rolling:</div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                      {cLog.manualOverrides.map(o => (
+                        <span key={o.abbrev}>
+                          <strong>{o.abbrev}:</strong> roller {o.expected} → entered <strong>{o.entered}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Submitted Base Stats (pre-G1289) */}
+                <div>
+                  <div style={{ fontWeight: 700, marginBottom: '4px' }}>Submitted Step 5 Stats (Before G-1289 / Divination)</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', color: 'var(--text-secondary)' }}>
+                    {STAT_KEYS.map(k => (
+                      <span key={k}><strong>{k}:</strong> {cLog.submittedBase[k] ?? 0}</span>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Resources */}
+                <div>
+                  <div style={{ fontWeight: 700, marginBottom: '6px' }}>Fate, Wounds, Insanity &amp; Corruption</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '6px' }}>
+                    {([
+                      ['Fate', rLog.fate],
+                      ['Wounds', rLog.wounds],
+                      ['Insanity', rLog.insanity],
+                      ['Corruption', rLog.corruption],
+                    ] as const).map(([label, item]) => (
+                      <div key={label} style={{
+                        padding: '6px 8px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: item.method === 'manual' ? 'rgba(245, 158, 11, 0.12)' : 'var(--bg-secondary)',
+                        border: `1px solid ${item.method === 'manual' ? 'rgba(245, 158, 11, 0.45)' : 'var(--border-color)'}`,
+                      }}>
+                        <div style={{ fontWeight: 600 }}>
+                          {label}: <span>{item.final}</span>{' '}
+                          <span style={{ fontSize: '0.7rem', color: item.method === 'manual' ? '#fcd34d' : '#86efac' }}>
+                            ({item.method === 'manual' ? '⚠ MANUAL' : item.method === 'rolled' ? '✓ Rolled' : 'Default'})
+                          </span>
+                        </div>
+                        {item.rolled !== null && (
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Rolled: {item.rolled}</div>
+                        )}
+                        {item.entered !== null && (
+                          <div style={{ fontSize: '0.7rem', color: '#fcd34d' }}>Typed: {item.entered}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+          <div className="modal-sheet__actions" style={{ marginTop: 'var(--space-md)' }}>
+            <button className="btn" onClick={() => setShowChargenLog(false)}>Close</button>
+          </div>
+        </EditModal>
+      )}
 
       {/* Delete Confirmation */}
       {showDelete && (

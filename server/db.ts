@@ -270,6 +270,9 @@ try {
   db.exec(`ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'player'`);
 } catch {}
 try {
+  db.exec(`ALTER TABLE characters ADD COLUMN chargen_log TEXT`);
+} catch {}
+try {
   // Migrate character_armor to remove UNIQUE constraint and location CHECK
   // SQLite doesn't support DROP CONSTRAINT, so we must recreate the table
   // We check if it still has the UNIQUE index. If so, we migrate.

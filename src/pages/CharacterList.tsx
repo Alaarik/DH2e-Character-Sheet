@@ -315,8 +315,18 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
               )}
               <div className="char-card__name">{char.name}</div>
               {gmMode && (
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>
-                  Player: <strong>{char.owner_username || char.discord_user_id}</strong>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2, display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>
+                  <span>Player: <strong>{char.owner_username || char.discord_user_id}</strong></span>
+                  {char.chargen_has_manual === true && (
+                    <span className="badge" style={{ fontSize: '0.62rem', background: 'rgba(245, 158, 11, 0.2)', color: '#fcd34d', border: '1px solid rgba(245, 158, 11, 0.45)' }}>
+                      ⚠ Manual Entry
+                    </span>
+                  )}
+                  {char.chargen_has_manual === false && (
+                    <span className="badge" style={{ fontSize: '0.62rem', background: 'rgba(34, 197, 94, 0.16)', color: '#86efac', border: '1px solid rgba(34, 197, 94, 0.4)' }}>
+                      ✓ Rolled
+                    </span>
+                  )}
                 </div>
               )}
               <div className="char-card__meta">

@@ -14,14 +14,24 @@ router.get('/', (req: Request, res: Response) => {
   const wantAll = req.query.scope === 'all' && isGmOrAdmin(req.user!.role);
 
   if (wantAll) {
-    const characters = db.prepare(`
+    const characters = (db.prepare(`
       SELECT c.id, c.name, c.discord_user_id, u.username AS owner_username,
              c.portrait_url, c.theme_color, c.psy_rating, c.wounds,
-             c.fate_points_current, c.fate_points_max, c.influence
+             c.fate_points_current, c.fate_points_max, c.influence, c.chargen_log
       FROM characters c
       LEFT JOIN users u ON u.discord_id = c.discord_user_id
       ORDER BY COALESCE(u.username, c.discord_user_id), c.name
-    `).all();
+    `).all() as any[]).map(c => {
+      let chargen_has_manual: boolean | null = null;
+      if (c.chargen_log) {
+        try {
+          const parsed = JSON.parse(c.chargen_log);
+          chargen_has_manual = !!parsed.hasManualEntry;
+        } catch {}
+      }
+      const { chargen_log: _omit, ...rest } = c;
+      return { ...rest, chargen_has_manual };
+    });
     res.json(characters);
     return;
   }
@@ -163,6 +173,16 @@ router.get('/:id', (req: Request, res: Response) => {
     SELECT * FROM xp_purchases WHERE character_id = ? ORDER BY created_at DESC
   `).all(charId);
 
+  if (canAccessAll && typeof character.chargen_log === 'string') {
+    try {
+      character.chargen_log = JSON.parse(character.chargen_log);
+    } catch {
+      character.chargen_log = null;
+    }
+  } else if (!canAccessAll) {
+    delete character.chargen_log;
+  }
+
   res.json({
     ...character,
     characteristics,
@@ -188,8 +208,8 @@ router.post('/', (req: Request, res: Response) => {
 
   try {
     const result = db.prepare(`
-      INSERT INTO characters (discord_user_id, name, portrait_url, theme_color, total_xp, aptitudes, fate_points_current, fate_points_max, wounds, psy_rating, traits, elite_advances, influence, insanity_points, corruption)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO characters (discord_user_id, name, portrait_url, theme_color, total_xp, aptitudes, fate_points_current, fate_points_max, wounds, psy_rating, traits, elite_advances, influence, insanity_points, corruption, chargen_log)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       userId, name, portrait_url || null, theme_color || '#8b5cf6',
       total_xp || 0,
@@ -202,7 +222,8 @@ router.post('/', (req: Request, res: Response) => {
       JSON.stringify(elite_advances || []),
       influence || 0,
       req.body.insanity_points || 0,
-      req.body.corruption || 0
+      req.body.corruption || 0,
+      req.body.chargen_log ? JSON.stringify(req.body.chargen_log) : null
     );
 
     const charId = result.lastInsertRowid;

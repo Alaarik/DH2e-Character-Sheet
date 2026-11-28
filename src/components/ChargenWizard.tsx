@@ -63,6 +63,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   const [swapSource, setSwapSource] = useState<string | null>(null);
   const [rannicksMercyUsed, setRannicksMercyUsed] = useState(false);
   const [rannicksMercyMessage, setRannicksMercyMessage] = useState<string | null>(null);
+  const [rannicksMercyLog, setRannicksMercyLog] = useState<{ abbrev: string; oldRoll: number; newRoll: number; keptRoll: number } | null>(null);
+  const [initialRolledBlocks, setInitialRolledBlocks] = useState<Record<string, number>[]>([]);
+  const [rollerAppliedStats, setRollerAppliedStats] = useState<Record<string, number> | null>(null);
   const [keptRolledStats, setKeptRolledStats] = useState(false);
   const [loading, setLoading] = useState(true);
   const [homeworlds, setHomeworlds] = useState<any[]>([]);
@@ -191,9 +194,12 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   // Reset characteristic rolls if homeworld changes
   useEffect(() => {
     setStatBlocks([]);
+    setInitialRolledBlocks([]);
+    setRollerAppliedStats(null);
     setChosenBlockIndex(null);
     setRannicksMercyUsed(false);
     setRannicksMercyMessage(null);
+    setRannicksMercyLog(null);
     setCharStats({});
     setRolledFate(null);
     setFateManual('');
@@ -854,6 +860,86 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       });
     }
 
+    // Build GM/Admin Chargen Audit Log
+    const submittedBase: Record<string, number> = {};
+    const manualOverrides: { abbrev: string; expected: number; entered: number }[] = [];
+    for (const a of CHAR_ABBREVS) {
+      const entered = charStats[a] || 0;
+      submittedBase[a] = entered;
+      if (rollerAppliedStats) {
+        const expected = rollerAppliedStats[a] || 0;
+        if (entered !== expected) {
+          manualOverrides.push({ abbrev: a, expected, entered });
+        }
+      }
+    }
+
+    const rolledBlocksDisplay = (initialRolledBlocks.length > 0 ? initialRolledBlocks : statBlocks).map(b => {
+      const out: Record<string, number> = {};
+      for (const a of CHAR_ABBREVS) {
+        out[a] = a === 'INF' ? (b[a] || 0) : (b[a] || 0) + 20;
+      }
+      return out;
+    });
+
+    const charMethod: 'kept' | 'swapped' | 'manual' = !rollerAppliedStats
+      ? 'manual'
+      : keptRolledStats
+        ? 'kept'
+        : 'swapped';
+
+    const fateMethod: 'rolled' | 'manual' | 'default' = fateManual.trim() !== ''
+      ? 'manual'
+      : rolledFate !== null
+        ? 'rolled'
+        : 'default';
+    const woundsMethod: 'rolled' | 'manual' | 'default' = woundsManual.trim() !== ''
+      ? 'manual'
+      : rolledWounds !== null
+        ? 'rolled'
+        : 'default';
+    const insanityMethod: 'rolled' | 'manual' | 'default' = insanityManual.trim() !== ''
+      ? 'manual'
+      : rolledInsanity !== null
+        ? 'rolled'
+        : 'default';
+    const corruptionMethod: 'rolled' | 'manual' | 'default' = rogueCorruptionManual.trim() !== ''
+      ? 'manual'
+      : rolledRogueCorruption !== null
+        ? 'rolled'
+        : 'default';
+
+    const hasManualEntry =
+      charMethod === 'manual' ||
+      manualOverrides.length > 0 ||
+      fateMethod === 'manual' ||
+      woundsMethod === 'manual' ||
+      insanityMethod === 'manual' ||
+      corruptionMethod === 'manual';
+
+    const chargenLog = {
+      createdAt: new Date().toISOString(),
+      homeworld: selHomeworld ? (selHomeworld.variant === '-' ? selHomeworld.name : `${selHomeworld.name} — ${selHomeworld.variant}`) : null,
+      background: selBackground?.name || null,
+      role: selRole?.name || null,
+      characteristics: {
+        method: charMethod,
+        rolledBlocks: rolledBlocksDisplay,
+        chosenBlockIndex,
+        rannicksMercy: rannicksMercyLog,
+        appliedFromRoller: rollerAppliedStats,
+        submittedBase,
+        manualOverrides,
+      },
+      resources: {
+        fate: { method: fateMethod, rolled: rolledFate, entered: fateManual.trim() || null, final: finalFate },
+        wounds: { method: woundsMethod, rolled: rolledWounds, entered: woundsManual.trim() || null, final: adjustedWounds },
+        insanity: { method: insanityMethod, rolled: rolledInsanity, entered: insanityManual.trim() || null, final: finalInsanity },
+        corruption: { method: corruptionMethod, rolled: rolledRogueCorruption, entered: rogueCorruptionManual.trim() || null, final: finalCorruption },
+      },
+      hasManualEntry,
+    };
+
     onComplete({
       name: charName,
       characteristics: finalStats,
@@ -872,6 +958,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       weapons: kitWeapons,
       armor: kitArmor,
       inventory: kitInventory,
+      chargen_log: chargenLog,
     });
   };
 
@@ -1021,10 +1108,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       return block;
     };
 
-    setStatBlocks([generateBlock(), generateBlock()]);
+    const generated = [generateBlock(), generateBlock()];
+    setStatBlocks(generated);
+    setInitialRolledBlocks(generated.map(b => ({ ...b })));
+    setRollerAppliedStats(null);
     setChosenBlockIndex(null);
     setRannicksMercyUsed(false);
     setRannicksMercyMessage(null);
+    setRannicksMercyLog(null);
     setRollStep('choose');
     setShowRollModal(true);
   };
@@ -1036,6 +1127,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     CHAR_ABBREVS.forEach(a => {
       newStats[a] = a === 'INF' ? block[a] : block[a] + 20;
     });
+    setRollerAppliedStats({ ...newStats });
     setCharStats(newStats as any);
     setShowRollModal(false);
   };
@@ -1090,6 +1182,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     CHAR_ABBREVS.forEach(a => {
       newStats[a] = a === 'INF' ? swapAssignments[a] : swapAssignments[a] + 20;
     });
+    setRollerAppliedStats({ ...newStats });
     setCharStats(newStats as any);
     setShowRollModal(false);
   };
@@ -2593,6 +2686,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                                 updatedBlocks[chosenBlockIndex] = { ...updatedBlocks[chosenBlockIndex], [a]: finalRoll };
                                 setStatBlocks(updatedBlocks);
                                 setRannicksMercyUsed(true);
+                                setRannicksMercyLog({ abbrev: a, oldRoll, newRoll, keptRoll: finalRoll });
                                 setRannicksMercyMessage(`⚜ Rannick's Mercy on ${a}: Re-rolled ${newRoll}. ${newRoll > oldRoll ? 'The Emperor provides!' : 'Original roll kept.'}`);
                               }}>
                                 {a} ({chosenBlock[a]})
