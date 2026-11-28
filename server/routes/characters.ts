@@ -241,13 +241,14 @@ router.post('/', (req: Request, res: Response) => {
     // Insert skills if provided
     if (skills && Array.isArray(skills)) {
       const insertSkill = db.prepare(`
-        INSERT INTO skills (character_id, name, characteristic, category, trained, plus_10, plus_20, plus_30, total) VALUES (?, ?, ?, ?, 1, ?, 0, 0, ?)
+        INSERT INTO skills (character_id, name, characteristic, category, trained, plus_10, plus_20, plus_30, total) VALUES (?, ?, ?, ?, 1, ?, ?, 0, ?)
       `);
       for (const s of skills) {
         const charStat = parseInt(charValues[s.characteristic]) || 0;
-        const isPlus10 = s.plus_10 ? 1 : 0;
-        const total = charStat + (isPlus10 ? 10 : 0);
-        insertSkill.run(charId, s.name, s.characteristic, s.category || 'General', isPlus10, total);
+        const isPlus20 = s.plus_20 ? 1 : 0;
+        const isPlus10 = (s.plus_10 || s.plus_20) ? 1 : 0;
+        const total = charStat + (isPlus20 ? 20 : isPlus10 ? 10 : 0);
+        insertSkill.run(charId, s.name, s.characteristic, s.category || 'General', isPlus10, isPlus20, total);
       }
     }
 

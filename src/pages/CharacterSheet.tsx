@@ -703,7 +703,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                 {/* Metadata */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 12px', color: 'var(--text-secondary)' }}>
                   <div><strong>Created:</strong> {new Date(log.createdAt).toLocaleString()}</div>
-                  <div><strong>Method:</strong> {cLog.method === 'kept' ? 'Kept as Rolled (+400 XP)' : cLog.method === 'swapped' ? 'Rolled & Swapped' : '⚠ Manual Entry (No Roll)'}</div>
+                  <div><strong>Method:</strong> {cLog.method === 'kept' ? 'Kept as Rolled (+400 XP)' : cLog.method === 'swapped' ? 'Rolled & Swapped' : cLog.method === 'point_buy' ? 'Point Allocation (160 pts, Burned 1 Fate)' : '⚠ Manual Entry (No Roll)'}</div>
                   {log.homeworld && <div><strong>Homeworld:</strong> {log.homeworld}</div>}
                   {log.background && <div><strong>Background:</strong> {log.background}</div>}
                   {log.role && <div><strong>Role:</strong> {log.role}</div>}
@@ -789,6 +789,22 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                     ))}
                   </div>
                 </div>
+
+                {/* Weapon Training Swaps (GM Approval) */}
+                {log.weaponTrainingSwaps && log.weaponTrainingSwaps.length > 0 && (
+                  <div style={{
+                    padding: '8px 10px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'rgba(245, 158, 11, 0.12)',
+                    border: '1px solid rgba(245, 158, 11, 0.45)',
+                    color: '#fcd34d',
+                  }}>
+                    <div style={{ fontWeight: 700, marginBottom: '4px' }}>⚔ Starting Weapon Training Swaps (GM Approval):</div>
+                    {log.weaponTrainingSwaps.map((sw, i) => (
+                      <div key={i}>{sw.from} → <strong>{sw.to}</strong></div>
+                    ))}
+                  </div>
+                )}
 
                 {/* Resources */}
                 <div>

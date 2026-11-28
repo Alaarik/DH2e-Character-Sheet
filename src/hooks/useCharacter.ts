@@ -13,7 +13,8 @@ export interface ChargenLog {
   background: string | null;
   role: string | null;
   characteristics: {
-    method: 'kept' | 'swapped' | 'manual';
+    method: 'kept' | 'swapped' | 'point_buy' | 'manual';
+    burnedFateForPointBuy?: boolean;
     rolledBlocks: Record<string, number>[];
     chosenBlockIndex: number | null;
     rannicksMercy: {
@@ -27,6 +28,7 @@ export interface ChargenLog {
     submittedBase: Record<string, number>;
     manualOverrides: { abbrev: string; expected: number; entered: number }[];
   };
+  weaponTrainingSwaps?: { from: string; to: string }[];
   resources: {
     fate: ChargenResourceLog;
     wounds: ChargenResourceLog;

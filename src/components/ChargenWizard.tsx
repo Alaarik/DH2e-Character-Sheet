@@ -51,6 +51,61 @@ const CHAR_FULL_NAMES: Record<string, string> = {
   AG: 'Agility', INT: 'Intelligence', PER: 'Perception', WP: 'Willpower', FEL: 'Fellowship'
 };
 
+const WEAPON_TRAINING_GROUPS = [
+  'Bolt', 'Chain', 'Flame', 'Heavy', 'Las', 'Launcher',
+  'Melta', 'Power', 'Low-Tech', 'Shock', 'Solid Projectile'
+];
+
+const REGIMENT_SPECIAL_RULES: { name: string; description: string }[] = [
+  {
+    name: 'Prepared Contingency',
+    description: "Once per encounter, when a commander or subordinate fails a test against an anticipated danger or complication, he may re-roll it at –10, at the GM's discretion."
+  },
+  {
+    name: 'Independent Execution',
+    description: "Before each Mission, or whenever an element is detached, a commander may assign its subordinate leader a declared objective. While pursuing it beyond the commander's immediate supervision, that leader may once per encounter re-roll a failed skill test made directly in pursuit of it at –10. Increase the Difficulty of tests made to coordinate his element with another independently operating regimental element by one step."
+  },
+  {
+    name: 'Hive Acclimation',
+    description: 'Gain a +10 bonus to Navigate (Surface) tests made within hive environments. This bonus is not cumulative with Home World bonuses applying to the same tests.'
+  },
+  {
+    name: 'War Without Fronts',
+    description: "While operating as part of a detached minor formation beyond the immediate support of G-1289's main body, gain +10 to Awareness, Stealth, and Tech-Use (Demolitions) tests. This benefit does not apply while holding a fixed position or fighting as part of a conventional battle line."
+  },
+  {
+    name: 'Psycho-Indoctrination Trauma',
+    description: 'Gain 1d10+5 Insanity Points.'
+  },
+  {
+    name: 'Expendable Attachment',
+    description: 'Each Mission assigned by the Task Force includes one additional General Order requiring the formation to precede, screen, draw fire for, clear a route for, test enemy defences for, or otherwise assume disproportionate danger on behalf of the supported force. This General Order grants no additional reward.'
+  },
+  {
+    name: 'Presumption of Fault',
+    description: 'Increase the Debriefing Intensity of each Mission by one step, to a maximum of Thorough.'
+  },
+  {
+    name: 'Outstanding Debt',
+    description: 'Each Mission in which House von Vitriol can reasonably intervene includes one additional Secondary Objective serving its interests. Before the Mission begins, a representative may make an Opposed Influence test against the patron during an appropriate social scene to have the objective waived, deferred, or renegotiated. On a failure, it remains; refusing it or knowingly allowing it to fail provokes an appropriate political consequence.'
+  }
+];
+
+function pointBuyCostForValue(val: number): number {
+  let cost = 0;
+  for (let v = 23; v <= val; v++) {
+    if (v <= 25) cost += 1;
+    else if (v <= 30) cost += 2;
+    else if (v <= 35) cost += 3;
+    else cost += 4;
+  }
+  return cost;
+}
+
+const DEFAULT_POINT_BUY_STATS: Record<string, number> = {
+  WS: 22, BS: 22, S: 22, T: 22, AG: 22, INT: 22, PER: 22, WP: 22, FEL: 22
+};
+
 export default function ChargenWizard({ onComplete, onCancel }: Props) {
   const [step, setStep] = useState(0);
 
@@ -68,6 +123,16 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   const [initialRolledBlocks, setInitialRolledBlocks] = useState<Record<string, number>[]>([]);
   const [rollerAppliedStats, setRollerAppliedStats] = useState<Record<string, number> | null>(null);
   const [keptRolledStats, setKeptRolledStats] = useState(false);
+
+  // Point Allocation State (Burn 1 Fate Point, 160 pts from base 22)
+  const [showPointBuyModal, setShowPointBuyModal] = useState(false);
+  const [pointBuyStats, setPointBuyStats] = useState<Record<string, number>>({ ...DEFAULT_POINT_BUY_STATS });
+  const [burnedFateForPointBuy, setBurnedFateForPointBuy] = useState(false);
+
+  // "The Regiment and You" choices & Starting Weapon Training Swaps
+  const [regimentAptChoice, setRegimentAptChoice] = useState<'Fieldcraft' | 'Finesse'>('Fieldcraft');
+  const [regimentTalentChoice, setRegimentTalentChoice] = useState<'Beast of Burden' | 'Resistance (Exhaustion)'>('Beast of Burden');
+  const [wtSwaps, setWtSwaps] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [homeworlds, setHomeworlds] = useState<any[]>([]);
   const [backgrounds, setBackgrounds] = useState<any[]>([]);
@@ -202,6 +267,8 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     setRannicksMercyMessage(null);
     setRannicksMercyLog(null);
     setRannicksMercyPending(null);
+    setBurnedFateForPointBuy(false);
+    setPointBuyStats({ ...DEFAULT_POINT_BUY_STATS });
     setCharStats({});
     setRolledFate(null);
     setFateManual('');
@@ -400,7 +467,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       }
     }
 
-    const finalFate = (fateManual ? parseInt(fateManual) : (rolledFate ?? (parseInt(selHomeworld?.fate) || 0))) + (burnedFateForDivination ? -1 : 0) + (parsedDiv?.fate || 0);
+    const finalFate = (fateManual ? parseInt(fateManual) : (rolledFate ?? (parseInt(selHomeworld?.fate) || 0))) + (burnedFateForDivination ? -1 : 0) + (burnedFateForPointBuy ? -1 : 0) + (parsedDiv?.fate || 0);
     const finalWounds = (woundsManual ? parseInt(woundsManual) : (rolledWounds ?? 10)) + (parsedDiv?.wounds || 0);
     const finalInsanity = (insanityManual ? parseInt(insanityManual) : (rolledInsanity ?? 0)) + (parsedDiv?.insanity || 0);
     
@@ -411,39 +478,83 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     }
     const finalCorruption = baseCorruption + (parsedDiv?.corruption || 0);
     
-    // Gender skills
+    // Helper: add N ranks to a skill, stacking up to maxRank (Rank 1=Trained, Rank 2=+10, Rank 3=+20)
+    const addSkillRanks = (skillName: string, ranksToAdd: number, maxRank = 3) => {
+      const resolved = resolveSkill(skillName);
+      const existing = skillSet.get(resolved.name) as any;
+      let currentRank = 0;
+      if (existing) {
+        if (existing.plus_20) currentRank = 3;
+        else if (existing.plus_10) currentRank = 2;
+        else currentRank = 1;
+      }
+      const nextRank = Math.min(maxRank, currentRank + ranksToAdd);
+      skillSet.set(resolved.name, {
+        ...resolved,
+        plus_10: nextRank >= 2,
+        plus_20: nextRank >= 3,
+      } as any);
+    };
+
+    // Gender skills (Sexual Dimorphism — skipped if Opt Out)
     if (gender === 'Male') {
-      skillSet.set('Athletics', resolveSkill('Athletics'));
-      if (genderChoice1) skillSet.set(genderChoice1, resolveSkill(genderChoice1));
+      addSkillRanks('Athletics', 1, 2);
+      if (genderChoice1) addSkillRanks(genderChoice1, 1, 2);
     } else if (gender === 'Female') {
-      if (genderChoice1) skillSet.set(genderChoice1, resolveSkill(genderChoice1));
-      if (genderChoice2) skillSet.set(genderChoice2, resolveSkill(genderChoice2));
+      if (genderChoice1) addSkillRanks(genderChoice1, 1, 2);
+      if (genderChoice2) addSkillRanks(genderChoice2, 1, 2);
     }
 
     // Standard Skills for all characters
     skillSet.set('Linguistics (Low Gothic)', resolveSkill('Linguistics (Low Gothic)'));
 
-    // G-1289 Indoctrination Training
-    const g1289Skills = ['Navigate (Surface)', 'Common Lore (War)', 'Awareness', 'Stealth', 'Survival'];
-    for (const s of g1289Skills) skillSet.set(s, resolveSkill(s));
+    // "The Regiment and You" (Reprobate-Class Operative Package)
+    // Starting Skills: Athletics, Awareness (2 Ranks), Navigate (Surface), Stealth (max Experienced / Rank 3)
+    addSkillRanks('Athletics', 1, 3);
+    addSkillRanks('Awareness', 2, 3);
+    addSkillRanks('Navigate (Surface)', 1, 3);
+    addSkillRanks('Stealth', 1, 3);
 
-    const g1289Talents = ['Foresight', 'Weapon Training (Solid Projectile)', 'Weapon Training (Low-Tech)', 'Takedown', 'Enemy (Inquisition)'];
-    for (const t of g1289Talents) {
+    // Starting Talents: Beast of Burden or Resistance (Exhaustion), Combat Formation, Takedown, Weapon Training (Solid Projectile, Low-Tech)
+    const regimentTalents = [
+      regimentTalentChoice,
+      'Combat Formation',
+      'Takedown',
+      'Weapon Training (Solid Projectile)',
+      'Weapon Training (Low-Tech)',
+    ];
+    for (const t of regimentTalents) {
       if (!talentList.find(x => x.name.toLowerCase() === t.toLowerCase())) {
         talentList.push({ name: t, specialisation: null, tier: 1 });
       }
     }
 
+    // Apply any player-requested Starting Weapon Training swaps (GM approval)
+    const appliedWtSwaps: { from: string; to: string }[] = [];
+    for (let i = 0; i < talentList.length; i++) {
+      const origName = talentList[i].name;
+      const swapTo = wtSwaps[origName];
+      if (swapTo && swapTo !== origName) {
+        const newName = `Weapon Training (${swapTo})`;
+        talentList[i] = { ...talentList[i], name: newName };
+        appliedWtSwaps.push({ from: origName, to: newName });
+      }
+    }
+
+    // Starting Aptitude: Fieldcraft or Finesse; if already possesses both, gain +400 XP
     let finalTotalXp = 1000 + (keptRolledStats ? 400 : 0);
-    if (!aptitudes.includes('Agility')) aptitudes.push('Agility');
-    else if (!aptitudes.includes('Finesse')) aptitudes.push('Finesse');
+    const otherRegApt = regimentAptChoice === 'Fieldcraft' ? 'Finesse' : 'Fieldcraft';
+    if (!aptitudes.includes(regimentAptChoice)) aptitudes.push(regimentAptChoice);
+    else if (!aptitudes.includes(otherRegApt)) aptitudes.push(otherRegApt);
     else finalTotalXp += 400;
     
+    // Characteristic Modifiers: +3 WS, +3 BS, +5 S, +3 AG, +3 INT
     const finalStats = { ...charStats };
     finalStats.WS = (finalStats.WS || 0) + 3;
     finalStats.BS = (finalStats.BS || 0) + 3;
-    finalStats.PER = (finalStats.PER || 0) + 3;
-    finalStats.FEL = (finalStats.FEL || 0) - 3;
+    finalStats.S = (finalStats.S || 0) + 5;
+    finalStats.AG = (finalStats.AG || 0) + 3;
+    finalStats.INT = (finalStats.INT || 0) + 3;
     
     // Apply Divination Stats & Skills/Talents
     if (parsedDiv) {
@@ -502,8 +613,8 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       adjustedWounds -= 1;
     }
 
-    // Apply Elite Advance effects
-    const charTraits: { name: string; description: string }[] = [];
+    // Apply Elite Advance effects + Inquisitorial Task Force G-1289 Special Rules
+    const charTraits: { name: string; description: string }[] = [...REGIMENT_SPECIAL_RULES];
     let finalPsyRating: number | null = null;
     let finalInfluence = finalStats.INF || 0;
 
@@ -884,11 +995,13 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       return out;
     });
 
-    const charMethod: 'kept' | 'swapped' | 'manual' = !rollerAppliedStats
-      ? 'manual'
-      : keptRolledStats
-        ? 'kept'
-        : 'swapped';
+    const charMethod: 'kept' | 'swapped' | 'point_buy' | 'manual' = burnedFateForPointBuy
+      ? 'point_buy'
+      : !rollerAppliedStats
+        ? 'manual'
+        : keptRolledStats
+          ? 'kept'
+          : 'swapped';
 
     const fateMethod: 'rolled' | 'manual' | 'default' = fateManual.trim() !== ''
       ? 'manual'
@@ -926,6 +1039,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       role: selRole?.name || null,
       characteristics: {
         method: charMethod,
+        burnedFateForPointBuy,
         rolledBlocks: rolledBlocksDisplay,
         chosenBlockIndex,
         rannicksMercy: rannicksMercyLog,
@@ -933,6 +1047,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         submittedBase,
         manualOverrides,
       },
+      weaponTrainingSwaps: appliedWtSwaps,
       resources: {
         fate: { method: fateMethod, rolled: rolledFate, entered: fateManual.trim() || null, final: finalFate },
         wounds: { method: woundsMethod, rolled: rolledWounds, entered: woundsManual.trim() || null, final: adjustedWounds },
@@ -1125,6 +1240,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
   const handleKeepRolls = () => {
     setKeptRolledStats(true);
+    setBurnedFateForPointBuy(false);
     const block = statBlocks[chosenBlockIndex!];
     const newStats = { ...charStats };
     CHAR_ABBREVS.forEach(a => {
@@ -1181,6 +1297,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   };
 
   const handleConfirmSwap = () => {
+    setBurnedFateForPointBuy(false);
     const newStats = { ...charStats };
     CHAR_ABBREVS.forEach(a => {
       newStats[a] = a === 'INF' ? swapAssignments[a] : swapAssignments[a] + 20;
@@ -1287,11 +1404,17 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
             onChange={e => setCharName(e.target.value)} autoFocus
             style={{ marginBottom: 'var(--space-md)' }} />
             
-          <div className="stat-edit-form__label">Gender</div>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 'var(--space-md)' }}>
+          <div className="stat-edit-form__label">Sexual Dimorphism (Optional)</div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 'var(--space-md)' }}>
             <button className={`btn ${gender === 'Male' ? 'btn--primary' : ''}`} onClick={() => { setGender('Male'); setGenderChoice1(''); setGenderChoice2(''); }}>Male</button>
             <button className={`btn ${gender === 'Female' ? 'btn--primary' : ''}`} onClick={() => { setGender('Female'); setGenderChoice1(''); setGenderChoice2(''); }}>Female</button>
+            <button className={`btn ${gender === 'Opt Out' ? 'btn--primary' : ''}`} onClick={() => { setGender('Opt Out'); setGenderChoice1(''); setGenderChoice2(''); }}>Opt Out (Generic)</button>
           </div>
+          {gender === 'Opt Out' && (
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-md)' }}>
+              Generic representation of humanity — no dimorphism skill or stat modifiers applied.
+            </div>
+          )}
           
           {gender === 'Male' && (
             <div style={{ marginBottom: 'var(--space-md)' }}>
@@ -2240,12 +2363,40 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         <div>
           <h2 style={{ marginBottom: 'var(--space-md)' }}>Enter Characteristics</h2>
           <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)' }}>
-            Enter your final characteristic values (after homeworld bonuses). G-1289 stats will be applied automatically.
+            Roll characteristics, allocate 160 points (burning 1 Fate Point), or enter values manually. Regiment modifiers (+3 WS/BS/AG/INT, +5 S) are applied automatically.
           </p>
           
-          <button className="btn btn--secondary" style={{ marginBottom: "var(--space-md)", width: "100%" }} onClick={rollCharacteristics}>
-            {statBlocks.length > 0 ? "🎲 View / Edit Rolls" : "🎲 Roll Characteristics"}
-          </button>
+          <div style={{ display: 'flex', gap: 'var(--space-sm)', marginBottom: 'var(--space-md)', flexWrap: 'wrap' }}>
+            <button className="btn btn--secondary" style={{ flex: 1, minWidth: 160 }} onClick={rollCharacteristics}>
+              {statBlocks.length > 0 ? "🎲 View / Edit Rolls" : "🎲 Roll Characteristics"}
+            </button>
+            <button
+              className={`btn ${burnedFateForPointBuy ? 'btn--primary' : 'btn--secondary'}`}
+              style={{ flex: 1, minWidth: 160 }}
+              onClick={() => {
+                // Ensure homeworld minus stat starts at >= 25 so final is >= 22
+                const getAbbrev = (fullName: string | undefined) => {
+                  const match = Object.entries(CHAR_FULL).find(([_, v]) => v === fullName);
+                  return match ? match[0] : null;
+                };
+                const minusAbbrev = getAbbrev(selHomeworld?.charMinus);
+                const plusAbbrevs = [selHomeworld?.charPlus1, selHomeworld?.charPlus2].map(getAbbrev).filter(Boolean) as string[];
+                setPointBuyStats(prev => {
+                  const next = { ...prev };
+                  CHAR_ABBREVS.forEach(a => {
+                    if (a === 'INF') return;
+                    const minVal = minusAbbrev === a ? 25 : 22;
+                    const maxVal = plusAbbrevs.includes(a) ? 37 : 40;
+                    next[a] = Math.max(minVal, Math.min(maxVal, next[a] || 22));
+                  });
+                  return next;
+                });
+                setShowPointBuyModal(true);
+              }}
+            >
+              {burnedFateForPointBuy ? '🔥 Edit Point Allocation (-1 Fate)' : '🔥 Allocate Points (Burn 1 Fate)'}
+            </button>
+          </div>
 
           {psykerWithoutMystic && !wpMeetsRequirement && (
             <div style={{
@@ -2308,20 +2459,20 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               </div>
             </div>
 
-            {/* Insanity (conditionally shown if homeworld grants it, like Black Ship) */}
-            {selHomeworld?.special?.toLowerCase().includes('insanity') && (
-              <div style={{ flex: 1, minWidth: 140 }}>
-                <div className="stat-edit-form__label">Insanity (1d10+5, cumulative)</div>
-                <div style={{ display: 'flex', gap: 4 }}>
-                  <button className="btn" onClick={() => {
-                    const roll = Math.floor(Math.random() * 10) + 1;
-                    setRolledInsanity(prev => (prev ?? 0) + 5 + roll);
-                    setInsanityManual('');
-                  }}>{rolledInsanity !== null ? '+ Roll 1d10' : 'Roll 1d10'}</button>
-                  <input className="input" type="number" style={{ width: 65 }} placeholder="Manual" value={insanityManual !== '' ? insanityManual : (rolledInsanity ?? '')} onChange={e => setInsanityManual(e.target.value)} />
-                </div>
+            {/* Insanity (Psycho-Indoctrination Trauma 1d10+5 for all characters, cumulative) */}
+            <div style={{ flex: 1, minWidth: 160 }}>
+              <div className="stat-edit-form__label">
+                Insanity (1d10+5 Psycho-Indoctrination{selHomeworld?.special?.toLowerCase().includes('insanity') ? ' + Homeworld' : ''}, cumulative)
               </div>
-            )}
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button className="btn" onClick={() => {
+                  const roll = Math.floor(Math.random() * 10) + 1;
+                  setRolledInsanity(prev => (prev ?? 0) + 5 + roll);
+                  setInsanityManual('');
+                }}>{rolledInsanity !== null ? '+ Roll 1d10+5' : 'Roll 1d10+5'}</button>
+                <input className="input" type="number" style={{ width: 65 }} placeholder="Manual" value={insanityManual !== '' ? insanityManual : (rolledInsanity ?? '')} onChange={e => setInsanityManual(e.target.value)} />
+              </div>
+            </div>
 
             {/* Rogue Psyker Corruption (conditionally shown) */}
             {selectedEliteAdvances.includes('Psyker') && !selBackground?.name?.includes('Telepathica') && (
@@ -2544,19 +2695,19 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
             </div>
 
             <div style={{ marginTop: 'var(--space-sm)' }}>
-              <div className="stat-edit-form__label">Characteristics (including G-1289 modifiers)</div>
+              <div className="stat-edit-form__label">Characteristics (including Regiment modifiers)</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {CHAR_ABBREVS.map(a => {
-                  let g1289Mod = 0;
-                  if (a === 'WS' || a === 'BS' || a === 'PER') g1289Mod = 3;
-                  if (a === 'FEL') g1289Mod = -3;
+                  let regMod = 0;
+                  if (a === 'WS' || a === 'BS' || a === 'AG' || a === 'INT') regMod = 3;
+                  if (a === 'S') regMod = 5;
                   
                   return (
                     <span key={a} style={{ fontSize: '0.85rem' }}>
-                      <strong>{a}</strong> {(charStats[a] || 0) + g1289Mod}
-                      {g1289Mod !== 0 && (
+                      <strong>{a}</strong> {(charStats[a] || 0) + regMod}
+                      {regMod !== 0 && (
                         <span style={{ opacity: 0.6, fontSize: '0.75rem', marginLeft: 4 }}>
-                          ({g1289Mod > 0 ? '+' : ''}{g1289Mod})
+                          (+{regMod})
                         </span>
                       )}
                     </span>
@@ -2565,15 +2716,109 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               </div>
             </div>
 
+            {burnedFateForPointBuy && (
+              <div className="skill-row" style={{ color: '#fcd34d', marginTop: 'var(--space-xs)' }}>
+                <strong>🔥 Point Allocation:</strong> <span style={{ marginLeft: 8 }}>1 Fate Point burned for 160-point allocation</span>
+              </div>
+            )}
+
+            {/* "The Regiment and You" Package */}
             <div style={{ marginTop: 'var(--space-md)', padding: 'var(--space-md)', background: 'rgba(34, 197, 94, 0.08)', border: '1px solid rgba(34, 197, 94, 0.3)', borderRadius: 'var(--radius-md)' }}>
-              <div className="stat-edit-form__label" style={{ color: 'var(--color-success, #22c55e)' }}>G-1289 Indoctrination Training (Automatically Applied)</div>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                <div><strong style={{ color: 'var(--text-color)' }}>Characteristics:</strong> +3 WS, +3 BS, +3 PER, -3 FEL</div>
-                <div><strong style={{ color: 'var(--text-color)' }}>Skills:</strong> Navigate (Surface), Common Lore (War), Awareness, Stealth, Survival</div>
-                <div><strong style={{ color: 'var(--text-color)' }}>Talents:</strong> Foresight, Weapon Training (Solid Projectile), Weapon Training (Low-Tech), Takedown, Enemy (Inquisition)</div>
+              <div className="stat-edit-form__label" style={{ color: 'var(--color-success, #22c55e)' }}>The Regiment and You (Reprobate-Class Operative Package)</div>
+              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.55, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div><strong style={{ color: 'var(--text-color)' }}>Characteristics:</strong> +3 WS, +3 BS, +5 S, +3 AG, +3 INT</div>
+                <div><strong style={{ color: 'var(--text-color)' }}>Skills (stack up to Rank 3 / +20):</strong> Athletics, Awareness (2 Ranks), Navigate (Surface), Stealth</div>
+
+                {/* Regiment Aptitude Choice */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong style={{ color: 'var(--text-color)' }}>Starting Aptitude:</strong>
+                  {(['Fieldcraft', 'Finesse'] as const).map(opt => (
+                    <button
+                      key={opt}
+                      className={`btn ${regimentAptChoice === opt ? 'btn--primary' : ''}`}
+                      style={{ fontSize: '0.75rem', padding: '3px 10px' }}
+                      onClick={() => setRegimentAptChoice(opt)}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                  {getAptitudes().includes('Fieldcraft') && getAptitudes().includes('Finesse') && (
+                    <span style={{ color: '#86efac', fontSize: '0.75rem' }}>(Already have both → +400 XP!)</span>
+                  )}
+                </div>
+
+                {/* Regiment Talent Choice */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong style={{ color: 'var(--text-color)' }}>Starting Talent Choice:</strong>
+                  {(['Beast of Burden', 'Resistance (Exhaustion)'] as const).map(opt => (
+                    <button
+                      key={opt}
+                      className={`btn ${regimentTalentChoice === opt ? 'btn--primary' : ''}`}
+                      style={{ fontSize: '0.75rem', padding: '3px 10px' }}
+                      onClick={() => setRegimentTalentChoice(opt)}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+
+                <div><strong style={{ color: 'var(--text-color)' }}>Other Talents:</strong> Combat Formation, Takedown, Weapon Training (Solid Projectile, Low-Tech)</div>
                 <div><strong style={{ color: 'var(--text-color)' }}>Gear:</strong> G-1289 Shock Collar, G-1289 Field Uniform{!selectedEliteAdvances.includes('Ogryn') ? ", G-1289 Munitorum Manual, G-1289 Operative's Uplifting Primer" : ""}</div>
+                <div>
+                  <strong style={{ color: 'var(--text-color)' }}>Special Rules (added as Traits):</strong>{' '}
+                  {REGIMENT_SPECIAL_RULES.map(r => r.name).join(', ')}
+                </div>
               </div>
             </div>
+
+            {/* Optional Starting Weapon Training Swaps (GM Approval) */}
+            {(() => {
+              const allStartingWT = new Set<string>([
+                'Weapon Training (Solid Projectile)',
+                'Weapon Training (Low-Tech)',
+              ]);
+              const scanForWT = (val?: string) => {
+                if (!val) return;
+                const m = val.match(/Weapon Training\s*\([^)]+\)/gi);
+                if (m) m.forEach(x => allStartingWT.add(x));
+              };
+              expandedBgTalents.forEach(scanForWT);
+              Object.values(bgTalentChoices).forEach(scanForWT);
+              expandedHwTalents.forEach(scanForWT);
+              Object.values(hwTalentChoices).forEach(scanForWT);
+              scanForWT(roleTalentChoice);
+
+              const wtList = Array.from(allStartingWT);
+              return (
+                <div style={{ marginTop: 'var(--space-md)', padding: 'var(--space-md)', background: 'rgba(245, 158, 11, 0.06)', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: 'var(--radius-md)' }}>
+                  <div className="stat-edit-form__label" style={{ color: '#fcd34d' }}>
+                    Starting Weapon Training Swaps (Optional — GM Approval Required)
+                  </div>
+                  <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: '8px' }}>
+                    Players may request to change one or more starting Weapon Trainings for narrative reasons with GM approval. Any swaps are logged in the Chargen Audit Log.
+                  </p>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {wtList.map(wtName => (
+                      <div key={wtName} style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '0.8rem' }}>
+                        <span style={{ minWidth: 210 }}>{wtName}</span>
+                        <span>→</span>
+                        <select
+                          className="input"
+                          style={{ width: 'auto', minWidth: 160, padding: '4px 8px', fontSize: '0.78rem' }}
+                          value={wtSwaps[wtName] || ''}
+                          onChange={e => setWtSwaps(prev => ({ ...prev, [wtName]: e.target.value }))}
+                        >
+                          <option value="">Keep Original</option>
+                          {WEAPON_TRAINING_GROUPS.map(g => (
+                            <option key={g} value={g}>Weapon Training ({g})</option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -2603,6 +2848,143 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
           </button>
         )}
       </div>
+
+      {/* Point Allocation Modal (Burn 1 Fate Point, 160 pts, base 22, +/-3 Homeworld) */}
+      {showPointBuyModal && (() => {
+        const getAbbrev = (fullName: string | undefined) => {
+          const match = Object.entries(CHAR_FULL).find(([_, v]) => v === fullName);
+          return match ? match[0] : null;
+        };
+        const plusAbbrevs = [selHomeworld?.charPlus1, selHomeworld?.charPlus2].map(getAbbrev).filter(Boolean) as string[];
+        const minusAbbrev = getAbbrev(selHomeworld?.charMinus);
+        const primaryStats = CHAR_ABBREVS.filter(a => a !== 'INF');
+
+        const totalSpent = primaryStats.reduce((sum, a) => sum + pointBuyCostForValue(pointBuyStats[a] || 22), 0);
+        const remaining = 160 - totalSpent;
+
+        const nextStepCost = (cur: number) => {
+          const next = cur + 1;
+          if (next <= 25) return 1;
+          if (next <= 30) return 2;
+          if (next <= 35) return 3;
+          return 4;
+        };
+
+        return (
+          <div className="modal-overlay">
+            <div className="modal-sheet" style={{ width: 640, maxWidth: '94vw' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-sm)' }}>
+                <h2>🔥 Allocate Points (Burn 1 Fate Point)</h2>
+                <button className="btn" onClick={() => setShowPointBuyModal(false)}>Cancel</button>
+              </div>
+              <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)' }}>
+                Start at 22 in each characteristic with <strong>160 points</strong> (22–25: 1 pt · 26–30: 2 pts · 31–35: 3 pts · 36–40: 4 pts).
+                Homeworld modifiers (+3 / –3) apply after allocation; final values stay between <strong>22</strong> and <strong>40</strong>.
+              </p>
+
+              <div style={{
+                padding: '8px 12px',
+                marginBottom: 'var(--space-md)',
+                borderRadius: 'var(--radius-md)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                background: remaining < 0 ? 'rgba(239, 68, 68, 0.14)' : 'rgba(34, 197, 94, 0.1)',
+                border: `1px solid ${remaining < 0 ? 'rgba(239, 68, 68, 0.45)' : 'rgba(34, 197, 94, 0.4)'}`,
+              }}>
+                <span style={{ fontSize: '0.85rem', fontWeight: 700 }}>
+                  Points Remaining: <span style={{ color: remaining < 0 ? '#fca5a5' : '#86efac' }}>{remaining}</span> / 160
+                </span>
+                <span style={{ fontSize: '0.75rem', color: '#fcd34d' }}>Cost: Burn 1 Fate Point</span>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: 'var(--space-md)' }}>
+                {primaryStats.map(a => {
+                  const isPlus = plusAbbrevs.includes(a);
+                  const isMinus = minusAbbrev === a;
+                  const hwMod = isPlus ? 3 : isMinus ? -3 : 0;
+                  const minAlloc = isMinus ? 25 : 22;
+                  const maxAlloc = isPlus ? 37 : 40;
+                  const cur = pointBuyStats[a] || minAlloc;
+                  const finalVal = cur + hwMod;
+                  const upCost = nextStepCost(cur);
+                  const canDec = cur > minAlloc;
+                  const canInc = cur < maxAlloc && remaining >= upCost;
+
+                  return (
+                    <div key={a} style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '6px 10px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: 'var(--bg-secondary)',
+                      border: '1px solid var(--border-color)',
+                      fontSize: '0.82rem',
+                    }}>
+                      <div style={{ minWidth: 110 }}>
+                        <strong>{a}</strong>{' '}
+                        {isPlus && <span style={{ color: '#86efac', fontSize: '0.72rem' }}>(+3 HW)</span>}
+                        {isMinus && <span style={{ color: '#fca5a5', fontSize: '0.72rem' }}>(-3 HW)</span>}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <button
+                          className="btn"
+                          style={{ padding: '2px 10px', fontSize: '0.85rem' }}
+                          disabled={!canDec}
+                          onClick={() => setPointBuyStats(prev => ({ ...prev, [a]: cur - 1 }))}
+                        >
+                          −
+                        </button>
+                        <span style={{ minWidth: 28, textAlign: 'center', opacity: 0.8 }}>{cur}</span>
+                        <button
+                          className="btn"
+                          style={{ padding: '2px 10px', fontSize: '0.85rem' }}
+                          disabled={!canInc}
+                          onClick={() => setPointBuyStats(prev => ({ ...prev, [a]: cur + 1 }))}
+                          title={`Costs ${upCost} pt${upCost > 1 ? 's' : ''}`}
+                        >
+                          +
+                        </button>
+                      </div>
+                      <div style={{ minWidth: 95, textAlign: 'right' }}>
+                        Final: <strong>{finalVal}</strong>{' '}
+                        <span style={{ fontSize: '0.7rem', opacity: 0.6 }}>({pointBuyCostForValue(cur)} pts)</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--space-sm)' }}>
+                <button className="btn" onClick={() => {
+                  const reset: Record<string, number> = {};
+                  primaryStats.forEach(a => { reset[a] = minusAbbrev === a ? 25 : 22; });
+                  setPointBuyStats(reset);
+                }}>Reset</button>
+                <button
+                  className="btn btn--primary"
+                  disabled={remaining < 0}
+                  onClick={() => {
+                    const applied: Record<string, number> = { ...charStats };
+                    primaryStats.forEach(a => {
+                      const hwMod = plusAbbrevs.includes(a) ? 3 : minusAbbrev === a ? -3 : 0;
+                      applied[a] = (pointBuyStats[a] || 22) + hwMod;
+                    });
+                    setCharStats(applied);
+                    setRollerAppliedStats({ ...applied });
+                    setBurnedFateForPointBuy(true);
+                    setKeptRolledStats(false);
+                    setShowPointBuyModal(false);
+                  }}
+                >
+                  Confirm &amp; Burn 1 Fate Point
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {showRollModal && (
         <div className="modal-overlay">
