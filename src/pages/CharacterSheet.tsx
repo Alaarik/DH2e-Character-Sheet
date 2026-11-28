@@ -751,7 +751,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                   <strong>⚜ Rannick&apos;s Mercy:</strong>{' '}
                   {cLog.rannicksMercy ? (
                     <span>
-                      Used on <strong>{cLog.rannicksMercy.abbrev}</strong> — original roll <strong>{cLog.rannicksMercy.oldRoll}</strong> ({cLog.rannicksMercy.oldRoll + 20}),
+                      Used on <strong>{cLog.rannicksMercy.blockIndex !== undefined ? `Block ${cLog.rannicksMercy.blockIndex + 1} ` : ''}{cLog.rannicksMercy.abbrev}</strong> — original roll <strong>{cLog.rannicksMercy.oldRoll}</strong> ({cLog.rannicksMercy.oldRoll + 20}),
                       re-rolled <strong>{cLog.rannicksMercy.newRoll}</strong> ({cLog.rannicksMercy.newRoll + 20}),
                       kept <strong>{cLog.rannicksMercy.keptRoll}</strong> ({cLog.rannicksMercy.keptRoll + 20}).
                     </span>

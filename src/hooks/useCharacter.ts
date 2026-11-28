@@ -17,6 +17,7 @@ export interface ChargenLog {
     rolledBlocks: Record<string, number>[];
     chosenBlockIndex: number | null;
     rannicksMercy: {
+      blockIndex?: number;
       abbrev: string;
       oldRoll: number;
       newRoll: number;

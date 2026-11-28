@@ -63,7 +63,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   const [swapSource, setSwapSource] = useState<string | null>(null);
   const [rannicksMercyUsed, setRannicksMercyUsed] = useState(false);
   const [rannicksMercyMessage, setRannicksMercyMessage] = useState<string | null>(null);
-  const [rannicksMercyLog, setRannicksMercyLog] = useState<{ abbrev: string; oldRoll: number; newRoll: number; keptRoll: number } | null>(null);
+  const [rannicksMercyLog, setRannicksMercyLog] = useState<{ blockIndex: number; abbrev: string; oldRoll: number; newRoll: number; keptRoll: number } | null>(null);
   const [initialRolledBlocks, setInitialRolledBlocks] = useState<Record<string, number>[]>([]);
   const [rollerAppliedStats, setRollerAppliedStats] = useState<Record<string, number> | null>(null);
   const [keptRolledStats, setKeptRolledStats] = useState(false);
@@ -2266,27 +2266,29 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
           </div>
 
           <h2 style={{ marginBottom: 'var(--space-sm)' }}>Fate & Wounds</h2>
-          <div style={{ display: 'flex', gap: 'var(--space-md)', marginBottom: 'var(--space-sm)' }}>
+          <div style={{ display: 'flex', gap: 'var(--space-md)', marginBottom: 'var(--space-sm)', flexWrap: 'wrap' }}>
             {/* Fate */}
-            <div style={{ flex: 1 }}>
+            <div style={{ flex: 1, minWidth: 140 }}>
               <div className="stat-edit-form__label">Fate (Base: {selHomeworld?.fate}, Bonus on {selHomeworld?.blessing})</div>
               <div style={{ display: 'flex', gap: 4 }}>
-                <button className="btn" onClick={() => {
+                <button className="btn" disabled={rolledFate !== null} onClick={() => {
+                  if (rolledFate !== null) return;
                   let threshold = parseInt((selHomeworld?.blessing || '').replace(/\D/g, '')) || 8;
                   const roll = Math.floor(Math.random() * 10) + 1;
                   const bonus = roll >= threshold ? 1 : 0;
                   setRolledFate((parseInt(selHomeworld?.fate) || 0) + bonus);
                   setFateManual('');
-                }}>Roll 1d10</button>
-                <input className="input" type="number" style={{ width: 60 }} placeholder="Manual" value={fateManual || (rolledFate ?? '')} onChange={e => { setFateManual(e.target.value); setRolledFate(null); }} />
+                }}>{rolledFate !== null ? `Rolled (${rolledFate})` : 'Roll 1d10'}</button>
+                <input className="input" type="number" style={{ width: 65 }} placeholder="Manual" value={fateManual !== '' ? fateManual : (rolledFate ?? '')} onChange={e => setFateManual(e.target.value)} />
               </div>
             </div>
 
             {/* Wounds */}
-            <div style={{ flex: 1 }}>
+            <div style={{ flex: 1, minWidth: 140 }}>
               <div className="stat-edit-form__label">Wounds ({selHomeworld?.wounds})</div>
               <div style={{ display: 'flex', gap: 4 }}>
-                <button className="btn" onClick={() => {
+                <button className="btn" disabled={rolledWounds !== null} onClick={() => {
+                  if (rolledWounds !== null) return;
                   const wStr = selHomeworld?.wounds || '8+1d5';
                   const match = wStr.match(/(\d+)\+1d(\d+)/i);
                   if (match) {
@@ -2298,37 +2300,37 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                     setRolledWounds(parseInt(wStr) || 8);
                   }
                   setWoundsManual('');
-                }}>Roll</button>
-                <input className="input" type="number" style={{ width: 60 }} placeholder="Manual" value={woundsManual || (rolledWounds ?? '')} onChange={e => { setWoundsManual(e.target.value); setRolledWounds(null); }} />
+                }}>{rolledWounds !== null ? `Rolled (${rolledWounds})` : 'Roll'}</button>
+                <input className="input" type="number" style={{ width: 65 }} placeholder="Manual" value={woundsManual !== '' ? woundsManual : (rolledWounds ?? '')} onChange={e => setWoundsManual(e.target.value)} />
               </div>
             </div>
 
             {/* Insanity (conditionally shown if homeworld grants it, like Black Ship) */}
             {selHomeworld?.special?.toLowerCase().includes('insanity') && (
-              <div style={{ flex: 1 }}>
-                <div className="stat-edit-form__label">Insanity (1d10+5)</div>
+              <div style={{ flex: 1, minWidth: 140 }}>
+                <div className="stat-edit-form__label">Insanity (1d10+5, cumulative)</div>
                 <div style={{ display: 'flex', gap: 4 }}>
                   <button className="btn" onClick={() => {
                     const roll = Math.floor(Math.random() * 10) + 1;
-                    setRolledInsanity(5 + roll);
+                    setRolledInsanity(prev => (prev ?? 0) + 5 + roll);
                     setInsanityManual('');
-                  }}>Roll 1d10</button>
-                  <input className="input" type="number" style={{ width: 60 }} placeholder="Manual" value={insanityManual || (rolledInsanity ?? '')} onChange={e => { setInsanityManual(e.target.value); setRolledInsanity(null); }} />
+                  }}>{rolledInsanity !== null ? '+ Roll 1d10' : 'Roll 1d10'}</button>
+                  <input className="input" type="number" style={{ width: 65 }} placeholder="Manual" value={insanityManual !== '' ? insanityManual : (rolledInsanity ?? '')} onChange={e => setInsanityManual(e.target.value)} />
                 </div>
               </div>
             )}
 
             {/* Rogue Psyker Corruption (conditionally shown) */}
             {selectedEliteAdvances.includes('Psyker') && !selBackground?.name?.includes('Telepathica') && (
-              <div style={{ flex: 1 }}>
-                <div className="stat-edit-form__label" style={{ color: 'var(--color-danger, #ef4444)' }}>Corruption (3d5)</div>
+              <div style={{ flex: 1, minWidth: 140 }}>
+                <div className="stat-edit-form__label" style={{ color: 'var(--color-danger, #ef4444)' }}>Corruption (3d5, cumulative)</div>
                 <div style={{ display: 'flex', gap: 4 }}>
                   <button className="btn btn--danger" style={{ padding: '0.4rem 0.6rem' }} onClick={() => {
                     const roll = (Math.floor(Math.random() * 5) + 1) + (Math.floor(Math.random() * 5) + 1) + (Math.floor(Math.random() * 5) + 1);
-                    setRolledRogueCorruption(roll);
+                    setRolledRogueCorruption(prev => (prev ?? 0) + roll);
                     setRogueCorruptionManual('');
-                  }}>Roll 3d5</button>
-                  <input className="input" type="number" style={{ width: 60 }} placeholder="Manual" value={rogueCorruptionManual || (rolledRogueCorruption ?? '')} onChange={e => { setRogueCorruptionManual(e.target.value); setRolledRogueCorruption(null); }} />
+                  }}>{rolledRogueCorruption !== null ? '+ Roll 3d5' : 'Roll 3d5'}</button>
+                  <input className="input" type="number" style={{ width: 65 }} placeholder="Manual" value={rogueCorruptionManual !== '' ? rogueCorruptionManual : (rolledRogueCorruption ?? '')} onChange={e => setRogueCorruptionManual(e.target.value)} />
                 </div>
               </div>
             )}
@@ -2686,7 +2688,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                                 updatedBlocks[chosenBlockIndex] = { ...updatedBlocks[chosenBlockIndex], [a]: finalRoll };
                                 setStatBlocks(updatedBlocks);
                                 setRannicksMercyUsed(true);
-                                setRannicksMercyLog({ abbrev: a, oldRoll, newRoll, keptRoll: finalRoll });
+                                setRannicksMercyLog({ blockIndex: chosenBlockIndex, abbrev: a, oldRoll, newRoll, keptRoll: finalRoll });
                                 setRannicksMercyMessage(`⚜ Rannick's Mercy on ${a}: Re-rolled ${newRoll}. ${newRoll > oldRoll ? 'The Emperor provides!' : 'Original roll kept.'}`);
                               }}>
                                 {a} ({chosenBlock[a]})
