@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import db from '../db.js';
-import { authMiddleware } from '../middleware/auth.js';
+import { authMiddleware, isGmOrAdmin } from '../middleware/auth.js';
 import { importFromGoogleSheet } from '../import.js';
 
 const router = Router();
@@ -8,24 +8,55 @@ const router = Router();
 // All routes require auth
 router.use(authMiddleware);
 
-// GET /api/characters — List all characters for current user
+// GET /api/characters — List characters (own by default; ?scope=all for GM/Admin)
 router.get('/', (req: Request, res: Response) => {
   const userId = req.user!.discord_id;
+  const wantAll = req.query.scope === 'all' && isGmOrAdmin(req.user!.role);
+
+  if (wantAll) {
+    const characters = db.prepare(`
+      SELECT c.id, c.name, c.discord_user_id, u.username AS owner_username,
+             c.portrait_url, c.theme_color, c.psy_rating, c.wounds,
+             c.fate_points_current, c.fate_points_max, c.influence
+      FROM characters c
+      LEFT JOIN users u ON u.discord_id = c.discord_user_id
+      ORDER BY COALESCE(u.username, c.discord_user_id), c.name
+    `).all();
+    res.json(characters);
+    return;
+  }
+
   const characters = db.prepare(`
-    SELECT id, name, portrait_url, theme_color, psy_rating, wounds, fate_points_current, fate_points_max, influence
-    FROM characters WHERE discord_user_id = ? ORDER BY name
+    SELECT c.id, c.name, c.discord_user_id, u.username AS owner_username,
+           c.portrait_url, c.theme_color, c.psy_rating, c.wounds,
+           c.fate_points_current, c.fate_points_max, c.influence
+    FROM characters c
+    LEFT JOIN users u ON u.discord_id = c.discord_user_id
+    WHERE c.discord_user_id = ?
+    ORDER BY c.name
   `).all(userId);
   res.json(characters);
 });
 
-// GET /api/characters/:id — Full character data
+// GET /api/characters/:id — Full character data (owner, GM, or Admin)
 router.get('/:id', (req: Request, res: Response) => {
   const userId = req.user!.discord_id;
+  const canAccessAll = isGmOrAdmin(req.user!.role);
   const charId = parseInt(req.params.id as string);
 
-  const character = db.prepare(`
-    SELECT * FROM characters WHERE id = ? AND discord_user_id = ?
-  `).get(charId, userId) as Record<string, unknown> | undefined;
+  const character = (canAccessAll
+    ? db.prepare(`
+        SELECT c.*, u.username AS owner_username
+        FROM characters c
+        LEFT JOIN users u ON u.discord_id = c.discord_user_id
+        WHERE c.id = ?
+      `).get(charId)
+    : db.prepare(`
+        SELECT c.*, u.username AS owner_username
+        FROM characters c
+        LEFT JOIN users u ON u.discord_id = c.discord_user_id
+        WHERE c.id = ? AND c.discord_user_id = ?
+      `).get(charId, userId)) as Record<string, unknown> | undefined;
 
   if (!character) {
     res.status(404).json({ error: 'Character not found' });
@@ -265,13 +296,16 @@ router.post('/', (req: Request, res: Response) => {
   }
 });
 
-// PUT /api/characters/:id — Update character (partial)
+// PUT /api/characters/:id — Update character (owner, GM, or Admin)
 router.put('/:id', (req: Request, res: Response) => {
   const userId = req.user!.discord_id;
+  const canAccessAll = isGmOrAdmin(req.user!.role);
   const charId = parseInt(req.params.id as string);
 
-  // Verify ownership
-  const existing = db.prepare(`SELECT id FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, userId);
+  // Verify ownership (or GM/Admin privilege)
+  const existing = canAccessAll
+    ? db.prepare(`SELECT id FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, userId);
   if (!existing) {
     res.status(404).json({ error: 'Character not found' });
     return;
@@ -351,16 +385,27 @@ router.put('/:id', (req: Request, res: Response) => {
 
   // Update weapons if provided (replace all)
   if (weapons && Array.isArray(weapons)) {
+    // current_ammo is owned by the live session (Discord bot). Preserve the server's value for
+    // weapons that still exist so a browser holding stale data can't roll back spent rounds.
+    const priorAmmo = new Map<string, number | null>();
+    for (const row of db.prepare(`SELECT name, alias, current_ammo FROM weapons WHERE character_id = ?`).all(charId) as any[]) {
+      priorAmmo.set(`${String(row.name).toLowerCase()}|${String(row.alias || '').toLowerCase()}`, row.current_ammo);
+    }
     db.prepare(`DELETE FROM weapons WHERE character_id = ?`).run(charId);
     const insertWeapon = db.prepare(`
-      INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, qualities, weight, mods, ammo, image_url, is_equipped, quality)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, current_ammo, qualities, weight, mods, ammo, image_url, is_equipped, quality)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     for (const w of weapons) {
+      const mag = w.magazine ?? null;
+      const ammoKey = `${String(w.name).toLowerCase()}|${String(w.alias || '').toLowerCase()}`;
+      const prior = priorAmmo.has(ammoKey) ? priorAmmo.get(ammoKey) : undefined;
+      let curAmmo: number | null = prior !== undefined && prior !== null ? prior : mag;
+      if (curAmmo !== null && mag !== null) curAmmo = Math.min(curAmmo, mag);
       insertWeapon.run(charId, w.name, w.alias || null, w.display_name || w.name,
         w.category, w.family || null, w.weapon_class || null, w.range || null,
         w.rof || null, w.damage || null, w.type || null, w.pen || null,
-        w.magazine || null, w.qualities ? JSON.stringify(w.qualities) : null,
+        mag, curAmmo, w.qualities ? JSON.stringify(w.qualities) : null,
         w.weight || null,
         Array.isArray(w.mods) ? JSON.stringify(w.mods) : (w.mods ? JSON.stringify(w.mods) : '[]'),
         Array.isArray(w.ammo) ? JSON.stringify(w.ammo) : '[]',
@@ -436,12 +481,15 @@ router.put('/:id', (req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
-// DELETE /api/characters/:id
+// DELETE /api/characters/:id (owner or Admin)
 router.delete('/:id', (req: Request, res: Response) => {
   const userId = req.user!.discord_id;
-  const charId = req.params.id as string; // Cast req.params.id to string
+  const isAdmin = req.user!.role === 'admin';
+  const charId = req.params.id as string;
 
-  const result = db.prepare(`DELETE FROM characters WHERE id = ? AND discord_user_id = ?`).run(charId, userId);
+  const result = isAdmin
+    ? db.prepare(`DELETE FROM characters WHERE id = ?`).run(charId)
+    : db.prepare(`DELETE FROM characters WHERE id = ? AND discord_user_id = ?`).run(charId, userId);
   if (result.changes === 0) {
     res.status(404).json({ error: 'Character not found' });
     return;

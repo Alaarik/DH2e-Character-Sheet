@@ -1,16 +1,20 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
+import db from '../db.js';
 
 dotenv.config();
 
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret';
 const DEV_MODE = process.env.DEV_MODE === 'true';
 
+export type UserRole = 'player' | 'gm' | 'admin';
+
 export interface AuthUser {
   discord_id: string;
   username: string;
   avatar_url?: string;
+  role: UserRole;
 }
 
 // Extend Express Request
@@ -22,17 +26,55 @@ declare global {
   }
 }
 
-export function generateToken(user: AuthUser): string {
-  return jwt.sign(user, JWT_SECRET, { expiresIn: '7d' });
+export function getEnvAdminIds(): Set<string> {
+  const raw = process.env.ADMIN_DISCORD_IDS || process.env.ADMIN_USER_IDS || '';
+  return new Set(
+    raw
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean)
+  );
+}
+
+export function resolveUserRole(discordId: string): UserRole {
+  if (DEV_MODE && discordId === 'dev-user-001') {
+    return 'admin';
+  }
+  if (getEnvAdminIds().has(discordId)) {
+    return 'admin';
+  }
+  const row = db.prepare(`SELECT role FROM users WHERE discord_id = ?`).get(discordId) as { role?: string } | undefined;
+  if (row?.role === 'admin' || row?.role === 'gm') {
+    return row.role;
+  }
+  return 'player';
+}
+
+export function isGmOrAdmin(role?: UserRole): boolean {
+  return role === 'gm' || role === 'admin';
+}
+
+export function generateToken(user: Omit<AuthUser, 'role'> & { role?: UserRole }): string {
+  return jwt.sign(
+    { discord_id: user.discord_id, username: user.username, avatar_url: user.avatar_url },
+    JWT_SECRET,
+    { expiresIn: '7d' }
+  );
 }
 
 export function authMiddleware(req: Request, res: Response, next: NextFunction): void {
-  // Dev mode: auto-authenticate as mock user
+  // Dev mode: auto-authenticate as mock admin user
   if (DEV_MODE) {
+    db.prepare(`
+      INSERT OR IGNORE INTO users (discord_id, username, avatar_url, role, last_login)
+      VALUES (?, ?, ?, 'admin', datetime('now'))
+    `).run('dev-user-001', 'DevUser', null);
+
     req.user = {
       discord_id: 'dev-user-001',
       username: 'DevUser',
       avatar_url: undefined,
+      role: 'admin',
     };
     return next();
   }
@@ -45,10 +87,21 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction):
   }
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as AuthUser;
-    req.user = decoded;
+    const decoded = jwt.verify(token, JWT_SECRET) as Omit<AuthUser, 'role'>;
+    req.user = {
+      ...decoded,
+      role: resolveUserRole(decoded.discord_id),
+    };
     next();
   } catch {
     res.status(401).json({ error: 'Invalid or expired token' });
   }
+}
+
+export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user || req.user.role !== 'admin') {
+    res.status(403).json({ error: 'Admin access required' });
+    return;
+  }
+  next();
 }

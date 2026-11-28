@@ -14,14 +14,26 @@ import powerRoutes from './routes/powers.js';
 import talentRoutes from './routes/talents.js';
 import chargenRoutes from './routes/chargen.js';
 import gearRoutes from './routes/gear.js';
+import botRoutes from './routes/bot.js';
+import adminRoutes from './routes/admin.js';
 
 // Initialize
 dotenv.config();
+
+// Refuse to run with DEV_MODE enabled in production
+if (process.env.NODE_ENV === 'production' && process.env.DEV_MODE === 'true') {
+  console.error('[Server] FATAL: DEV_MODE=true is not allowed when NODE_ENV=production. Aborting startup.');
+  process.exit(1);
+}
+
 import './db.js'; // Initialize database on startup
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.basename(path.dirname(__dirname)) === 'dist'
+  ? path.resolve(__dirname, '..', '..')
+  : path.resolve(__dirname, '..');
 const app = express();
-const PORT = parseInt(process.env.PORT || '3001');
+const PORT = parseInt(process.env.PORT || process.env.SERVER_PORT || '3001');
 
 // Middleware
 app.use(cors({ origin: true, credentials: true }));
@@ -37,6 +49,8 @@ app.use('/api/powers', powerRoutes);
 app.use('/api/talents', talentRoutes);
 app.use('/api/chargen', chargenRoutes);
 app.use('/api/gear', gearRoutes);
+app.use('/api/bot', botRoutes);
+app.use('/api/admin', adminRoutes);
 
 // Health check
 app.get('/api/health', (_req, res) => {
@@ -45,14 +59,14 @@ app.get('/api/health', (_req, res) => {
 
 // In production, serve the Vite build
 if (process.env.NODE_ENV === 'production') {
-  const clientDist = path.join(__dirname, '..', 'dist');
+  const clientDist = path.join(REPO_ROOT, 'dist');
   app.use(express.static(clientDist));
   app.get('*', (_req, res) => {
     res.sendFile(path.join(clientDist, 'index.html'));
   });
 }
 
-app.listen(PORT, () => {
-  console.log(`[Server] Running at http://localhost:${PORT}`);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`[Server] Running at http://0.0.0.0:${PORT}`);
   console.log(`[Server] DEV_MODE=${process.env.DEV_MODE === 'true' ? 'ON (mock auth)' : 'OFF'}`);
 });

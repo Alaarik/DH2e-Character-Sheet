@@ -1,9 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 
-interface AuthUser {
+export type UserRole = 'player' | 'gm' | 'admin';
+
+export interface AuthUser {
   discord_id: string;
   username: string;
   avatar_url?: string;
+  role: UserRole;
 }
 
 export function useAuth() {

@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import { generateToken, AuthUser } from './middleware/auth.js';
+import { generateToken, resolveUserRole, AuthUser } from './middleware/auth.js';
 import db from './db.js';
 import dotenv from 'dotenv';
 
@@ -19,11 +19,12 @@ router.get('/me', (req: Request, res: Response) => {
       discord_id: 'dev-user-001',
       username: 'DevUser',
       avatar_url: undefined,
+      role: 'admin',
     };
     // Ensure dev user exists in DB
     db.prepare(`
-      INSERT OR IGNORE INTO users (discord_id, username, avatar_url, last_login)
-      VALUES (?, ?, ?, datetime('now'))
+      INSERT OR IGNORE INTO users (discord_id, username, avatar_url, role, last_login)
+      VALUES (?, ?, ?, 'admin', datetime('now'))
     `).run(devUser.discord_id, devUser.username, devUser.avatar_url || null);
 
     res.json({ user: devUser });
@@ -37,8 +38,9 @@ router.get('/me', (req: Request, res: Response) => {
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'dev-secret') as AuthUser;
-    res.json({ user: decoded });
+    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'dev-secret') as Omit<AuthUser, 'role'>;
+    const role = resolveUserRole(decoded.discord_id);
+    res.json({ user: { ...decoded, role } });
   } catch {
     res.json({ user: null });
   }
@@ -51,10 +53,11 @@ router.get('/discord', (_req: Request, res: Response) => {
     const devUser: AuthUser = {
       discord_id: 'dev-user-001',
       username: 'DevUser',
+      role: 'admin',
     };
     db.prepare(`
-      INSERT OR IGNORE INTO users (discord_id, username, avatar_url, last_login)
-      VALUES (?, ?, ?, datetime('now'))
+      INSERT OR IGNORE INTO users (discord_id, username, avatar_url, role, last_login)
+      VALUES (?, ?, ?, 'admin', datetime('now'))
     `).run(devUser.discord_id, devUser.username, null);
 
     const token = generateToken(devUser);
@@ -120,6 +123,7 @@ router.get('/discord/callback', async (req: Request, res: Response) => {
       discord_id: userData.id,
       username: userData.username,
       avatar_url: avatarUrl || undefined,
+      role: resolveUserRole(userData.id),
     };
 
     const jwtToken = generateToken(user);

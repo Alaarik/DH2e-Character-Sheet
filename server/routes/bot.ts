@@ -1,0 +1,226 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
+import db from '../db.js';
+
+const router = Router();
+
+/**
+ * Authenticate requests from DH2e-Discord-Bot using a shared BOT_API_KEY.
+ * Accepts either `x-bot-api-key` header or `Authorization: Bearer <key>`.
+ */
+function botAuthMiddleware(req: Request, res: Response, next: NextFunction): void {
+  const configuredKey = process.env.BOT_API_KEY;
+  if (!configuredKey) {
+    if (process.env.DEV_MODE === 'true') {
+      return next();
+    }
+    res.status(503).json({ error: 'BOT_API_KEY is not configured on the server' });
+    return;
+  }
+
+  const headerKey =
+    (req.headers['x-bot-api-key'] as string | undefined) ||
+    req.headers.authorization?.replace(/^Bearer\s+/i, '');
+
+  const a = Buffer.from(headerKey || '');
+  const b = Buffer.from(configuredKey);
+  if (!headerKey || a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    res.status(401).json({ error: 'Invalid bot API key' });
+    return;
+  }
+  next();
+}
+
+router.use(botAuthMiddleware);
+
+function safeJsonParse<T>(val: unknown, fallback: T): T {
+  if (typeof val !== 'string') return Array.isArray(val) ? (val as unknown as T) : fallback;
+  try {
+    return JSON.parse(val) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function loadFullCharacter(charId: number, character: Record<string, unknown>) {
+  const characteristics = db.prepare(`
+    SELECT * FROM characteristics WHERE character_id = ? ORDER BY
+      CASE abbrev
+        WHEN 'WS' THEN 1 WHEN 'BS' THEN 2 WHEN 'S' THEN 3
+        WHEN 'T' THEN 4 WHEN 'AG' THEN 5 WHEN 'INT' THEN 6
+        WHEN 'PER' THEN 7 WHEN 'WP' THEN 8 WHEN 'FEL' THEN 9
+      END
+  `).all(charId);
+
+  const skills = db.prepare(`
+    SELECT * FROM skills WHERE character_id = ? ORDER BY category, name
+  `).all(charId);
+
+  const weapons = (db.prepare(`
+    SELECT * FROM weapons WHERE character_id = ? ORDER BY category, name
+  `).all(charId) as any[]).map(w => ({
+    ...w,
+    mods: safeJsonParse(w.mods, []),
+    ammo: safeJsonParse(w.ammo, []),
+    qualities: safeJsonParse(w.qualities, w.qualities ? [w.qualities] : []),
+  }));
+
+  const powers = db.prepare(`
+    SELECT * FROM powers WHERE character_id = ? ORDER BY discipline, name
+  `).all(charId);
+
+  const talents = db.prepare(`
+    SELECT * FROM talents WHERE character_id = ? ORDER BY tier, name
+  `).all(charId);
+
+  const armor = (db.prepare(`
+    SELECT * FROM character_armor WHERE character_id = ? ORDER BY location
+  `).all(charId) as any[]).map(a => ({
+    ...a,
+    mods: safeJsonParse(a.mods, []),
+  }));
+
+  return {
+    ...character,
+    aptitudes: safeJsonParse(character.aptitudes, []),
+    traits: safeJsonParse(character.traits, []),
+    elite_advances: safeJsonParse(character.elite_advances, []),
+    characteristics,
+    skills,
+    weapons,
+    powers,
+    talents,
+    armor,
+  };
+}
+
+// GET /api/bot/users/:discordId/characters — List characters for a Discord user
+router.get('/users/:discordId/characters', (req: Request, res: Response) => {
+  const { discordId } = req.params;
+  const rows = db.prepare(`
+    SELECT id, name, portrait_url, psy_rating, wounds, fate_points_current, fate_points_max, fatigue, influence, updated_at
+    FROM characters
+    WHERE discord_user_id = ?
+    ORDER BY name
+  `).all(discordId);
+  res.json(rows);
+});
+
+// GET /api/bot/users/:discordId/characters/:name — Full character data by name (case-insensitive)
+router.get('/users/:discordId/characters/:name', (req: Request, res: Response) => {
+  const { discordId, name } = req.params;
+  const character = db.prepare(`
+    SELECT * FROM characters
+    WHERE discord_user_id = ? AND LOWER(name) = LOWER(?)
+  `).get(discordId, name) as Record<string, unknown> | undefined;
+
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  res.json(loadFullCharacter(character.id as number, character));
+});
+
+// PATCH /api/bot/users/:discordId/characters/:name/state — Update live session resources
+router.patch('/users/:discordId/characters/:name/state', (req: Request, res: Response) => {
+  const { discordId, name } = req.params;
+  const character = db.prepare(`
+    SELECT id FROM characters
+    WHERE discord_user_id = ? AND LOWER(name) = LOWER(?)
+  `).get(discordId, name) as { id: number } | undefined;
+
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const allowedFields = [
+    'fate_points_current',
+    'fate_points_max',
+    'fatigue',
+    'wounds',
+    'insanity_points',
+    'corruption',
+    'influence',
+  ];
+
+  const updates: string[] = [];
+  const values: unknown[] = [];
+
+  for (const field of allowedFields) {
+    if (req.body[field] !== undefined && typeof req.body[field] === 'number' && !Number.isNaN(req.body[field])) {
+      updates.push(`${field} = ?`);
+      values.push(req.body[field]);
+    }
+  }
+
+  if (updates.length === 0) {
+    res.status(400).json({ error: 'No valid numeric state fields provided' });
+    return;
+  }
+
+  updates.push(`updated_at = datetime('now')`);
+  values.push(character.id);
+
+  db.prepare(`UPDATE characters SET ${updates.join(', ')} WHERE id = ?`).run(...values);
+
+  const updated = db.prepare(`
+    SELECT id, name, fate_points_current, fate_points_max, fatigue, wounds, insanity_points, corruption, influence
+    FROM characters WHERE id = ?
+  `).get(character.id);
+
+  res.json(updated);
+});
+
+// PATCH /api/bot/users/:discordId/characters/:name/ammo — Update current_ammo for a character's weapon
+router.patch('/users/:discordId/characters/:name/ammo', (req: Request, res: Response) => {
+  const { discordId, name } = req.params;
+  // Only the loaded round count is writable by the bot. The weapon's magazine stat is owned by
+  // the web sheet; ammo-type effects (Hot-Shot, etc.) are applied by the bot at roll time.
+  const { weaponName, alias, currentAmmo } = req.body as {
+    weaponName?: string;
+    alias?: string;
+    currentAmmo?: number;
+  };
+
+  if (!weaponName || typeof currentAmmo !== 'number' || Number.isNaN(currentAmmo)) {
+    res.status(400).json({ error: 'weaponName and numeric currentAmmo are required' });
+    return;
+  }
+
+  const character = db.prepare(`
+    SELECT id FROM characters
+    WHERE discord_user_id = ? AND LOWER(name) = LOWER(?)
+  `).get(discordId, name) as { id: number } | undefined;
+
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const weapon = (alias
+    ? db.prepare(`
+        SELECT id FROM weapons
+        WHERE character_id = ? AND LOWER(name) = LOWER(?) AND LOWER(COALESCE(alias, '')) = LOWER(?)
+        LIMIT 1
+      `).get(character.id, weaponName, alias)
+    : db.prepare(`
+        SELECT id FROM weapons
+        WHERE character_id = ? AND (LOWER(name) = LOWER(?) OR LOWER(display_name) = LOWER(?))
+        ORDER BY CASE WHEN alias IS NULL OR alias = '' THEN 0 ELSE 1 END, id
+        LIMIT 1
+      `).get(character.id, weaponName, weaponName)) as { id: number } | undefined;
+
+  if (!weapon) {
+    res.status(404).json({ error: 'Weapon not found on character sheet' });
+    return;
+  }
+
+  const value = Math.max(0, Math.floor(currentAmmo));
+  db.prepare(`UPDATE weapons SET current_ammo = ? WHERE id = ?`).run(value, weapon.id);
+  db.prepare(`UPDATE characters SET updated_at = datetime('now') WHERE id = ?`).run(character.id);
+  res.json({ ok: true, weaponId: weapon.id, current_ammo: value });
+});
+
+export default router;

@@ -3,6 +3,8 @@ import { useState, useEffect, useCallback } from 'react';
 export interface CharacterSummary {
   id: number;
   name: string;
+  discord_user_id?: string;
+  owner_username?: string | null;
   portrait_url: string | null;
   theme_color: string;
   psy_rating: number | null;
@@ -70,6 +72,7 @@ export interface Weapon {
   type: string | null;
   pen: number | null;
   magazine: number | null;
+  current_ammo?: number | null;
   qualities: string | null; // JSON string
   weight: string | null;
   mods: AttachedMod[];
@@ -148,6 +151,7 @@ export interface Cybernetic {
 export interface CharacterFull {
   id: number;
   discord_user_id: string;
+  owner_username?: string | null;
   name: string;
   portrait_url: string | null;
   theme_color: string;
@@ -189,21 +193,22 @@ export interface CharacterFull {
   elite_advances: string[];
 }
 
-export function useCharacterList() {
+export function useCharacterList(scope: 'own' | 'all' = 'own') {
   const [characters, setCharacters] = useState<CharacterSummary[]>([]);
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/characters', { credentials: 'include' });
+      const url = scope === 'all' ? '/api/characters?scope=all' : '/api/characters';
+      const res = await fetch(url, { credentials: 'include' });
       const data = await res.json();
-      setCharacters(data);
+      setCharacters(Array.isArray(data) ? data : []);
     } catch (err) {
       console.error('Failed to load characters:', err);
     }
     setLoading(false);
-  }, []);
+  }, [scope]);
 
   useEffect(() => { refresh(); }, [refresh]);
 
@@ -214,8 +219,8 @@ export function useCharacter(id: number | null) {
   const [character, setCharacter] = useState<CharacterFull | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const load = useCallback(async (charId: number) => {
-    setLoading(true);
+  const load = useCallback(async (charId: number, silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await fetch(`/api/characters/${charId}`, { credentials: 'include' });
       if (res.ok) {
@@ -225,11 +230,25 @@ export function useCharacter(id: number | null) {
     } catch (err) {
       console.error('Failed to load character:', err);
     }
-    setLoading(false);
+    if (!silent) setLoading(false);
   }, []);
 
   useEffect(() => {
     if (id !== null) load(id);
+  }, [id, load]);
+
+  // Pick up changes made from Discord (Fate Points, fatigue, ammo) when the user returns to the tab
+  useEffect(() => {
+    if (id === null) return;
+    const refreshIfVisible = () => {
+      if (document.visibilityState === 'visible') load(id, true);
+    };
+    window.addEventListener('focus', refreshIfVisible);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    return () => {
+      window.removeEventListener('focus', refreshIfVisible);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+    };
   }, [id, load]);
 
   const update = useCallback(async (updates: Record<string, unknown>) => {

@@ -3,3 +3,4 @@ dist/
 data/*.db
 .env
 oci_retry.sh
+data/*.db-*

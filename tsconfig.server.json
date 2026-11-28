@@ -9,6 +9,7 @@
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
     "types": ["node"],
+    "rootDir": "server",
     "outDir": "./dist/server",
     "composite": true
   },

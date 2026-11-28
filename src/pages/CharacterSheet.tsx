@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { AuthUser } from '../hooks/useAuth';
 import { useCharacter, Characteristic, Weapon } from '../hooks/useCharacter';
 import TabBar from '../components/TabBar';
 import StatGrid from '../components/StatGrid';
@@ -45,9 +46,10 @@ interface Props {
   characterId: number;
   onBack: () => void;
   toast: ToastAPI;
+  currentUser?: AuthUser;
 }
 
-export default function CharacterSheet({ characterId, onBack, toast }: Props) {
+export default function CharacterSheet({ characterId, onBack, toast, currentUser }: Props) {
   const { character, loading, update } = useCharacter(characterId);
   const [activeTab, setActiveTab] = useState<Tab>('stats');
   const [editField, setEditField] = useState<string | null>(null);
@@ -257,15 +259,40 @@ export default function CharacterSheet({ characterId, onBack, toast }: Props) {
   }
 
   const hasPowers = (character.psy_rating && character.psy_rating > 0) || character.powers.length > 0;
+  const isOwner = !currentUser || character.discord_user_id === currentUser.discord_id;
+  const canDelete = isOwner || currentUser?.role === 'admin';
 
   return (
     <>
       <div className="ambient-glow" />
       <div className="page" style={{ position: 'relative', zIndex: 1 }}>
+        {/* GM / Admin Mode Banner when editing another player's sheet */}
+        {!isOwner && currentUser && (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '6px 12px',
+            marginBottom: 'var(--space-sm)',
+            borderRadius: 'var(--radius-md)',
+            fontSize: '0.78rem',
+            background: currentUser.role === 'admin' ? 'rgba(239, 68, 68, 0.14)' : 'rgba(245, 158, 11, 0.14)',
+            border: `1px solid ${currentUser.role === 'admin' ? 'rgba(239, 68, 68, 0.4)' : 'rgba(245, 158, 11, 0.4)'}`,
+            color: currentUser.role === 'admin' ? '#fca5a5' : '#fcd34d',
+          }}>
+            <span>
+              <strong>{currentUser.role === 'admin' ? '⚙ Admin Mode' : '⚜ GM Mode'}</strong> — Viewing &amp; editing{' '}
+              <strong>{character.owner_username || character.discord_user_id}</strong>&apos;s sheet
+            </span>
+          </div>
+        )}
+
         {/* Actions */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 'var(--space-md)' }}>
-          <button className="btn btn--danger" onClick={() => setShowDelete(true)} id="delete-btn" title="Delete character" style={{ fontSize: '1.2rem', padding: '4px 12px' }}>✖</button>
-        </div>
+        {canDelete && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 'var(--space-md)' }}>
+            <button className="btn btn--danger" onClick={() => setShowDelete(true)} id="delete-btn" title="Delete character" style={{ fontSize: '1.2rem', padding: '4px 12px' }}>✖</button>
+          </div>
+        )}
 
         {/* Character Header */}
         <div className="char-header">

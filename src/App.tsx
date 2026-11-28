@@ -183,6 +183,7 @@ export default function App() {
                   characterId={view.characterId}
                   onBack={() => setView({ page: 'list' })}
                   toast={toast}
+                  currentUser={user}
                 />
               ) : view.page === 'notes' ? (
                 <NotesPage
@@ -191,6 +192,7 @@ export default function App() {
                 />
               ) : (
                 <CharacterList
+                  user={user}
                   onSelectCharacter={(id, name) => setView({ page: 'sheet', characterId: id, characterName: name })}
                   toast={toast}
                   onAddCharacter={(trigger) => {

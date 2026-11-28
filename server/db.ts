@@ -4,13 +4,20 @@ import { fileURLToPath } from 'url';
 import fs from 'fs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, '..', 'data');
-const DB_PATH = path.join(DATA_DIR, 'charsheet.db');
+// Works identically from server/ (dev) and dist/server/ (prod) regardless of cwd
+const REPO_ROOT = path.basename(path.dirname(__dirname)) === 'dist'
+  ? path.resolve(__dirname, '..', '..')
+  : path.resolve(__dirname, '..');
+const DATA_DIR = path.join(REPO_ROOT, 'data');
+const DB_PATH = process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : path.join(DATA_DIR, 'charsheet.db');
 
 // Ensure data directory exists
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+const dbDir = path.dirname(DB_PATH);
+if (!fs.existsSync(dbDir)) {
+  fs.mkdirSync(dbDir, { recursive: true });
 }
+
+console.log(`[DB] Using SQLite database at: ${DB_PATH}`);
 
 const db: DatabaseType = new Database(DB_PATH);
 
@@ -255,6 +262,12 @@ try {
 } catch {}
 try {
   db.exec(`ALTER TABLE character_armor ADD COLUMN quality TEXT DEFAULT 'Common'`);
+} catch {}
+try {
+  db.exec(`ALTER TABLE weapons ADD COLUMN current_ammo INTEGER`);
+} catch {}
+try {
+  db.exec(`ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'player'`);
 } catch {}
 try {
   // Migrate character_armor to remove UNIQUE constraint and location CHECK

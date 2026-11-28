@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { useState, useEffect, useCallback } from 'react';
+import { AuthUser, UserRole } from '../hooks/useAuth';
 import { CharacterSummary, useCharacterList } from '../hooks/useCharacter';
 import EditModal from '../components/EditModal';
 import ChargenWizard from '../components/ChargenWizard';
@@ -11,16 +11,43 @@ interface ToastAPI {
   info: (msg: string) => void;
 }
 
+interface AdminUserRow {
+  discord_id: string;
+  username: string;
+  avatar_url: string | null;
+  role: UserRole;
+  last_login: string | null;
+  character_count: number;
+  is_env_admin: boolean;
+}
+
 interface Props {
+  user: AuthUser;
   onSelectCharacter: (id: number, name: string) => void;
   toast: ToastAPI;
   onAddCharacter?: (trigger: () => void) => void;
   onCreatingChange?: (creating: boolean) => void;
 }
 
-export default function CharacterList({ onSelectCharacter, toast, onAddCharacter, onCreatingChange }: Props) {
-  const { characters, loading, refresh } = useCharacterList();
+export default function CharacterList({ user, onSelectCharacter, toast, onAddCharacter, onCreatingChange }: Props) {
+  const isGmOrAdmin = user.role === 'gm' || user.role === 'admin';
+  const isAdmin = user.role === 'admin';
+
+  const [gmMode, setGmMode] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const { characters, loading, refresh } = useCharacterList(isGmOrAdmin && gmMode ? 'all' : 'own');
   const [showChargen, setShowChargen] = useState(false);
+
+  // Admin modal state
+  const [showAdminModal, setShowAdminModal] = useState(false);
+  const [adminUsers, setAdminUsers] = useState<AdminUserRow[]>([]);
+  const [adminChars, setAdminChars] = useState<CharacterSummary[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(false);
+  const [preassignId, setPreassignId] = useState('');
+  const [preassignName, setPreassignName] = useState('');
+  const [preassignRole, setPreassignRole] = useState<UserRole>('gm');
+  const [transferCharId, setTransferCharId] = useState('');
+  const [transferTargetId, setTransferTargetId] = useState('');
 
   const setChargen = (val: boolean) => {
     setShowChargen(val);
@@ -29,6 +56,110 @@ export default function CharacterList({ onSelectCharacter, toast, onAddCharacter
 
   // Register trigger with parent so bezel button can fire it
   useState(() => { onAddCharacter?.(() => setChargen(true)); });
+
+  const toastError = toast.error;
+  const loadAdminUsers = useCallback(async () => {
+    if (!isAdmin) return;
+    setLoadingUsers(true);
+    try {
+      const [usersRes, charsRes] = await Promise.all([
+        fetch('/api/admin/users', { credentials: 'include' }),
+        fetch('/api/characters?scope=all', { credentials: 'include' }),
+      ]);
+      if (usersRes.ok) {
+        const data = await usersRes.json();
+        setAdminUsers(Array.isArray(data) ? data : []);
+      } else {
+        toastError('Failed to load users');
+      }
+      if (charsRes.ok) {
+        const cData = await charsRes.json();
+        setAdminChars(Array.isArray(cData) ? cData : []);
+      }
+    } catch {
+      toastError('Network error loading users');
+    }
+    setLoadingUsers(false);
+  }, [isAdmin, toastError]);
+
+  useEffect(() => {
+    if (showAdminModal) {
+      loadAdminUsers();
+    }
+  }, [showAdminModal, loadAdminUsers]);
+
+  const handleRoleChange = async (discordId: string, newRole: UserRole) => {
+    try {
+      const res = await fetch(`/api/admin/users/${encodeURIComponent(discordId)}/role`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: newRole }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setAdminUsers(prev => prev.map(u => (u.discord_id === discordId ? { ...u, role: newRole } : u)));
+        toast.success(`Updated role to ${newRole.toUpperCase()}`);
+      } else {
+        toast.error(data.error || 'Failed to update role');
+      }
+    } catch {
+      toast.error('Network error updating role');
+    }
+  };
+
+  const handlePreassign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!preassignId.trim()) return;
+    try {
+      const res = await fetch('/api/admin/users/preassign', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          discord_id: preassignId.trim(),
+          username: preassignName.trim() || undefined,
+          role: preassignRole,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        toast.success(`Assigned ${preassignRole.toUpperCase()} to ${data.username}`);
+        setPreassignId('');
+        setPreassignName('');
+        loadAdminUsers();
+      } else {
+        toast.error(data.error || 'Failed to assign role');
+      }
+    } catch {
+      toast.error('Network error assigning role');
+    }
+  };
+
+  const handleTransferOwner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transferCharId || !transferTargetId) return;
+    try {
+      const res = await fetch(`/api/admin/characters/${encodeURIComponent(transferCharId)}/owner`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target_discord_id: transferTargetId }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        toast.success(`Transferred "${data.name}" to ${data.owner_username}`);
+        setTransferCharId('');
+        setTransferTargetId('');
+        loadAdminUsers();
+        refresh();
+      } else {
+        toast.error(data.error || 'Failed to transfer character');
+      }
+    } catch {
+      toast.error('Network error transferring character');
+    }
+  };
 
   const handleChargenComplete = async (charData: any) => {
     try {
@@ -57,6 +188,17 @@ export default function CharacterList({ onSelectCharacter, toast, onAddCharacter
     return <ChargenWizard onComplete={handleChargenComplete} onCancel={() => setChargen(false)} />;
   }
 
+  const filteredCharacters = gmMode && searchQuery.trim()
+    ? characters.filter(c => {
+        const q = searchQuery.toLowerCase();
+        return (
+          c.name.toLowerCase().includes(q) ||
+          (c.owner_username || '').toLowerCase().includes(q) ||
+          (c.discord_user_id || '').toLowerCase().includes(q)
+        );
+      })
+    : characters;
+
   if (loading) {
     return (
       <div className="page">
@@ -78,19 +220,89 @@ export default function CharacterList({ onSelectCharacter, toast, onAddCharacter
     <div className="page">
       <div className="page-header">
         <h1 className="page-title">G-1289 Primer</h1>
-        <p className="page-subtitle">Select a character to view or edit</p>
+        <p className="page-subtitle">
+          {gmMode ? 'Viewing all player character sheets' : 'Select a character to view or edit'}
+        </p>
       </div>
 
+      {/* GM / Admin Mode Controls */}
+      {isGmOrAdmin && (
+        <div style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: 'var(--space-sm)',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          marginBottom: 'var(--space-md)',
+          padding: 'var(--space-sm)',
+          borderRadius: 'var(--radius-md)',
+          background: 'rgba(255, 255, 255, 0.04)',
+          border: '1px solid var(--border-color)',
+        }}>
+          <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <button
+              className={`btn ${!gmMode ? 'btn--primary' : ''}`}
+              onClick={() => setGmMode(false)}
+              style={{ fontSize: '0.8rem', padding: '6px 12px' }}
+            >
+              My Sheets
+            </button>
+            <button
+              className={`btn ${gmMode ? 'btn--primary' : ''}`}
+              onClick={() => setGmMode(true)}
+              style={{ fontSize: '0.8rem', padding: '6px 12px' }}
+            >
+              ⚜ {isAdmin ? 'All Sheets (GM / Admin)' : 'All Sheets (GM Mode)'}
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+            <span className="badge" style={{
+              fontSize: '0.7rem',
+              background: isAdmin ? 'rgba(239, 68, 68, 0.2)' : 'rgba(245, 158, 11, 0.2)',
+              color: isAdmin ? '#fca5a5' : '#fcd34d',
+              border: `1px solid ${isAdmin ? 'rgba(239, 68, 68, 0.45)' : 'rgba(245, 158, 11, 0.45)'}`,
+            }}>
+              {isAdmin ? '⚙ ADMIN' : '⚜ GM'}
+            </span>
+            {isAdmin && (
+              <button
+                className="btn"
+                onClick={() => setShowAdminModal(true)}
+                style={{ fontSize: '0.8rem', padding: '6px 10px' }}
+              >
+                Manage Roles
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Search filter in GM Mode */}
+      {isGmOrAdmin && gmMode && (
+        <div style={{ marginBottom: 'var(--space-md)' }}>
+          <input
+            className="input"
+            placeholder="Filter by character or player name..."
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+          />
+        </div>
+      )}
 
       {/* Character Grid */}
-      {characters.length === 0 ? (
+      {filteredCharacters.length === 0 ? (
         <div className="empty-state">
           <div className="empty-state__icon">📋</div>
-          <p className="empty-state__text">No characters yet. Import from Google Sheets or create a new one!</p>
+          <p className="empty-state__text">
+            {gmMode
+              ? 'No matching player characters found.'
+              : 'No characters yet. Import from Google Sheets or create a new one!'}
+          </p>
         </div>
       ) : (
         <div className="char-card-grid">
-          {characters.map((char: CharacterSummary) => (
+          {filteredCharacters.map((char: CharacterSummary) => (
             <div
               key={char.id}
               className="glass-card char-card"
@@ -102,6 +314,11 @@ export default function CharacterList({ onSelectCharacter, toast, onAddCharacter
                 <img src={char.portrait_url} alt={char.name} className="char-card__portrait" />
               )}
               <div className="char-card__name">{char.name}</div>
+              {gmMode && (
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                  Player: <strong>{char.owner_username || char.discord_user_id}</strong>
+                </div>
+              )}
               <div className="char-card__meta">
                 {char.wounds && `♱ ${char.wounds}`}
                 {char.psy_rating && ` · ☸ PR ${char.psy_rating}`}
@@ -111,7 +328,163 @@ export default function CharacterList({ onSelectCharacter, toast, onAddCharacter
         </div>
       )}
 
+      {/* Admin Role Management Modal */}
+      {isAdmin && showAdminModal && (
+        <EditModal title="⚙ Admin — Manage GM & User Roles" onClose={() => setShowAdminModal(false)}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
+            {/* Pre-assign by Discord ID */}
+            <form onSubmit={handlePreassign} style={{
+              padding: 'var(--space-sm)',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--bg-secondary)',
+              border: '1px solid var(--border-color)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+            }}>
+              <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>Assign Role by Discord User ID</div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                Grant GM or Admin access even before the user logs in for the first time.
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                <input
+                  className="input"
+                  placeholder="Discord User ID (e.g. 123456789012345678)"
+                  value={preassignId}
+                  onChange={e => setPreassignId(e.target.value)}
+                  style={{ flex: 2, minWidth: 160 }}
+                />
+                <input
+                  className="input"
+                  placeholder="Label (optional)"
+                  value={preassignName}
+                  onChange={e => setPreassignName(e.target.value)}
+                  style={{ flex: 1, minWidth: 100 }}
+                />
+                <select
+                  className="input"
+                  value={preassignRole}
+                  onChange={e => setPreassignRole(e.target.value as UserRole)}
+                  style={{ width: 95 }}
+                >
+                  <option value="gm">GM</option>
+                  <option value="admin">Admin</option>
+                  <option value="player">Player</option>
+                </select>
+                <button type="submit" className="btn btn--primary" style={{ padding: '6px 12px' }}>
+                  Assign
+                </button>
+              </div>
+            </form>
 
+            {/* Transfer Character Ownership */}
+            <form onSubmit={handleTransferOwner} style={{
+              padding: 'var(--space-sm)',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--bg-secondary)',
+              border: '1px solid var(--border-color)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+            }}>
+              <div style={{ fontSize: '0.8rem', fontWeight: 600 }}>Transfer Character Ownership</div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                <select
+                  className="input"
+                  value={transferCharId}
+                  onChange={e => setTransferCharId(e.target.value)}
+                  style={{ flex: 1, minWidth: 150 }}
+                >
+                  <option value="">— Select Character —</option>
+                  {adminChars.map(c => (
+                    <option key={c.id} value={String(c.id)}>
+                      {c.name} ({c.owner_username || c.discord_user_id})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="input"
+                  value={transferTargetId}
+                  onChange={e => setTransferTargetId(e.target.value)}
+                  style={{ flex: 1, minWidth: 140 }}
+                >
+                  <option value="">— New Owner —</option>
+                  {adminUsers.map(u => (
+                    <option key={u.discord_id} value={u.discord_id}>
+                      {u.username} ({u.discord_id})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="btn btn--primary"
+                  disabled={!transferCharId || !transferTargetId}
+                  style={{ padding: '6px 12px' }}
+                >
+                  Transfer
+                </button>
+              </div>
+            </form>
+
+            {/* Registered Users Table */}
+            <div>
+              <div style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '6px' }}>
+                Users ({adminUsers.length})
+              </div>
+              {loadingUsers ? (
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Loading users...</div>
+              ) : adminUsers.length === 0 ? (
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>No users found yet.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '45vh', overflowY: 'auto' }}>
+                  {adminUsers.map(u => (
+                    <div
+                      key={u.discord_id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '8px',
+                        padding: '8px 10px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--bg-secondary)',
+                        border: '1px solid var(--border-color)',
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>
+                          {u.username}
+                          {u.discord_id === user.discord_id && (
+                            <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 6 }}>(You)</span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                          ID: {u.discord_id} · {u.character_count} {u.character_count === 1 ? 'sheet' : 'sheets'}
+                          {u.is_env_admin && ' · Env Admin'}
+                        </div>
+                      </div>
+                      <select
+                        className="input"
+                        value={u.role}
+                        disabled={u.is_env_admin || u.discord_id === user.discord_id}
+                        onChange={e => handleRoleChange(u.discord_id, e.target.value as UserRole)}
+                        style={{ width: 105, padding: '4px 6px', fontSize: '0.8rem' }}
+                      >
+                        <option value="player">Player</option>
+                        <option value="gm">GM</option>
+                        <option value="admin">Admin</option>
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="modal-sheet__actions" style={{ marginTop: 'var(--space-md)' }}>
+            <button className="btn" onClick={() => setShowAdminModal(false)}>Close</button>
+          </div>
+        </EditModal>
+      )}
 
       {/* Render the static bottom bezel tabs */}
       <TabBar activeTab={'' as any} onTabChange={() => {}} hasPowers={false} />
