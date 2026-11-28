@@ -171,6 +171,46 @@ export default function App() {
 
         {/* Center Column */}
         <div className="dataslate-center-column">
+          {/* Mobile Top Command Bar (visible only on <= 768px where left bezel is hidden) */}
+          <div className="mobile-top-bar">
+            <div className="mobile-top-bar__brand">
+              <img src="/crt-aquila.png" alt="" className="mobile-top-bar__aquila" />
+              <span>G-1289</span>
+            </div>
+            <div className="mobile-top-bar__actions">
+              {view.page !== 'list' && (
+                <button
+                  className="mobile-top-btn"
+                  onClick={() => setView({ page: 'list' })}
+                  title="Home"
+                >
+                  ⌂ Home
+                </button>
+              )}
+              <button
+                className="mobile-top-btn"
+                onClick={handleAddCharBtn}
+                title="Add New Character"
+              >
+                + New
+              </button>
+              <button
+                className={`mobile-top-btn ${showDice ? 'mobile-top-btn--active' : ''}`}
+                onClick={() => setShowDice(d => !d)}
+                title="Dice Roller"
+              >
+                🎲 Dice
+              </button>
+              <button
+                className={`mobile-top-btn ${view.page === 'notes' ? 'mobile-top-btn--active' : ''}`}
+                onClick={handleJournalBtn}
+                title="Journal"
+              >
+                📓 Notes
+              </button>
+            </div>
+          </div>
+
           <div className="dataslate-center">
             <div className="crt-inquisition-watermark" />
             <div className="crt-aquila-watermark" />

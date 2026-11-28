@@ -333,8 +333,8 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
 
         {/* Tab Content */}
         {activeTab === 'stats' && (
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="stats-layout">
+            <div style={{ flex: 1, minWidth: 0, width: '100%' }}>
               <StatGrid characteristics={character.characteristics} onEdit={handleEditStat} />
             </div>
             <div className="resource-row resource-row--side">
