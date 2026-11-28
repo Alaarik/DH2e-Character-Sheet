@@ -6,6 +6,7 @@ import EditModal from './EditModal';
 interface Props {
   character: CharacterFull;
   update: (updates: Record<string, unknown>) => Promise<void>;
+  onManifestPower?: (opts: { powerName: string; tn: number; defaultFocus: 'fettered' | 'unfettered' | 'push'; defaultPush: number; maxPush: number }) => void;
 }
 
 export interface PowerTemplate {
@@ -27,7 +28,7 @@ export interface PowerTemplate {
   special: string;
 }
 
-export default function PowersTab({ character, update }: Props) {
+export default function PowersTab({ character, update, onManifestPower }: Props) {
   const [templates, setTemplates] = useState<PowerTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingField, setEditingField] = useState<string | null>(null);
@@ -160,7 +161,24 @@ export default function PowersTab({ character, update }: Props) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
           {character.powers.map(p => {
              const tmpl = templates.find(t => t.name.toLowerCase() === p.name.toLowerCase());
-             return <PowerCard key={p.id} power={p} template={tmpl} effectivePR={effectivePR} character={character} onDelete={() => handleDeletePower(p.id)} />;
+             const focusLower = (character.current_focus || 'Unfettered').toLowerCase() as 'fettered' | 'unfettered' | 'push';
+             return (
+               <PowerCard
+                 key={p.id}
+                 power={p}
+                 template={tmpl}
+                 effectivePR={effectivePR}
+                 character={character}
+                 onDelete={() => handleDeletePower(p.id)}
+                 onManifest={onManifestPower ? (tn) => onManifestPower({
+                   powerName: tmpl?.name || p.name,
+                   tn,
+                   defaultFocus: focusLower,
+                   defaultPush: character.current_push_amount || 1,
+                   maxPush,
+                 }) : undefined}
+               />
+             );
           })}
         </div>
       )}

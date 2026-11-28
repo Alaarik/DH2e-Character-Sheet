@@ -546,7 +546,23 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
         )}
 
         {activeTab === 'powers' && (
-          <PowersTab character={character} update={update} />
+          <PowersTab
+            character={character}
+            update={update}
+            onManifestPower={({ powerName, tn, defaultFocus, defaultPush, maxPush }) =>
+              setPendingRoll({
+                characterId: character.id,
+                characterName: character.name,
+                type: 'power',
+                displayLabel: powerName,
+                powerName,
+                targetNumber: tn,
+                defaultFocus,
+                defaultPush,
+                maxPush,
+              })
+            }
+          />
         )}
 
         {activeTab === 'features' && (

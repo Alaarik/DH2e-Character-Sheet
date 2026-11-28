@@ -7,6 +7,7 @@ interface Props {
   effectivePR: number;
   character: CharacterFull;
   onDelete?: () => void;
+  onManifest?: (tn: number) => void;
 }
 
 function resolvePR(formula: string, pr: number): string {
@@ -18,12 +19,27 @@ function resolvePR(formula: string, pr: number): string {
   return str;
 }
 
-export default function PowerCard({ power, template, effectivePR, character, onDelete }: Props) {
+export default function PowerCard({ power, template, effectivePR, character, onDelete, onManifest }: Props) {
   if (!template) {
     return (
       <div className="glass-card power-card" style={{ position: 'relative' }}>
-        <div className="power-card__name" style={{ fontSize: '1.2rem', fontWeight: 'bold' }}>{power.name}</div>
-        <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Details not found in ruleset spreadsheet.</div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingRight: 30 }}>
+          <div>
+            <div className="power-card__name" style={{ fontSize: '1.2rem', fontWeight: 'bold' }}>{power.name}</div>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Details not found in ruleset spreadsheet.</div>
+          </div>
+          {onManifest && (
+            <button
+              type="button"
+              className="btn btn--primary"
+              style={{ padding: '4px 10px', fontSize: '0.75rem' }}
+              onClick={() => onManifest(0)}
+              title={`Manifest ${power.name} via Discord bot`}
+            >
+              ☸ Manifest
+            </button>
+          )}
+        </div>
         {onDelete && (
           <button style={{ position: 'absolute', top: '8px', right: '8px', background: 'transparent', border: 'none', cursor: 'pointer', fontSize: '1.2rem' }} onClick={onDelete}>🗑️</button>
         )}
@@ -59,9 +75,22 @@ export default function PowerCard({ power, template, effectivePR, character, onD
             {template.discipline} {template.technique && template.technique !== '-' ? `· ${template.technique}` : ''}
           </div>
         </div>
-        <div style={{ textAlign: 'right', background: 'rgba(255,255,255,0.05)', padding: '4px 8px', borderRadius: '4px' }}>
-          <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Focus Test ({testCharName})</div>
-          <div style={{ fontSize: '1.2rem', fontWeight: 'bold', color: 'var(--color-primary)' }}>{tn}</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {onManifest && (
+            <button
+              type="button"
+              className="btn btn--primary"
+              style={{ padding: '5px 10px', fontSize: '0.75rem' }}
+              onClick={() => onManifest(tn)}
+              title={`Manifest ${template.name} via Discord bot`}
+            >
+              ☸ Manifest
+            </button>
+          )}
+          <div style={{ textAlign: 'right', background: 'rgba(255,255,255,0.05)', padding: '4px 8px', borderRadius: '4px' }}>
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Focus Test ({testCharName})</div>
+            <div style={{ fontSize: '1.2rem', fontWeight: 'bold', color: 'var(--color-primary)' }}>{tn}</div>
+          </div>
         </div>
       </div>
 

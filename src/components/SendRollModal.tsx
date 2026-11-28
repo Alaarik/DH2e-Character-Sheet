@@ -4,14 +4,19 @@ import EditModal from './EditModal';
 export interface PendingRoll {
   characterId: number;
   characterName: string;
-  type: 'characteristic' | 'skill' | 'attack';
+  type: 'characteristic' | 'skill' | 'attack' | 'power';
   displayLabel: string;
   targetNumber: number;
-  // Exact key the bot's /test or /attack command expects
+  // Exact key the bot's /test, /attack, or /power command expects
   skillKey?: string;
   weaponName?: string;
   weaponCategory?: 'Melee' | 'Ranged';
   damageFormula?: string;
+  // /power defaults from sheet
+  powerName?: string;
+  defaultFocus?: 'fettered' | 'unfettered' | 'push';
+  defaultPush?: number;
+  maxPush?: number;
 }
 
 interface DiscordChannel {
@@ -31,7 +36,7 @@ interface RollResponse {
   ok: boolean;
   channelId: string;
   channelName: string;
-  command: 'test' | 'attack';
+  command: 'test' | 'attack' | 'power';
   summary?: BotCommandSummary | null;
 }
 
@@ -69,6 +74,9 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
   const [modifier, setModifier] = useState<number>(0);
   const [range, setRange] = useState<string>('');
   const [selectedActions, setSelectedActions] = useState<string[]>([]);
+  const [focus, setFocus] = useState<'fettered' | 'unfettered' | 'push'>(roll.defaultFocus || 'unfettered');
+  const [pushAmount, setPushAmount] = useState<number>(roll.defaultPush || 1);
+  const [powerCalledShot, setPowerCalledShot] = useState<boolean>(false);
   const [loa, setLoa] = useState<boolean>(false);
   const [customLabel, setCustomLabel] = useState<string>('');
   const [rolling, setRolling] = useState<boolean>(false);
@@ -129,9 +137,17 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
           type: roll.type,
           skill: roll.skillKey,
           weapon: roll.weaponName,
+          power: roll.powerName,
+          focus: roll.type === 'power' ? focus : undefined,
+          push: roll.type === 'power' && focus === 'push' ? pushAmount : undefined,
           range: roll.type === 'attack' && roll.weaponCategory === 'Ranged' && range ? range : undefined,
-          action: roll.type === 'attack' && selectedActions.length > 0 ? selectedActions.join(', ') : undefined,
-          label: roll.type !== 'attack' && customLabel.trim() ? customLabel.trim() : undefined,
+          action:
+            roll.type === 'attack' && selectedActions.length > 0
+              ? selectedActions.join(', ')
+              : roll.type === 'power' && powerCalledShot
+                ? 'called_shot'
+                : undefined,
+          label: roll.type !== 'attack' && roll.type !== 'power' && customLabel.trim() ? customLabel.trim() : undefined,
           modifier,
           loa,
         }),
@@ -152,7 +168,13 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
 
   return (
     <EditModal
-      title={roll.type === 'attack' ? `⚔️ /attack — ${roll.weaponName}` : `🎲 /test — ${roll.displayLabel}`}
+      title={
+        roll.type === 'attack'
+          ? `⚔️ /attack — ${roll.weaponName}`
+          : roll.type === 'power'
+            ? `☸ /power — ${roll.powerName || roll.displayLabel}`
+            : `🎲 /test — ${roll.displayLabel}`
+      }
       onClose={onClose}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
@@ -168,14 +190,19 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
         }}>
           <div>
             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-              {roll.characterName} · Bot {roll.type === 'attack' ? '/attack' : '/test'}
+              {roll.characterName} · Bot {roll.type === 'attack' ? '/attack' : roll.type === 'power' ? '/power' : '/test'}
             </div>
             <div style={{ fontSize: '0.82rem', color: 'var(--text-primary)', fontWeight: 600, marginTop: 2 }}>
-              {roll.type === 'attack' ? roll.weaponName : roll.displayLabel}
+              {roll.type === 'attack' ? roll.weaponName : roll.type === 'power' ? roll.powerName : roll.displayLabel}
             </div>
             {roll.type === 'attack' && roll.damageFormula && (
               <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>
                 Bot handles qualities, mods, ammo, fatigue &amp; Fate Point buttons
+              </div>
+            )}
+            {roll.type === 'power' && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                Bot handles PR scaling, Psychic Phenomena/Perils, damage &amp; Fate Point buttons
               </div>
             )}
           </div>
@@ -211,6 +238,54 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
                 {result.summary.description.replace(/\*\*/g, '')}
               </div>
             )}
+          </div>
+        )}
+
+        {/* Power-only controls: Focus Level, Push Amount, Called Shot */}
+        {roll.type === 'power' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-end' }}>
+              <div style={{ flex: 1 }}>
+                <label htmlFor="power-focus-select" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                  Focus Level
+                </label>
+                <select
+                  id="power-focus-select"
+                  className="input"
+                  value={focus}
+                  onChange={e => setFocus(e.target.value as 'fettered' | 'unfettered' | 'push')}
+                >
+                  <option value="fettered">Fettered (PR/2, No Phenomena)</option>
+                  <option value="unfettered">Unfettered (PR, Phenomena on Doubles)</option>
+                  <option value="push">Push (PR + Bonus, Phenomena)</option>
+                </select>
+              </div>
+              {focus === 'push' && (
+                <div style={{ width: 95 }}>
+                  <label htmlFor="power-push-select" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                    Push
+                  </label>
+                  <select
+                    id="power-push-select"
+                    className="input"
+                    value={pushAmount}
+                    onChange={e => setPushAmount(parseInt(e.target.value, 10) || 1)}
+                  >
+                    {Array.from({ length: roll.maxPush || 3 }, (_, i) => i + 1).map(n => (
+                      <option key={n} value={n}>+{n}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: 'var(--text-primary)', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={powerCalledShot}
+                onChange={e => setPowerCalledShot(e.target.checked)}
+              />
+              Called Shot (-20)
+            </label>
           </div>
         )}
 
@@ -297,7 +372,7 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
           </label>
         </div>
 
-        {roll.type !== 'attack' && (
+        {roll.type !== 'attack' && roll.type !== 'power' && (
           <div>
             <label htmlFor="roll-label-input" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: 4 }}>
               Label Override (optional)
