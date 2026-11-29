@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Quantico:ital,wght@0,400;0,700;1,400;1,700&display=swap');
+
 /* ═══════════════════════════════════════════════════════
    Dark Heresy Character Sheet — Design System
    Premium dark theme with glassmorphism
@@ -90,8 +92,6 @@ html {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
-
-@import url('https://fonts.googleapis.com/css2?family=Quantico:ital,wght@0,400;0,700;1,400;1,700&display=swap');
 
 body {
   font-family: 'Copperplate Gothic Bold', 'Copperplate Gothic', 'Copperplate', 'Copperplate Gothic Light', 'BankGothic Md BT', 'Bank Gothic MD', 'Bank Gothic', 'Quantico', sans-serif;

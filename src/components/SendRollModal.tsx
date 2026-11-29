@@ -60,8 +60,8 @@ const RANGE_OPTIONS = [
   { label: 'Extreme Range (-30)', value: '-30' },
 ];
 
-const RANGED_ACTIONS = ['Half Aim', 'Full Aim', 'Semi-Auto', 'Full Auto', 'Called Shot'];
-const MELEE_ACTIONS = ['Half Aim', 'Full Aim', 'All-Out Attack', 'Charge', 'Called Shot', 'Swift Attack', 'Lightning Attack'];
+const RANGED_ACTIONS = ['Aim', 'Full Aim', 'Standard', 'Semi-Auto', 'Full Auto', 'Called Shot'];
+const MELEE_ACTIONS = ['Aim', 'Full Aim', 'Standard', 'All Out', 'Charge', 'Called Shot', 'Swift Attack', 'Lightning Attack'];
 
 export default function SendRollModal({ roll, onClose, toast }: Props) {
   const [channels, setChannels] = useState<DiscordChannel[]>([]);
