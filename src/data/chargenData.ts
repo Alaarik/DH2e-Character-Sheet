@@ -33,24 +33,103 @@ export interface ParsedChoices {
   choices: string[][];  // each sub-array is a set of options for one "or" choice
 }
 
+// Known DH2e talent/trait names that legitimately contain an internal comma
+const COMMA_PROTECTED_NAMES = [
+  'Look Out, Sir!',
+  'Faith, Our Shield',
+  'Suffering, Our Prayer',
+];
+
+function protectCommas(raw: string): string {
+  let out = raw;
+  COMMA_PROTECTED_NAMES.forEach((name, idx) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    out = out.replace(new RegExp(escaped, 'gi'), `__COMMA_PROTECT_${idx}__`);
+  });
+  return out;
+}
+
+function restoreCommas(str: string): string {
+  let out = str;
+  COMMA_PROTECTED_NAMES.forEach((name, idx) => {
+    out = out.replace(new RegExp(`__COMMA_PROTECT_${idx}__`, 'g'), name);
+  });
+  return out;
+}
+
+/**
+ * Strip leaked prose from spreadsheet cells before parsing comma/or lists:
+ * - Drops secondary lines that look like named Special Ability paragraphs ("Comfort in Monotony: ...")
+ * - Drops standalone "Name: long sentence..." prose
+ * - Truncates explanatory clauses after semicolons ("; If he chooses...")
+ * - Removes "(see page 137 of ...)" rulebook cross-references
+ */
+function sanitizeSpreadsheetList(raw: string): string {
+  // Split lines and drop any line that is clearly a Special Ability prose paragraph ("Title: sentence...")
+  const lines = raw
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(l => l && !/^[A-Z][^:]{2,45}:\s+\S+\s+\S+\s+\S+/.test(l));
+
+  let cleaned = lines.join(', ');
+  // Remove rulebook page cross-references like "(see page 137 of the Dark Heresy core rulebook)"
+  cleaned = cleaned.replace(/\s*\(see\s+pages?\s+[^)]+\)/gi, '');
+  // Drop trailing semicolon-delimited explanatory prose ("; If he chooses...")
+  const semiIdx = cleaned.indexOf(';');
+  if (semiIdx !== -1) {
+    cleaned = cleaned.slice(0, semiIdx);
+  }
+  return cleaned.trim();
+}
+
+/**
+ * Split a string on top-level " and " (outside parentheses), preserving
+ * parenthetical phrases like "Resistance (Fear and Pinning)".
+ */
+function splitOnAndRespectingParens(str: string): string[] {
+  const parts: string[] = [];
+  let current = '';
+  let depth = 0;
+  let i = 0;
+
+  while (i < str.length) {
+    const c = str[i];
+    if (c === '(') depth++;
+    else if (c === ')') depth--;
+
+    if (depth === 0 && str.slice(i, i + 5).toLowerCase() === ' and ') {
+      parts.push(current.trim());
+      current = '';
+      i += 5;
+      continue;
+    }
+    current += c;
+    i++;
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+
 /**
  * Parse a skill/talent string from the sheets into auto-assigned items and choice groups.
  * Handles patterns like:
  *   "Athletics, Charm or Intimidate, Common Lore (Imperial Creed), Dodge or Medicae"
  *   "Cold Hearted or Iron Faith, Hatred (Heretical Cults, Mutants, or Xenos)"
- * 
- * Rules:
- * - Split on ", " but respect parentheses (commas inside parens are part of the item name)
- * - After splitting, check each segment for " or " outside parentheses → choice group
- * - Trim ", and" / "and " separators at segment boundaries
+ *   "Look Out, Sir! or Rapid Reload"
+ *   "Die Hard and Resistance (Fear and Pinning)"
  */
 export function parseChoiceString(raw: string): ParsedChoices {
   if (!raw || !raw.trim()) return { auto: [], choices: [] };
 
+  const sanitized = sanitizeSpreadsheetList(raw);
+  if (!sanitized) return { auto: [], choices: [] };
+
+  const protectedRaw = protectCommas(sanitized);
+
   const auto: string[] = [];
   const choices: string[][] = [];
 
-  const segments = splitRespectingParens(raw);
+  const segments = splitRespectingParens(protectedRaw);
 
   for (let seg of segments) {
     seg = seg.trim();
@@ -62,16 +141,22 @@ export function parseChoiceString(raw: string): ParsedChoices {
     if (orParts.length > 1) {
       const flatChoiceOptions: string[] = [];
       for (const p of orParts) {
-        const expanded = expandParenthetical(p.trim());
+        const expanded = expandParenthetical(restoreCommas(p.trim()));
         flatChoiceOptions.push(...expanded.auto);
         expanded.choices.forEach(cGroup => flatChoiceOptions.push(...cGroup));
       }
       choices.push(flatChoiceOptions.filter(Boolean));
     } else {
-      // It's a single item, but might have internal parens like "Common Lore (Planetary Defence Forces, Tech or War)"
-      const expanded = expandParenthetical(seg);
-      auto.push(...expanded.auto);
-      choices.push(...expanded.choices);
+      // Split top-level " and " (e.g. "Die Hard and Resistance (Fear and Pinning)")
+      const andParts = splitOnAndRespectingParens(seg);
+      for (const ap of andParts) {
+        const restored = restoreCommas(ap.trim());
+        if (!restored) continue;
+        // Single item, may have internal parens like "Common Lore (Planetary Defence Forces, Tech or War)"
+        const expanded = expandParenthetical(restored);
+        auto.push(...expanded.auto);
+        choices.push(...expanded.choices);
+      }
     }
   }
 
