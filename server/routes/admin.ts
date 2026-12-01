@@ -1,6 +1,12 @@
 import { Router, Request, Response } from 'express';
 import db from '../db.js';
 import { authMiddleware, requireAdmin, getEnvAdminIds, resolveUserRole, UserRole } from '../middleware/auth.js';
+import { clearWeaponsCache } from './weapons.js';
+import { clearPowersCache } from './powers.js';
+import { clearTalentsCache } from './talents.js';
+import { clearArmorCache } from './armor.js';
+import { clearGearCache } from './gear.js';
+import { clearChargenCache } from './chargen.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -153,6 +159,51 @@ router.patch('/characters/:id/owner', (req: Request, res: Response) => {
     name: character.name,
     discord_user_id: trimmedTarget,
     owner_username: targetUser.username,
+  });
+});
+
+// POST /api/admin/refresh-data — Clear all Sheet Google Sheets caches and trigger Discord Bot /internal/refresh
+router.post('/refresh-data', async (_req: Request, res: Response) => {
+  clearWeaponsCache();
+  clearPowersCache();
+  clearTalentsCache();
+  clearArmorCache();
+  clearGearCache();
+  clearChargenCache();
+
+  const botUrl = (process.env.BOT_INTERNAL_URL || 'http://127.0.0.1:3002').replace(/\/$/, '');
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (process.env.BOT_API_KEY) {
+    headers['x-bot-api-key'] = process.env.BOT_API_KEY;
+  }
+
+  let botRefreshed = false;
+  let botMessage = 'Bot internal server unreachable (run /refresh in Discord)';
+  let botCounts: Record<string, number> | null = null;
+
+  try {
+    const botRes = await fetch(`${botUrl}/internal/refresh`, {
+      method: 'POST',
+      headers,
+    });
+    const botData = (await botRes.json().catch(() => ({}))) as any;
+    if (botRes.ok && botData.ok) {
+      botRefreshed = true;
+      botMessage = `Refreshed at ${botData.lastUpdated || 'now'}`;
+      botCounts = botData.counts || null;
+    } else {
+      botMessage = botData.error || `Bot returned HTTP ${botRes.status}`;
+    }
+  } catch (err: any) {
+    botMessage = err?.message || botMessage;
+  }
+
+  res.json({
+    ok: true,
+    sheetRefreshed: true,
+    botRefreshed,
+    botMessage,
+    botCounts,
   });
 });
 

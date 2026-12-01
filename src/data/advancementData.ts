@@ -29,6 +29,7 @@ export const CHARACTERISTIC_APTITUDES: Record<string, string[][]> = {
 export const SKILL_APTITUDES: Record<string, string[][]> = {
   'Acrobatics':            [['Agility'], ['General']],
   'Athletics':             [['Strength'], ['General']],
+  'Augury':                [['Knowledge'], ['Psyker']],
   'Awareness':             [['Perception'], ['General']],
   'Charm':                 [['Fellowship'], ['Social']],
   'Command':               [['Fellowship'], ['Leadership']],

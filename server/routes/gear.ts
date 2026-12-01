@@ -31,6 +31,11 @@ let cachedTemplates: GearTemplate[] | null = null;
 let lastFetchTime = 0;
 const CACHE_TTL = 60 * 60 * 1000; // 1 hour
 
+export function clearGearCache(): void {
+  cachedTemplates = null;
+  lastFetchTime = 0;
+}
+
 /**
  * Proper CSV parser that handles quoted fields with commas and newlines.
  */

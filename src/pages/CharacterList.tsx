@@ -52,6 +52,7 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
   const [defaultRollChannelId, setDefaultRollChannelId] = useState<string>('');
   const [botOnline, setBotOnline] = useState<boolean>(false);
   const [savingDefaultChannel, setSavingDefaultChannel] = useState<boolean>(false);
+  const [refreshingData, setRefreshingData] = useState<boolean>(false);
 
   const setChargen = (val: boolean) => {
     setShowChargen(val);
@@ -167,6 +168,32 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
       toast.error('Network error saving default channel');
     } finally {
       setSavingDefaultChannel(false);
+    }
+  };
+
+  const handleRefreshRulesData = async () => {
+    setRefreshingData(true);
+    try {
+      const res = await fetch('/api/admin/refresh-data', {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        if (data.botRefreshed) {
+          const c = data.botCounts;
+          const detail = c ? ` (${c.weapons} weapons, ${c.powers} powers, ${c.talents} talents)` : '';
+          toast.success(`Sheet & Bot data refreshed from Google Sheets${detail}`);
+        } else {
+          toast.success(`Sheet caches cleared! Bot not reached: ${data.botMessage}`);
+        }
+      } else {
+        toast.error(data.error || 'Failed to refresh data');
+      }
+    } catch {
+      toast.error('Network error refreshing data');
+    } finally {
+      setRefreshingData(false);
     }
   };
 
@@ -300,13 +327,24 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
               {isAdmin ? '⚙ ADMIN' : '⚜ GM'}
             </span>
             {isAdmin && (
-              <button
-                className="btn"
-                onClick={() => setShowAdminModal(true)}
-                style={{ fontSize: '0.8rem', padding: '6px 10px' }}
-              >
-                Manage Roles
-              </button>
+              <>
+                <button
+                  className="btn"
+                  onClick={handleRefreshRulesData}
+                  disabled={refreshingData}
+                  style={{ fontSize: '0.8rem', padding: '6px 10px' }}
+                  title="Clear Sheet caches and trigger Discord Bot Google Sheets refresh"
+                >
+                  {refreshingData ? 'Refreshing...' : '🔄 Refresh Data'}
+                </button>
+                <button
+                  className="btn"
+                  onClick={() => setShowAdminModal(true)}
+                  style={{ fontSize: '0.8rem', padding: '6px 10px' }}
+                >
+                  Manage Roles
+                </button>
+              </>
             )}
           </div>
         </div>

@@ -10,7 +10,7 @@ interface Props {
 
 // Skill name → characteristic abbreviation mapping
 const SKILL_CHAR_MAP: Record<string, [string, string]> = {
-  'Acrobatics': ['AG', 'General'], 'Athletics': ['S', 'General'], 'Awareness': ['PER', 'General'],
+  'Acrobatics': ['AG', 'General'], 'Athletics': ['S', 'General'], 'Augury': ['INT', 'General'], 'Awareness': ['PER', 'General'],
   'Charm': ['FEL', 'General'], 'Command': ['FEL', 'General'], 'Commerce': ['INT', 'General'],
   'Deceive': ['FEL', 'General'], 'Dodge': ['AG', 'General'], 'Inquiry': ['FEL', 'General'],
   'Interrogation': ['WP', 'General'], 'Intimidate': ['S', 'General'], 'Logic': ['INT', 'General'],

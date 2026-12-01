@@ -9,6 +9,11 @@ let cachedTemplates: any[] | null = null;
 let lastFetchTime = 0;
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 
+export function clearWeaponsCache(): void {
+  cachedTemplates = null;
+  lastFetchTime = 0;
+}
+
 const MELEE_CSV_URL = 'https://docs.google.com/spreadsheets/d/1lyE5dr0l18JeUxGj_jrkZ0P4bhj2VgYJbB3Oy5-0CrA/export?format=csv&gid=1364200672';
 const RANGED_CSV_URL = 'https://docs.google.com/spreadsheets/d/1lyE5dr0l18JeUxGj_jrkZ0P4bhj2VgYJbB3Oy5-0CrA/export?format=csv&gid=921969305';
 

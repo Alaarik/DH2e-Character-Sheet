@@ -15,6 +15,17 @@ let cachedKit: any[] | null = null;
 let lastFetch = 0;
 const TTL = 60 * 60 * 1000;
 
+export function clearChargenCache(): void {
+  cachedHomeworlds = null;
+  cachedBackgrounds = null;
+  cachedRoles = null;
+  cachedEliteAdvances = null;
+  cachedTraits = null;
+  cachedDivinations = null;
+  cachedKit = null;
+  lastFetch = 0;
+}
+
 const SHEET_BASE = 'https://docs.google.com/spreadsheets/d/1lyE5dr0l18JeUxGj_jrkZ0P4bhj2VgYJbB3Oy5-0CrA/export?format=csv&gid=';
 const GID_HOMEWORLDS = '521253617';
 const GID_BACKGROUNDS = '2091379404';

@@ -12,6 +12,7 @@ interface Props {
 export const BASE_SKILLS = [
   { name: 'Acrobatics', characteristic: 'AG', category: 'General' },
   { name: 'Athletics', characteristic: 'S', category: 'General' },
+  { name: 'Augury', characteristic: 'INT', category: 'General' },
   { name: 'Awareness', characteristic: 'PER', category: 'General' },
   { name: 'Charm', characteristic: 'FEL', category: 'General' },
   { name: 'Command', characteristic: 'FEL', category: 'General' },
