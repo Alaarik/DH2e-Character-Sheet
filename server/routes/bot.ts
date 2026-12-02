@@ -74,7 +74,7 @@ function loadFullCharacter(charId: number, character: Record<string, unknown>) {
   `).all(charId);
 
   const inventory = db.prepare(`
-    SELECT name FROM inventory_items WHERE character_id = ? ORDER BY name
+    SELECT id, name, quality FROM inventory_items WHERE character_id = ? ORDER BY name
   `).all(charId);
 
   const armor = (db.prepare(`
