@@ -73,6 +73,10 @@ function loadFullCharacter(charId: number, character: Record<string, unknown>) {
     SELECT * FROM talents WHERE character_id = ? ORDER BY tier, name
   `).all(charId);
 
+  const inventory = db.prepare(`
+    SELECT name FROM inventory_items WHERE character_id = ? ORDER BY name
+  `).all(charId);
+
   const armor = (db.prepare(`
     SELECT * FROM character_armor WHERE character_id = ? ORDER BY location
   `).all(charId) as any[]).map(a => ({
@@ -91,6 +95,7 @@ function loadFullCharacter(charId: number, character: Record<string, unknown>) {
     powers,
     talents,
     armor,
+    inventory,
   };
 }
 
