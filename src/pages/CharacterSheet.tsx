@@ -13,6 +13,7 @@ import InventoryTab from '../components/InventoryTab';
 import AdvancementTab from '../components/AdvancementTab';
 import FeaturesTab from '../components/FeaturesTab';
 import SendRollModal, { PendingRoll } from '../components/SendRollModal';
+import { computeInitiativeSummary, ignoresFirstFatigue } from '../data/derivedStats';
 
 
 type Tab = 'stats' | 'skills' | 'combat' | 'armor' | 'features' | 'powers' | 'inventory' | 'advancement';
@@ -396,9 +397,34 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                 <span className="resource-item__icon">▼</span>
                 <div className="resource-item__info">
                   <div className="resource-item__label">Fatigue</div>
-                  <div className="resource-item__value">{character.fatigue || 0}</div>
+                  <div className="resource-item__value">
+                    {character.fatigue || 0}
+                    {(character.fatigue || 0) === 1 && ignoresFirstFatigue(character.talents) && (
+                      <span style={{ fontSize: '0.68rem', color: 'var(--color-green, #4ade80)', marginLeft: '6px', fontWeight: 500 }}>
+                        (1st ignored)
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
+
+              {(() => {
+                const init = computeInitiativeSummary(character.characteristics, character.talents);
+                return (
+                  <div className="resource-item" style={{ cursor: 'default' }} title={init.notes.join(' · ') || `${init.charAbbrev} Bonus`}>
+                    <span className="resource-item__icon">⚡</span>
+                    <div className="resource-item__info">
+                      <div className="resource-item__label">Initiative ({init.charAbbrev}B)</div>
+                      <div className="resource-item__value" style={{ fontSize: '0.95rem' }}>{init.formula}</div>
+                      {init.notes.length > 0 && (
+                        <div style={{ fontSize: '0.65rem', color: 'var(--theme-color)', marginTop: '2px' }}>
+                          {init.notes.join(' · ')}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="resource-item" style={(character.heretic_pips || 0) > 0 ? { gridColumn: '1 / -1' } : {}} onClick={() => { 
                 setCorrState({

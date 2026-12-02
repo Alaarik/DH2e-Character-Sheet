@@ -1,0 +1,112 @@
+import { Characteristic, Talent } from '../hooks/useCharacter';
+
+// DH2e Core Rulebook Table 7-8: Carrying Weight by (SB + TB)
+const CARRY_TABLE: number[] = [
+  0.9, 2.25, 4.5, 9, 18, 27, 36, 45, 56, 67,
+  78, 90, 112, 225, 337, 450, 675, 900, 1350, 1800, 2250,
+];
+
+function getTalentStrings(talents: Talent[] = []): string[] {
+  return talents.map(t =>
+    (t.specialisation ? `${t.name} (${t.specialisation})` : t.name).toLowerCase()
+  );
+}
+
+function hasTalent(list: string[], name: string, spec?: string): boolean {
+  const n = name.toLowerCase();
+  if (!spec) return list.some(t => t.includes(n));
+  const s = spec.toLowerCase();
+  return list.some(t => t.includes(n) && t.includes(s));
+}
+
+function getCharBonus(characteristics: Characteristic[], abbrev: string): number {
+  const c = characteristics.find(x => x.abbrev.toUpperCase() === abbrev.toUpperCase());
+  if (!c) return 0;
+  return c.bonus ?? (Math.floor(c.total / 10) + (c.unnatural || 0));
+}
+
+export function ignoresFirstFatigue(talents: Talent[] = []): boolean {
+  const list = getTalentStrings(talents);
+  return hasTalent(list, 'beast of burden') || hasTalent(list, 'tireless');
+}
+
+export function computeCarryCapacity(characteristics: Characteristic[], talents: Talent[] = []): {
+  effectiveSum: number;
+  maxCarryKg: number;
+  hasBeastOfBurden: boolean;
+} {
+  const sb = getCharBonus(characteristics, 'S');
+  const tb = getCharBonus(characteristics, 'T');
+  const list = getTalentStrings(talents);
+  const hasBeastOfBurden = hasTalent(list, 'beast of burden');
+  // 2.5E Beast of Burden: counts BOTH SB and TB as 1 higher (+2 total)
+  const effectiveSum = Math.max(0, sb + tb + (hasBeastOfBurden ? 2 : 0));
+  const maxCarryKg =
+    effectiveSum < CARRY_TABLE.length
+      ? CARRY_TABLE[effectiveSum]
+      : CARRY_TABLE[CARRY_TABLE.length - 1] + (effectiveSum - (CARRY_TABLE.length - 1)) * 450;
+
+  return { effectiveSum, maxCarryKg, hasBeastOfBurden };
+}
+
+export function computeInitiativeSummary(characteristics: Characteristic[], talents: Talent[] = []): {
+  formula: string;
+  charAbbrev: 'AG' | 'INT' | 'PER';
+  totalBonus: number;
+  rollTwoKeepHighest: boolean;
+  notes: string[];
+} {
+  const list = getTalentStrings(talents);
+  const agB = getCharBonus(characteristics, 'AG');
+  const intB = getCharBonus(characteristics, 'INT');
+  const perB = getCharBonus(characteristics, 'PER');
+
+  const hasParanoia = hasTalent(list, 'paranoia');
+  const hasLightningReflexes = hasTalent(list, 'lightning reflexes');
+  const hasCombatFormation = hasTalent(list, 'combat formation');
+  const hasCombatSenseInt = hasTalent(list, 'combat sense', 'intelligence') || hasTalent(list, 'combat sense', 'int');
+  const hasCombatSensePer = hasTalent(list, 'combat sense', 'perception') || hasTalent(list, 'combat sense', 'per');
+  const hasConstVigInt = hasTalent(list, 'constant vigilance', 'intelligence') || hasTalent(list, 'constant vigilance', 'int');
+  const hasConstVigPer = hasTalent(list, 'constant vigilance', 'perception') || hasTalent(list, 'constant vigilance', 'per');
+
+  const candidates: { char: 'AG' | 'INT' | 'PER'; bonus: number; rollTwo: boolean; label: string }[] = [
+    { char: 'AG', bonus: agB, rollTwo: hasLightningReflexes, label: hasLightningReflexes ? 'Lightning Reflexes' : '' },
+  ];
+  if (hasConstVigInt) {
+    candidates.push({ char: 'INT', bonus: intB, rollTwo: true, label: 'Constant Vigilance (INT)' });
+  } else if (hasCombatSenseInt || hasCombatFormation) {
+    candidates.push({ char: 'INT', bonus: intB, rollTwo: false, label: hasCombatSenseInt ? 'Combat Sense (INT)' : 'Combat Formation (INT)' });
+  }
+  if (hasConstVigPer) {
+    candidates.push({ char: 'PER', bonus: perB, rollTwo: true, label: 'Constant Vigilance (PER)' });
+  } else if (hasCombatSensePer) {
+    candidates.push({ char: 'PER', bonus: perB, rollTwo: false, label: 'Combat Sense (PER)' });
+  }
+
+  candidates.sort((a, b) => (b.bonus + (b.rollTwo ? 1.65 : 0)) - (a.bonus + (a.rollTwo ? 1.65 : 0)));
+  const best = candidates[0];
+
+  let flatMod = 0;
+  const notes: string[] = [];
+  if (best.label) notes.push(best.label);
+  if (hasParanoia) {
+    flatMod += 2;
+    notes.push('Paranoia +2');
+  }
+  if (hasCombatFormation) {
+    flatMod += 1;
+    notes.push('Combat Formation +1');
+  }
+
+  const totalBonus = best.bonus + flatMod;
+  const dieStr = best.rollTwo ? '2d10kh1' : '1d10';
+  const formula = `${dieStr} + ${totalBonus}`;
+
+  return {
+    formula,
+    charAbbrev: best.char,
+    totalBonus,
+    rollTwoKeepHighest: best.rollTwo,
+    notes,
+  };
+}

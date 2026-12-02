@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { CharacterFull, InventoryItem, Weapon, Armor } from '../hooks/useCharacter';
+import { computeCarryCapacity } from '../data/derivedStats';
 import EditModal from './EditModal';
 
 interface Props {
@@ -65,12 +66,14 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
     groups[cat].push(item);
   }
 
-  // Calculate total weight (rough approximation for all)
+  // Calculate total weight and DH2e Carry Capacity (with Beast of Burden +1 SB/TB)
   const totalWeight = items.reduce((sum, item) => {
     const w = parseFloat(item.weight || '0') || 0;
     const q = item.quantity || 1;
     return sum + w * q;
   }, 0);
+  const carryCap = computeCarryCapacity(character.characteristics, character.talents);
+  const isOverEncumbered = totalWeight > carryCap.maxCarryKg;
 
   const handleAddCustom = () => {
     setIsNew(true);
@@ -220,8 +223,17 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
         marginBottom: 'var(--space-md)', border: '1px solid var(--border-color)'
       }}>
         <div>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Total Weight</div>
-          <div style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-primary)' }}>{totalWeight.toFixed(1)} kg</div>
+          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            Total Weight {isOverEncumbered && <span style={{ color: 'var(--color-red)', marginLeft: '6px' }}>· OVERENCUMBERED</span>}
+          </div>
+          <div style={{ fontSize: '1.25rem', fontWeight: 700, color: isOverEncumbered ? 'var(--color-red)' : 'var(--text-primary)' }}>
+            {totalWeight.toFixed(1)} kg <span style={{ fontSize: '0.85rem', fontWeight: 500, color: 'var(--text-secondary)' }}>/ {carryCap.maxCarryKg} kg max</span>
+          </div>
+          {carryCap.hasBeastOfBurden && (
+            <div style={{ fontSize: '0.7rem', color: 'var(--theme-color)', marginTop: '2px' }}>
+              Beast of Burden (+1 SB &amp; +1 TB → Carry Rating {carryCap.effectiveSum})
+            </div>
+          )}
         </div>
         <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
           {items.length} item{items.length !== 1 ? 's' : ''}
