@@ -138,3 +138,39 @@ export function computeInitiativeSummary(characteristics: Characteristic[], tale
     notes,
   };
 }
+
+/**
+ * Compute innate AP from Machine (X) and Natural Armour / Natural Armor (X) traits.
+ * Per DH2e/2.5E: both stack with worn armour, but NOT with each other (take highest).
+ */
+export function computeTraitArmorBonus(
+  traits: { name: string; description?: string }[] = [],
+  talents: Talent[] = []
+): { bonusAp: number; sourceLabel: string } {
+  const entries: string[] = [
+    ...traits.map(t => (t?.name || '').trim()),
+    ...talents.map(t => (t.specialisation ? `${t.name} (${t.specialisation})` : t.name).trim()),
+  ].filter(Boolean);
+
+  let machineAp = 0;
+  let naturalAp = 0;
+
+  for (const entry of entries) {
+    const mMatch = entry.match(/^machine\s*\((\d+)\)/i);
+    if (mMatch) {
+      machineAp = Math.max(machineAp, parseInt(mMatch[1], 10) || 0);
+    }
+    const nMatch = entry.match(/^natural\s+armou?r\s*\((\d+)\)/i);
+    if (nMatch) {
+      naturalAp = Math.max(naturalAp, parseInt(nMatch[1], 10) || 0);
+    }
+  }
+
+  if (machineAp >= naturalAp && machineAp > 0) {
+    return { bonusAp: machineAp, sourceLabel: `Machine (${machineAp})` };
+  }
+  if (naturalAp > 0) {
+    return { bonusAp: naturalAp, sourceLabel: `Natural Armour (${naturalAp})` };
+  }
+  return { bonusAp: 0, sourceLabel: '' };
+}

@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { CharacterFull, Armor } from '../hooks/useCharacter';
+import { computeTraitArmorBonus } from '../data/derivedStats';
 
 interface Props {
   character: CharacterFull;
@@ -25,9 +26,13 @@ export default function ArmorTab({ character, update }: Props) {
       .catch(err => console.error('Failed to load armor templates', err));
   }, []);
 
-  // Calculate Toughness Bonus
+  // Calculate Toughness Bonus + innate Trait AP (Machine (X) / Natural Armour (X))
   const tStat = character.characteristics.find(c => c.abbrev === 'T');
   const tb = tStat ? Math.floor(tStat.total / 10) + tStat.unnatural : 0;
+  const traitArmor = useMemo(
+    () => computeTraitArmorBonus(character.traits, character.talents),
+    [character.traits, character.talents]
+  );
 
   const equipped = useMemo(() => {
     const map = new Map<Location, Armor>();
@@ -152,7 +157,7 @@ export default function ArmorTab({ character, update }: Props) {
 
   const renderSlot = (loc: Location, areaName: string) => {
     const eq = equipped.get(loc);
-    const apValue = (eq?.ap || 0) + tb;
+    const apValue = (eq?.ap || 0) + tb + traitArmor.bonusAp;
     
     // Available armors: either currently unequipped or equipped in THIS exact slot
     const available = character.armor ? character.armor.filter(a => a.location === 'Unequipped' || a.location === loc || !a.location) : [];
@@ -209,6 +214,11 @@ export default function ArmorTab({ character, update }: Props) {
     <div className="armor-tab">
       <div style={{ marginBottom: 'var(--space-md)', textAlign: 'center', color: 'var(--text-secondary)', padding: 'var(--space-sm)', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-md)' }}>
         Toughness Bonus (TB): <strong style={{color: 'var(--text-primary)', fontSize: '1.2rem'}}>{tb}</strong>
+        {traitArmor.bonusAp > 0 && (
+          <span style={{ marginLeft: '12px', fontSize: '0.85rem', color: 'var(--theme-color, var(--color-accent))', fontWeight: 600 }}>
+            + {traitArmor.sourceLabel} (+{traitArmor.bonusAp} AP all locations)
+          </span>
+        )}
       </div>
       <div style={{ 
         display: 'grid', 
