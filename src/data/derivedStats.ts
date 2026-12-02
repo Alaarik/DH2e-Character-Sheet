@@ -25,9 +25,37 @@ function getCharBonus(characteristics: Characteristic[], abbrev: string): number
   return c.bonus ?? (Math.floor(c.total / 10) + (c.unnatural || 0));
 }
 
-export function ignoresFirstFatigue(talents: Talent[] = []): boolean {
+export function computeFatigueSummary(
+  characteristics: Characteristic[],
+  talents: Talent[] = [],
+  currentFatigue: number = 0
+): {
+  ignoredLevels: number;
+  threshold: number;
+  isIgnored: boolean;
+  isUnconscious: boolean;
+  sourceLabel: string;
+} {
+  const tb = getCharBonus(characteristics, 'T');
+  const wpb = getCharBonus(characteristics, 'WP');
   const list = getTalentStrings(talents);
-  return hasTalent(list, 'beast of burden') || hasTalent(list, 'tireless');
+  const hasBeast = hasTalent(list, 'beast of burden');
+  const hasTireless = hasTalent(list, 'tireless');
+
+  // 2.5E Tireless: ignores ceil(max(TB, WPB) / 2) levels & adds +1 to both TB and WPB (+2) for Fatigue Threshold
+  const tirelessIgnored = hasTireless ? Math.ceil(Math.max(tb, wpb) / 2) : 0;
+  const beastIgnored = hasBeast ? 1 : 0;
+  const ignoredLevels = Math.max(tirelessIgnored, beastIgnored);
+  const threshold = tb + wpb + (hasTireless ? 2 : 0);
+  const sourceLabel = hasTireless ? 'Tireless' : (hasBeast ? 'Beast of Burden' : '');
+
+  return {
+    ignoredLevels,
+    threshold,
+    isIgnored: currentFatigue > 0 && currentFatigue <= ignoredLevels,
+    isUnconscious: threshold > 0 && currentFatigue >= threshold,
+    sourceLabel,
+  };
 }
 
 export function computeCarryCapacity(characteristics: Characteristic[], talents: Talent[] = []): {

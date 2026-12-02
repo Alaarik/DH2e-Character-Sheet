@@ -13,7 +13,7 @@ import InventoryTab from '../components/InventoryTab';
 import AdvancementTab from '../components/AdvancementTab';
 import FeaturesTab from '../components/FeaturesTab';
 import SendRollModal, { PendingRoll } from '../components/SendRollModal';
-import { computeInitiativeSummary, ignoresFirstFatigue } from '../data/derivedStats';
+import { computeInitiativeSummary, computeFatigueSummary } from '../data/derivedStats';
 
 
 type Tab = 'stats' | 'skills' | 'combat' | 'armor' | 'features' | 'powers' | 'inventory' | 'advancement';
@@ -393,20 +393,30 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                 </div>
               </div>
 
-              <div className="resource-item" onClick={() => { setEditField('fatigue'); setEditValue(String(character.fatigue || 0)); }}>
-                <span className="resource-item__icon">▼</span>
-                <div className="resource-item__info">
-                  <div className="resource-item__label">Fatigue</div>
-                  <div className="resource-item__value">
-                    {character.fatigue || 0}
-                    {(character.fatigue || 0) === 1 && ignoresFirstFatigue(character.talents) && (
-                      <span style={{ fontSize: '0.68rem', color: 'var(--color-green, #4ade80)', marginLeft: '6px', fontWeight: 500 }}>
-                        (1st ignored)
-                      </span>
-                    )}
+              {(() => {
+                const fat = computeFatigueSummary(character.characteristics, character.talents, character.fatigue || 0);
+                return (
+                  <div className="resource-item" onClick={() => { setEditField('fatigue'); setEditValue(String(character.fatigue || 0)); }}>
+                    <span className="resource-item__icon">▼</span>
+                    <div className="resource-item__info">
+                      <div className="resource-item__label">Fatigue</div>
+                      <div className="resource-item__value">
+                        {character.fatigue || 0}
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 500 }}> / {fat.threshold}</span>
+                        {fat.isUnconscious ? (
+                          <span style={{ fontSize: '0.68rem', color: 'var(--color-red)', marginLeft: '6px', fontWeight: 700 }}>
+                            UNCONSCIOUS
+                          </span>
+                        ) : fat.isIgnored ? (
+                          <span style={{ fontSize: '0.68rem', color: 'var(--color-green, #4ade80)', marginLeft: '6px', fontWeight: 500 }}>
+                            (ignored · {fat.sourceLabel})
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
+                );
+              })()}
 
               {(() => {
                 const init = computeInitiativeSummary(character.characteristics, character.talents);
