@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { CharacterFull, Armor } from '../hooks/useCharacter';
-import { computeTraitArmorBonus } from '../data/derivedStats';
+import { computeTraitArmorBonus, computeArmorSlotEffects } from '../data/derivedStats';
 
 interface Props {
   character: CharacterFull;
@@ -11,6 +11,7 @@ interface ArmorTemplate {
   name: string;
   location: string;
   ap: number;
+  maxAg?: number | null;
 }
 
 const LOCATIONS = ['Head', 'Left Arm', 'Body', 'Right Arm', 'Left Leg', 'Right Leg'] as const;
@@ -157,7 +158,9 @@ export default function ArmorTab({ character, update }: Props) {
 
   const renderSlot = (loc: Location, areaName: string) => {
     const eq = equipped.get(loc);
-    const apValue = (eq?.ap || 0) + tb + traitArmor.bonusAp;
+    const tmpl = eq ? templates.find(t => t.name.toLowerCase() === eq.name.toLowerCase()) : undefined;
+    const slotEffects = computeArmorSlotEffects(eq, tmpl?.maxAg ?? null, character.inventory || []);
+    const apValue = (eq?.ap || 0) + slotEffects.modFlatAp + tb + traitArmor.bonusAp;
     
     // Available armors: either currently unequipped or equipped in THIS exact slot
     const available = character.armor ? character.armor.filter(a => a.location === 'Unequipped' || a.location === loc || !a.location) : [];
@@ -165,7 +168,25 @@ export default function ArmorTab({ character, update }: Props) {
     return (
       <div className="armor-slot glass-card" style={{ gridArea: areaName, display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', textAlign: 'center' }}>
         <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', fontWeight: 600 }}>{loc}</div>
-        <div style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--theme-color, var(--color-accent))' }}>{apValue} <span style={{fontSize: '0.8rem', fontWeight: 'normal', color: 'var(--text-secondary)'}}>AP</span></div>
+        <div style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--theme-color, var(--color-accent))' }}>
+          {apValue} <span style={{fontSize: '0.8rem', fontWeight: 'normal', color: 'var(--text-secondary)'}}>AP</span>
+        </div>
+        {(slotEffects.modFlatAp > 0 || slotEffects.effectiveMaxAg !== null) && (
+          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '-4px' }}>
+            {slotEffects.modFlatAp > 0 && <span>Mod +{slotEffects.modFlatAp} AP</span>}
+            {slotEffects.modFlatAp > 0 && slotEffects.effectiveMaxAg !== null && <span> · </span>}
+            {slotEffects.effectiveMaxAg !== null && <span>Max Ag {slotEffects.effectiveMaxAg}</span>}
+          </div>
+        )}
+        {slotEffects.conditionalBadges.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px', justifyContent: 'center' }}>
+            {slotEffects.conditionalBadges.map((badge, idx) => (
+              <span key={idx} style={{ fontSize: '0.6rem', padding: '2px 6px', borderRadius: 10, background: 'rgba(99,102,241,0.16)', color: '#a5b4fc', border: '1px solid rgba(99,102,241,0.3)' }}>
+                {badge}
+              </span>
+            ))}
+          </div>
+        )}
         <select 
           className="input" 
           style={{ padding: '6px', fontSize: '0.8rem', width: '100%' }}
@@ -210,13 +231,35 @@ export default function ArmorTab({ character, update }: Props) {
     );
   };
 
+  const agStat = character.characteristics.find(c => c.abbrev === 'AG');
+  const currentAg = agStat?.total || 0;
+  const overallMaxAg = useMemo(() => {
+    let minMaxAg: number | null = null;
+    for (const loc of LOCATIONS) {
+      const eq = equipped.get(loc);
+      if (!eq) continue;
+      const tmpl = templates.find(t => t.name.toLowerCase() === eq.name.toLowerCase());
+      const eff = computeArmorSlotEffects(eq, tmpl?.maxAg ?? null, character.inventory || []).effectiveMaxAg;
+      if (eff !== null) {
+        minMaxAg = minMaxAg === null ? eff : Math.min(minMaxAg, eff);
+      }
+    }
+    return minMaxAg;
+  }, [equipped, templates, character.inventory]);
+
   return (
     <div className="armor-tab">
-      <div style={{ marginBottom: 'var(--space-md)', textAlign: 'center', color: 'var(--text-secondary)', padding: 'var(--space-sm)', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-md)' }}>
-        Toughness Bonus (TB): <strong style={{color: 'var(--text-primary)', fontSize: '1.2rem'}}>{tb}</strong>
+      <div style={{ marginBottom: 'var(--space-md)', textAlign: 'center', color: 'var(--text-secondary)', padding: 'var(--space-sm)', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-md)', display: 'flex', flexWrap: 'wrap', gap: '12px', justifyContent: 'center', alignItems: 'center' }}>
+        <span>Toughness Bonus (TB): <strong style={{color: 'var(--text-primary)', fontSize: '1.2rem'}}>{tb}</strong></span>
         {traitArmor.bonusAp > 0 && (
-          <span style={{ marginLeft: '12px', fontSize: '0.85rem', color: 'var(--theme-color, var(--color-accent))', fontWeight: 600 }}>
+          <span style={{ fontSize: '0.85rem', color: 'var(--theme-color, var(--color-accent))', fontWeight: 600 }}>
             + {traitArmor.sourceLabel} (+{traitArmor.bonusAp} AP all locations)
+          </span>
+        )}
+        {overallMaxAg !== null && (
+          <span style={{ fontSize: '0.85rem', fontWeight: 600, color: currentAg > overallMaxAg ? 'var(--color-red, #f87171)' : 'var(--text-secondary)' }}>
+            Max Agility: <strong>{overallMaxAg}</strong>
+            {currentAg > overallMaxAg && ` (capped from ${currentAg})`}
           </span>
         )}
       </div>

@@ -1,4 +1,4 @@
-import { Characteristic, Talent } from '../hooks/useCharacter';
+import { Characteristic, Talent, Armor, InventoryItem } from '../hooks/useCharacter';
 
 // DH2e Core Rulebook Table 7-8: Carrying Weight by (SB + TB)
 const CARRY_TABLE: number[] = [
@@ -173,4 +173,76 @@ export function computeTraitArmorBonus(
     return { bonusAp: naturalAp, sourceLabel: `Natural Armour (${naturalAp})` };
   }
   return { bonusAp: 0, sourceLabel: '' };
+}
+
+/**
+ * Compute 2.5E Armor Mod flat AP bonuses, conditional AP badges, and effective Max Agility for an equipped armor piece.
+ * Note: Best Craftsmanship armour's +1 AP is already baked into armor.ap when created in InventoryTab, so we do NOT double-add it here.
+ */
+export function computeArmorSlotEffects(
+  armor: Armor | undefined,
+  baseMaxAg: number | null,
+  inventory: InventoryItem[] = []
+): {
+  modFlatAp: number;
+  conditionalBadges: string[];
+  effectiveMaxAg: number | null;
+} {
+  if (!armor) {
+    return { modFlatAp: 0, conditionalBadges: [], effectiveMaxAg: null };
+  }
+
+  let modFlatAp = 0;
+  const conditionalBadges: string[] = [];
+  let maxAgAdjust = 0;
+
+  // 2.5E Armour Craftsmanship Max Ag adjustment: Poor -10, Good +5, Best +10
+  const armorCraft = (armor.quality || 'Common').toLowerCase();
+  if (armorCraft === 'poor') maxAgAdjust -= 10;
+  else if (armorCraft === 'good') maxAgAdjust += 5;
+  else if (armorCraft === 'best') maxAgAdjust += 10;
+
+  for (const mod of armor.mods || []) {
+    const nameLower = (mod.name || '').toLowerCase();
+    // Resolve mod craftsmanship from linked inventory item if available, else fall back to armor quality
+    const linkedInv = mod.inventoryItemId !== undefined
+      ? inventory.find(i => i.id === mod.inventoryItemId)
+      : undefined;
+    const modCraft = (linkedInv?.quality || armor.quality || 'Common').toLowerCase();
+
+    if (nameLower.includes('up-armour') || nameLower.includes('up armour')) {
+      modFlatAp += modCraft === 'best' ? 3 : 2;
+      maxAgAdjust += (modCraft === 'good' || modCraft === 'best') ? -5 : -10;
+    } else if (nameLower.includes('ceramite laminate') || nameLower.includes('ceramite lining')) {
+      modFlatAp += modCraft === 'best' ? 2 : 1;
+      if (modCraft === 'common') {
+        conditionalBadges.push('+1 vs Flame/Las/Melta/Plasma/Power/Shock');
+      } else if (modCraft === 'good' || modCraft === 'best') {
+        conditionalBadges.push('+2 vs Flame/Las/Melta/Plasma/Power/Shock');
+      }
+    } else if (nameLower.includes('chains of duty') || nameLower.includes('adamantine chainguard')) {
+      conditionalBadges.push(modCraft === 'best' ? '+2 vs Melee' : '+1 vs Melee');
+      maxAgAdjust += modCraft === 'poor' ? -10 : -5;
+    } else if (nameLower.includes('chainmail reinforcement')) {
+      conditionalBadges.push(modCraft === 'best' ? '+2 vs Melee' : '+1 vs Melee');
+      if (modCraft === 'poor') maxAgAdjust -= 10;
+      else if (modCraft === 'common') maxAgAdjust -= 5;
+    } else if (nameLower.includes('refractory coating')) {
+      const lasAp = modCraft === 'best' ? 4 : modCraft === 'good' ? 3 : 2;
+      conditionalBadges.push(`+${lasAp} vs Las`);
+    } else if (nameLower.includes('cut-down plating') || nameLower.includes('cut down plating')) {
+      maxAgAdjust += modCraft === 'poor' ? 10 : 5;
+    } else if (nameLower.includes('auto-senses') || nameLower.includes('auto senses')) {
+      const awBonus = modCraft === 'best' ? 20 : modCraft === 'good' ? 15 : modCraft === 'poor' ? 5 : 10;
+      conditionalBadges.push(`+${awBonus} Awareness (Sight/Hearing)`);
+    } else if (nameLower.includes('hexagrammic')) {
+      conditionalBadges.push('Hexagrammic Wards');
+    } else if (nameLower.includes('chameleoline')) {
+      const brackets = modCraft === 'best' ? 3 : modCraft === 'good' ? 2 : 1;
+      conditionalBadges.push(`Chameleoline (+${brackets} Range Bracket${brackets > 1 ? 's' : ''})`);
+    }
+  }
+
+  const effectiveMaxAg = baseMaxAg !== null ? Math.max(0, baseMaxAg + maxAgAdjust) : null;
+  return { modFlatAp, conditionalBadges, effectiveMaxAg };
 }

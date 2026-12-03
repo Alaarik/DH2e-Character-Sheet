@@ -56,10 +56,13 @@ async function fetchTemplates() {
   for (let i = 1; i < rows.length; i++) {
     const r = rows[i];
     if (r.length < 4 || !r[0]) continue;
+    const rawMaxAg = r[4] ? String(r[4]).trim() : '';
+    const parsedMaxAg = rawMaxAg && rawMaxAg !== '-' && rawMaxAg !== '—' ? parseInt(rawMaxAg, 10) : NaN;
     templates.push({
       name: r[0],
       location: r[2] || 'All',
       ap: parseInt(r[3]) || 0,
+      maxAg: Number.isNaN(parsedMaxAg) ? null : parsedMaxAg,
       weight: r[5] || null,
       availability: r[6] || null
     });
