@@ -336,7 +336,7 @@ router.put('/:id', (req: Request, res: Response) => {
   const {
     name, portrait_url, theme_color, psy_rating, psyker_type, psy_focus, main_discipline,
     psychic_potential, armour_monger_maintained,
-    wounds, fate_points_current, fate_points_max, fatigue, corruption, insanity_points, influence,
+    wounds, wounds_max, fate_points_current, fate_points_max, fatigue, corruption, insanity_points, influence,
     current_focus, current_push_amount,
     heretic_pips, corr_khorne, corr_nurgle, corr_slaanesh, corr_tzeentch, corr_scorn,
     corr_test_30, corr_test_60, corr_test_90, insanity_tests,
@@ -353,7 +353,7 @@ router.put('/:id', (req: Request, res: Response) => {
     name, portrait_url, theme_color, psy_rating, psyker_type, psy_focus, main_discipline,
     psychic_potential,
     armour_monger_maintained: armour_monger_maintained === true || armour_monger_maintained === 1 ? 1 : (armour_monger_maintained === false || armour_monger_maintained === 0 ? 0 : undefined),
-    wounds, fate_points_current, fate_points_max, fatigue, corruption, insanity_points, influence,
+    wounds, wounds_max, fate_points_current, fate_points_max, fatigue, corruption, insanity_points, influence,
     current_focus, current_push_amount,
     heretic_pips, corr_khorne, corr_nurgle, corr_slaanesh, corr_tzeentch, corr_scorn,
     corr_test_30: corr_test_30 === true || corr_test_30 === 1 ? 1 : (corr_test_30 === false || corr_test_30 === 0 ? 0 : undefined),

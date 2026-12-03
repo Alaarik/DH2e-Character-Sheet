@@ -48,6 +48,7 @@ export interface CharacterSummary {
   theme_color: string;
   psy_rating: number | null;
   wounds: number | null;
+  wounds_max?: number | null;
   fate_points_current: number | null;
   fate_points_max: number | null;
   influence: number | null;
@@ -201,6 +202,7 @@ export interface CharacterFull {
   psychic_potential?: number | null;
   armour_monger_maintained?: number | boolean | null;
   wounds: number | null;
+  wounds_max?: number | null;
   fate_points_current: number | null;
   fate_points_max: number | null;
   fatigue: number;

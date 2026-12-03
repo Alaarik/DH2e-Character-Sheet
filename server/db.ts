@@ -284,6 +284,10 @@ try {
   db.exec(`ALTER TABLE characters ADD COLUMN armour_monger_maintained INTEGER DEFAULT 0`);
 } catch {}
 try {
+  db.exec(`ALTER TABLE characters ADD COLUMN wounds_max INTEGER`);
+  db.exec(`UPDATE characters SET wounds_max = wounds WHERE wounds_max IS NULL AND wounds IS NOT NULL`);
+} catch {}
+try {
   // Migrate character_armor to remove UNIQUE constraint and location CHECK
   // SQLite doesn't support DROP CONSTRAINT, so we must recreate the table
   // We check if it still has the UNIQUE index. If so, we migrate.

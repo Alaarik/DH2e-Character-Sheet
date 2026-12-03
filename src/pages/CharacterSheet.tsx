@@ -61,6 +61,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
   const [showChargenLog, setShowChargenLog] = useState(false);
   const [editingWeapon, setEditingWeapon] = useState<Partial<Weapon> | null>(null);
   const [editingFate, setEditingFate] = useState<{ current: number; max: number } | null>(null);
+  const [editingWounds, setEditingWounds] = useState<{ current: string; max: string } | null>(null);
   const [equippingWeaponCategory, setEquippingWeaponCategory] = useState<'Melee' | 'Ranged' | null>(null);
   const [editingCorruption, setEditingCorruption] = useState(false);
   const [corrState, setCorrState] = useState({
@@ -375,13 +376,37 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
               />
             </div>
             <div className="resource-row resource-row--side">
-              <div className="resource-item" onClick={() => { setEditField('wounds'); setEditValue(String(character.wounds || 0)); }}>
-                <span className="resource-item__icon">♱</span>
-                <div className="resource-item__info">
-                  <div className="resource-item__label">Wounds</div>
-                  <div className="resource-item__value">{character.wounds || 0}</div>
-                </div>
-              </div>
+              {(() => {
+                const curW = character.wounds ?? 0;
+                const maxW = character.wounds_max ?? curW;
+                const tStat = character.characteristics.find(c => c.abbrev === 'T');
+                const tbVal = tStat ? (tStat.bonus ?? (Math.floor(tStat.total / 10) + (tStat.unnatural || 0))) : 0;
+                const dmgTaken = Math.max(0, maxW - curW);
+                const healthBadge = curW < 0
+                  ? { label: `CRITICAL (${curW})`, color: 'var(--color-red, #ef4444)' }
+                  : curW === 0 && maxW > 0
+                    ? { label: 'CRITICAL (0)', color: 'var(--color-red, #ef4444)' }
+                    : dmgTaken === 0
+                      ? { label: 'Healthy', color: '#4ade80' }
+                      : dmgTaken <= 2 * tbVal
+                        ? { label: 'Lightly Injured', color: '#facc15' }
+                        : { label: 'Heavily Injured', color: '#fb923c' };
+                return (
+                  <div className="resource-item" onClick={() => setEditingWounds({ current: String(curW), max: String(maxW) })}>
+                    <span className="resource-item__icon">♱</span>
+                    <div className="resource-item__info">
+                      <div className="resource-item__label">Wounds</div>
+                      <div className="resource-item__value">
+                        {curW}
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 500 }}> / {maxW}</span>
+                      </div>
+                      <div style={{ fontSize: '0.65rem', color: healthBadge.color, fontWeight: 700, marginTop: '2px' }}>
+                        {healthBadge.label}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <div className="resource-item" onClick={() => setEditingFate({ current: character.fate_points_current || 0, max: character.fate_points_max || 0 })}>
                 <span className="resource-item__icon">⚜</span>
@@ -775,6 +800,50 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
           </EditModal>
         );
       })()}
+
+      {/* Edit Wounds Modal */}
+      {editingWounds && (
+        <EditModal title="Edit Wounds" onClose={() => setEditingWounds(null)}>
+          <div className="stat-edit-form">
+            <label className="stat-edit-form__label">
+              Current Wounds (negative = Critical Damage)
+              <input
+                className="input"
+                value={editingWounds.current}
+                onChange={e => setEditingWounds({ ...editingWounds, current: e.target.value })}
+                type="number"
+                autoFocus
+              />
+            </label>
+            <label className="stat-edit-form__label">
+              Maximum Wounds
+              <input
+                className="input"
+                value={editingWounds.max}
+                onChange={e => setEditingWounds({ ...editingWounds, max: e.target.value })}
+                type="number"
+              />
+            </label>
+          </div>
+          <div className="modal-sheet__actions">
+            <button className="btn" onClick={() => setEditingWounds(null)}>Cancel</button>
+            <button
+              className="btn btn--primary"
+              onClick={async () => {
+                const cur = parseInt(editingWounds.current, 10);
+                const mx = parseInt(editingWounds.max, 10);
+                await update({
+                  wounds: isNaN(cur) ? 0 : cur,
+                  wounds_max: isNaN(mx) ? 0 : mx
+                });
+                setEditingWounds(null);
+              }}
+            >
+              Save
+            </button>
+          </div>
+        </EditModal>
+      )}
 
       {/* Edit Fate Modal */}
       {editingFate && (
