@@ -192,7 +192,7 @@ export default function AdvancementTab({ character, update }: Props) {
   };
 
   // --- Psy Rating purchase (2.5E Psychic Potential cap + Transcend the Potential +1 cap + 200/300/400 XP bands) ---
-  const basePotential = previewCharacter.psychic_potential ?? 4;
+  const basePotential = previewCharacter.psychic_potential || 4;
   const hasTranscendPotential = (previewCharacter.talents || []).some(t =>
     t.name.toLowerCase().includes('transcend the potential')
   );
