@@ -219,10 +219,10 @@ export async function importFromGoogleSheet(sheetUrl: string, discordUserId: str
       db.prepare(`
         UPDATE characters SET
           portrait_url = ?, psy_rating = ?, psyker_type = ?, psy_focus = ?,
-          wounds = ?, fate_points_current = ?, fate_points_max = ?,
+          wounds = ?, wounds_max = COALESCE(wounds_max, ?), fate_points_current = ?, fate_points_max = ?,
           fatigue = ?, corruption = ?, insanity_points = ?, updated_at = datetime('now')
         WHERE id = ?
-      `).run(portraitUrl, psyRating, psykerType, psyFocus, wounds,
+      `).run(portraitUrl, psyRating, psykerType, psyFocus, wounds, wounds,
         fatePointsCurrent, fatePointsMax, fatigue, corruption, insanityPoints, charId);
 
       // Clear old sub-data
@@ -234,10 +234,10 @@ export async function importFromGoogleSheet(sheetUrl: string, discordUserId: str
       // Insert new
       const result = db.prepare(`
         INSERT INTO characters (discord_user_id, name, portrait_url, psy_rating, psyker_type, psy_focus,
-          wounds, fate_points_current, fate_points_max, fatigue, corruption, insanity_points)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          wounds, wounds_max, fate_points_current, fate_points_max, fatigue, corruption, insanity_points)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(discordUserId, charName, portraitUrl, psyRating, psykerType, psyFocus,
-        wounds, fatePointsCurrent, fatePointsMax, fatigue, corruption, insanityPoints);
+        wounds, wounds, fatePointsCurrent, fatePointsMax, fatigue, corruption, insanityPoints);
       charId = result.lastInsertRowid as number;
     }
 

@@ -103,7 +103,7 @@ function loadFullCharacter(charId: number, character: Record<string, unknown>) {
 router.get('/users/:discordId/characters', (req: Request, res: Response) => {
   const { discordId } = req.params;
   const rows = db.prepare(`
-    SELECT id, name, portrait_url, psy_rating, wounds, fate_points_current, fate_points_max, fatigue, influence, updated_at
+    SELECT id, name, portrait_url, psy_rating, wounds, wounds_max, fate_points_current, fate_points_max, fatigue, influence, updated_at
     FROM characters
     WHERE discord_user_id = ?
     ORDER BY name

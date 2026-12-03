@@ -199,7 +199,7 @@ router.get('/:id', (req: Request, res: Response) => {
 // POST /api/characters — Create new character
 router.post('/', (req: Request, res: Response) => {
   const userId = req.user!.discord_id;
-  const { name, portrait_url, theme_color, characteristics, aptitudes, skills, talents, weapons, armor, inventory, total_xp, homeworld, background, role, fate_points_max, wounds, psy_rating, traits, elite_advances, influence } = req.body;
+  const { name, portrait_url, theme_color, characteristics, aptitudes, skills, talents, weapons, armor, inventory, total_xp, homeworld, background, role, fate_points_max, wounds, wounds_max, psy_rating, traits, elite_advances, influence } = req.body;
 
   if (!name) {
     res.status(400).json({ error: 'Character name is required' });
@@ -207,16 +207,19 @@ router.post('/', (req: Request, res: Response) => {
   }
 
   try {
+    const initWounds = wounds ?? null;
+    const initWoundsMax = wounds_max ?? initWounds;
     const result = db.prepare(`
-      INSERT INTO characters (discord_user_id, name, portrait_url, theme_color, total_xp, aptitudes, fate_points_current, fate_points_max, wounds, psy_rating, traits, elite_advances, influence, insanity_points, corruption, chargen_log)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO characters (discord_user_id, name, portrait_url, theme_color, total_xp, aptitudes, fate_points_current, fate_points_max, wounds, wounds_max, psy_rating, traits, elite_advances, influence, insanity_points, corruption, chargen_log)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       userId, name, portrait_url || null, theme_color || '#8b5cf6',
       total_xp || 0,
       JSON.stringify(aptitudes || []),
       fate_points_max || 0,
       fate_points_max || 0,
-      wounds || null,
+      initWounds,
+      initWoundsMax,
       psy_rating || null,
       JSON.stringify(traits || []),
       JSON.stringify(elite_advances || []),
