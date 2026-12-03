@@ -156,10 +156,16 @@ export default function ArmorTab({ character, update }: Props) {
     }
   };
 
+  const hasArmourMonger = useMemo(
+    () => (character.talents || []).some(t => /armou?r[\s-]*monger/i.test(t.name)),
+    [character.talents]
+  );
+  const armourMongerActive = hasArmourMonger && Boolean(character.armour_monger_maintained);
+
   const renderSlot = (loc: Location, areaName: string) => {
     const eq = equipped.get(loc);
     const tmpl = eq ? templates.find(t => t.name.toLowerCase() === eq.name.toLowerCase()) : undefined;
-    const slotEffects = computeArmorSlotEffects(eq, tmpl?.maxAg ?? null, character.inventory || []);
+    const slotEffects = computeArmorSlotEffects(eq, tmpl?.maxAg ?? null, character.inventory || [], armourMongerActive);
     const apValue = (eq?.ap || 0) + slotEffects.modFlatAp + tb + traitArmor.bonusAp;
     
     // Available armors: either currently unequipped or equipped in THIS exact slot
@@ -239,13 +245,13 @@ export default function ArmorTab({ character, update }: Props) {
       const eq = equipped.get(loc);
       if (!eq) continue;
       const tmpl = templates.find(t => t.name.toLowerCase() === eq.name.toLowerCase());
-      const eff = computeArmorSlotEffects(eq, tmpl?.maxAg ?? null, character.inventory || []).effectiveMaxAg;
+      const eff = computeArmorSlotEffects(eq, tmpl?.maxAg ?? null, character.inventory || [], armourMongerActive).effectiveMaxAg;
       if (eff !== null) {
         minMaxAg = minMaxAg === null ? eff : Math.min(minMaxAg, eff);
       }
     }
     return minMaxAg;
-  }, [equipped, templates, character.inventory]);
+  }, [equipped, templates, character.inventory, armourMongerActive]);
 
   return (
     <div className="armor-tab">
@@ -261,6 +267,25 @@ export default function ArmorTab({ character, update }: Props) {
             Max Agility: <strong>{overallMaxAg}</strong>
             {currentAg > overallMaxAg && ` (capped from ${currentAg})`}
           </span>
+        )}
+        {hasArmourMonger && (
+          <button
+            type="button"
+            onClick={() => update({ armour_monger_maintained: armourMongerActive ? 0 : 1 })}
+            style={{
+              padding: '4px 10px',
+              fontSize: '0.75rem',
+              borderRadius: 8,
+              cursor: 'pointer',
+              border: '1px solid var(--border-color)',
+              background: armourMongerActive ? 'rgba(99,102,241,0.22)' : 'transparent',
+              color: armourMongerActive ? '#a5b4fc' : 'var(--text-secondary)',
+              fontWeight: 600,
+            }}
+            title="2.5E Armour-Monger: Downtime maintenance treats worn armour & mods as +1 Craftsmanship tier (max Best)"
+          >
+            🛠️ Armour-Monger: {armourMongerActive ? 'Maintained (ON)' : 'OFF'}
+          </button>
         )}
       </div>
       <div style={{ 

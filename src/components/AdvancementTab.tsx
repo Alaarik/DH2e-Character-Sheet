@@ -191,11 +191,25 @@ export default function AdvancementTab({ character, update }: Props) {
     });
   };
 
-  // --- Psy Rating purchase ---
+  // --- Psy Rating purchase (2.5E Psychic Potential cap + Transcend the Potential +1 cap + 200/300/400 XP bands) ---
+  const basePotential = previewCharacter.psychic_potential ?? 4;
+  const hasTranscendPotential = (previewCharacter.talents || []).some(t =>
+    t.name.toLowerCase().includes('transcend the potential')
+  );
+  const maxBasePR = basePotential + (hasTranscendPotential ? 1 : 0);
+  const getPsyRatingCost = (targetPR: number): number => {
+    const band1 = Math.floor(basePotential / 3);
+    const band2 = Math.floor((2 * basePotential) / 3);
+    if (targetPR <= band1) return 200;
+    if (targetPR <= band2) return 300;
+    return 400;
+  };
+
   const buyPsyRating = () => {
     const currentPR = previewCharacter.psy_rating || 0;
     const nextPR = currentPR + 1;
-    const cost = nextPR * 200;
+    if (nextPR > maxBasePR) return;
+    const cost = getPsyRatingCost(nextPR);
 
     setConfirmPurchase({
       type: 'Psy Rating', name: 'Psy Rating', level: `PR ${nextPR}`, cost,
@@ -572,22 +586,49 @@ export default function AdvancementTab({ character, update }: Props) {
       </div>
 
       {/* Psy Rating Advance */}
-      {(previewCharacter.psy_rating || 0) > 0 && (
-        <div style={{ marginBottom: 'var(--space-sm)' }}>
-          <div className="skill-category">Psy Rating</div>
-          <div className="skill-row" style={{ justifyContent: 'space-between' }}>
-            <span className="skill-row__name">
-              Psy Rating
-              <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px' }}>PR {previewCharacter.psy_rating}</span>
-            </span>
-            <button className="btn" style={{ padding: '2px 8px', fontSize: '0.75rem' }}
-              onClick={buyPsyRating}
-              disabled={((previewCharacter.psy_rating || 0) + 1) * 200 > xpRemaining}>
-              PR {(previewCharacter.psy_rating || 0) + 1} — {((previewCharacter.psy_rating || 0) + 1) * 200} xp
-            </button>
+      {(previewCharacter.psy_rating || 0) > 0 && (() => {
+        const currentPR = previewCharacter.psy_rating || 0;
+        const nextPR = currentPR + 1;
+        const atMaxPR = currentPR >= maxBasePR;
+        const nextCost = getPsyRatingCost(nextPR);
+        return (
+          <div style={{ marginBottom: 'var(--space-sm)' }}>
+            <div className="skill-category" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Psy Rating</span>
+              <label style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 'normal' }}>
+                Potential:
+                <select
+                  className="input"
+                  style={{ padding: '1px 4px', fontSize: '0.7rem', width: 'auto' }}
+                  value={basePotential}
+                  onChange={e => update({ psychic_potential: parseInt(e.target.value, 10) || 4 })}
+                >
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(p => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="skill-row" style={{ justifyContent: 'space-between' }}>
+              <span className="skill-row__name">
+                Psy Rating
+                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px' }}>
+                  PR {currentPR} / {maxBasePR}{hasTranscendPotential ? ' (Transcended +1)' : ''}
+                </span>
+              </span>
+              {atMaxPR ? (
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Max PR</span>
+              ) : (
+                <button className="btn" style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+                  onClick={buyPsyRating}
+                  disabled={nextCost > xpRemaining}>
+                  PR {nextPR} — {nextCost} xp
+                </button>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Skill Advances */}
       <div style={{ marginBottom: 'var(--space-sm)' }}>

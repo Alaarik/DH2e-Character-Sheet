@@ -182,14 +182,23 @@ export function computeTraitArmorBonus(
   return { bonusAp: 0, sourceLabel: '' };
 }
 
+function bumpCraftsmanshipTier(craft: string): 'poor' | 'common' | 'good' | 'best' {
+  const c = craft.toLowerCase();
+  if (c === 'poor') return 'common';
+  if (c === 'common') return 'good';
+  return 'best';
+}
+
 /**
  * Compute 2.5E Armor Mod flat AP bonuses, conditional AP badges, and effective Max Agility for an equipped armor piece.
- * Note: Best Craftsmanship armour's +1 AP is already baked into armor.ap when created in InventoryTab, so we do NOT double-add it here.
+ * Note: Best Craftsmanship armour's +1 AP is already baked into armor.ap when created in InventoryTab, so we do NOT double-add it here
+ * unless Armour-Monger promotes Good -> Best.
  */
 export function computeArmorSlotEffects(
   armor: Armor | undefined,
   baseMaxAg: number | null,
-  inventory: InventoryItem[] = []
+  inventory: InventoryItem[] = [],
+  armourMongerMaintained: boolean = false
 ): {
   modFlatAp: number;
   conditionalBadges: string[];
@@ -204,7 +213,16 @@ export function computeArmorSlotEffects(
   let maxAgAdjust = 0;
 
   // 2.5E Armour Craftsmanship Max Ag adjustment: Poor -10, Good +5, Best +10
-  const armorCraft = (armor.quality || 'Common').toLowerCase();
+  // Armour-Monger (maintained): treat armour + mods as one Craftsmanship tier higher (max Best); if already Best, +1 Positive Feature
+  const rawArmorCraft = (armor.quality || 'Common').toLowerCase();
+  const armorCraft = armourMongerMaintained ? bumpCraftsmanshipTier(rawArmorCraft) : rawArmorCraft;
+  if (armourMongerMaintained) {
+    if (rawArmorCraft === 'good' && armorCraft === 'best') {
+      modFlatAp += 1; // Promoted to Best grants +1 AP
+    } else if (rawArmorCraft === 'best') {
+      conditionalBadges.push('Armour-Monger (+1 Positive Feature)');
+    }
+  }
   if (armorCraft === 'poor') maxAgAdjust -= 10;
   else if (armorCraft === 'good') maxAgAdjust += 5;
   else if (armorCraft === 'best') maxAgAdjust += 10;
@@ -215,7 +233,8 @@ export function computeArmorSlotEffects(
     const linkedInv = mod.inventoryItemId !== undefined
       ? inventory.find(i => i.id === mod.inventoryItemId)
       : undefined;
-    const modCraft = (linkedInv?.quality || armor.quality || 'Common').toLowerCase();
+    const rawModCraft = (linkedInv?.quality || armor.quality || 'Common').toLowerCase();
+    const modCraft = armourMongerMaintained ? bumpCraftsmanshipTier(rawModCraft) : rawModCraft;
 
     if (nameLower.includes('up-armour') || nameLower.includes('up armour')) {
       modFlatAp += modCraft === 'best' ? 3 : 2;

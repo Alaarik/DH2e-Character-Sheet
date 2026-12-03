@@ -198,6 +198,8 @@ export interface CharacterFull {
   psyker_type: string | null;
   main_discipline: string | null;
   psy_focus: number;
+  psychic_potential?: number | null;
+  armour_monger_maintained?: number | boolean | null;
   wounds: number | null;
   fate_points_current: number | null;
   fate_points_max: number | null;

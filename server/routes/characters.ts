@@ -335,6 +335,7 @@ router.put('/:id', (req: Request, res: Response) => {
 
   const {
     name, portrait_url, theme_color, psy_rating, psyker_type, psy_focus, main_discipline,
+    psychic_potential, armour_monger_maintained,
     wounds, fate_points_current, fate_points_max, fatigue, corruption, insanity_points, influence,
     current_focus, current_push_amount,
     heretic_pips, corr_khorne, corr_nurgle, corr_slaanesh, corr_tzeentch, corr_scorn,
@@ -350,6 +351,8 @@ router.put('/:id', (req: Request, res: Response) => {
 
   const fields: Record<string, any> = {
     name, portrait_url, theme_color, psy_rating, psyker_type, psy_focus, main_discipline,
+    psychic_potential,
+    armour_monger_maintained: armour_monger_maintained === true || armour_monger_maintained === 1 ? 1 : (armour_monger_maintained === false || armour_monger_maintained === 0 ? 0 : undefined),
     wounds, fate_points_current, fate_points_max, fatigue, corruption, insanity_points, influence,
     current_focus, current_push_amount,
     heretic_pips, corr_khorne, corr_nurgle, corr_slaanesh, corr_tzeentch, corr_scorn,

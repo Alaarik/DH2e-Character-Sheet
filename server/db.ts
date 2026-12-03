@@ -278,6 +278,12 @@ try {
   db.exec(`ALTER TABLE characters ADD COLUMN chargen_log TEXT`);
 } catch {}
 try {
+  db.exec(`ALTER TABLE characters ADD COLUMN psychic_potential INTEGER DEFAULT 4`);
+} catch {}
+try {
+  db.exec(`ALTER TABLE characters ADD COLUMN armour_monger_maintained INTEGER DEFAULT 0`);
+} catch {}
+try {
   // Migrate character_armor to remove UNIQUE constraint and location CHECK
   // SQLite doesn't support DROP CONSTRAINT, so we must recreate the table
   // We check if it still has the UNIQUE index. If so, we migrate.
