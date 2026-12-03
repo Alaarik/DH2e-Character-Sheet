@@ -66,14 +66,22 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
     groups[cat].push(item);
   }
 
-  // Calculate total weight and DH2e Carry Capacity (with Beast of Burden +1 SB/TB, and Suspensors/Compact half weapon weight)
+  // Calculate total weight and DH2e Carry Capacity (with Beast of Burden +1 SB/TB, Compact half weight, Good/Best Suspensors half weight rounded down)
   const totalWeight = items.reduce((sum, item) => {
     let w = parseFloat(item.weight || '0') || 0;
     if (item._type === 'weapon' && Array.isArray(item.mods)) {
-      const hasSuspensors = item.mods.some((m: any) => /suspensor/i.test(m?.name || ''));
+      const hasGoodOrBestSuspensors = item.mods.some((m: any) => {
+        const nameStr = String(m?.name || '');
+        if (!/suspensor/i.test(nameStr)) return false;
+        const linkedInv = m?.inventoryItemId !== undefined
+          ? inventory.find((inv: any) => inv.id === m.inventoryItemId)
+          : undefined;
+        const craft = (linkedInv?.quality || (nameStr.match(/\((poor|common|good|best)\)/i)?.[1]) || 'Common').toLowerCase();
+        return craft === 'good' || craft === 'best';
+      });
       const hasCompact = item.mods.some((m: any) => /\bcompact\b/i.test(m?.name || ''));
-      if (hasSuspensors) w *= 0.5;
       if (hasCompact) w *= 0.5;
+      if (hasGoodOrBestSuspensors) w = Math.floor(w * 0.5);
     }
     const q = item.quantity || 1;
     return sum + w * q;
