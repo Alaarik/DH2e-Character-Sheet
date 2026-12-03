@@ -77,12 +77,17 @@ export function computeCarryCapacity(characteristics: Characteristic[], talents:
   return { effectiveSum, maxCarryKg, hasBeastOfBurden };
 }
 
-export function computeInitiativeSummary(characteristics: Characteristic[], talents: Talent[] = []): {
+export function computeInitiativeSummary(
+  characteristics: Characteristic[],
+  talents: Talent[] = [],
+  useCombatFormation: boolean = false
+): {
   formula: string;
   charAbbrev: 'AG' | 'INT' | 'PER';
   totalBonus: number;
   rollTwoKeepHighest: boolean;
   notes: string[];
+  hasCombatFormation: boolean;
 } {
   const list = getTalentStrings(talents);
   const agB = getCharBonus(characteristics, 'AG');
@@ -92,6 +97,7 @@ export function computeInitiativeSummary(characteristics: Characteristic[], tale
   const hasParanoia = hasTalent(list, 'paranoia');
   const hasLightningReflexes = hasTalent(list, 'lightning reflexes');
   const hasCombatFormation = hasTalent(list, 'combat formation');
+  const applyFormation = hasCombatFormation && useCombatFormation;
   const hasCombatSenseInt = hasTalent(list, 'combat sense', 'intelligence') || hasTalent(list, 'combat sense', 'int');
   const hasCombatSensePer = hasTalent(list, 'combat sense', 'perception') || hasTalent(list, 'combat sense', 'per');
   const hasConstVigInt = hasTalent(list, 'constant vigilance', 'intelligence') || hasTalent(list, 'constant vigilance', 'int');
@@ -102,7 +108,7 @@ export function computeInitiativeSummary(characteristics: Characteristic[], tale
   ];
   if (hasConstVigInt) {
     candidates.push({ char: 'INT', bonus: intB, rollTwo: true, label: 'Constant Vigilance (INT)' });
-  } else if (hasCombatSenseInt || hasCombatFormation) {
+  } else if (hasCombatSenseInt || applyFormation) {
     candidates.push({ char: 'INT', bonus: intB, rollTwo: false, label: hasCombatSenseInt ? 'Combat Sense (INT)' : 'Combat Formation (INT)' });
   }
   if (hasConstVigPer) {
@@ -121,7 +127,7 @@ export function computeInitiativeSummary(characteristics: Characteristic[], tale
     flatMod += 2;
     notes.push('Paranoia +2');
   }
-  if (hasCombatFormation) {
+  if (applyFormation) {
     flatMod += 1;
     notes.push('Combat Formation +1');
   }
@@ -136,6 +142,7 @@ export function computeInitiativeSummary(characteristics: Characteristic[], tale
     totalBonus,
     rollTwoKeepHighest: best.rollTwo,
     notes,
+    hasCombatFormation,
   };
 }
 

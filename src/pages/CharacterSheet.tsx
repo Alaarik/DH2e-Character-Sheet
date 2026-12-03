@@ -69,6 +69,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
   const [editingInsanity, setEditingInsanity] = useState(false);
   const [insanityState, setInsanityState] = useState<{ base: number, tests: number[] }>({ base: 0, tests: [] });
   const [pendingRoll, setPendingRoll] = useState<PendingRoll | null>(null);
+  const [useCombatFormation, setUseCombatFormation] = useState(false);
 
   // Fetch weapon templates
   // Removed fetchWeaponTemplates because weapons are now added via Gear tab
@@ -419,7 +420,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
               })()}
 
               {(() => {
-                const init = computeInitiativeSummary(character.characteristics, character.talents);
+                const init = computeInitiativeSummary(character.characteristics, character.talents, useCombatFormation);
                 return (
                   <div className="resource-item" style={{ cursor: 'default' }} title={init.notes.join(' · ') || `${init.charAbbrev} Bonus`}>
                     <span className="resource-item__icon">⚡</span>
@@ -430,6 +431,25 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                         <div style={{ fontSize: '0.65rem', color: 'var(--theme-color)', marginTop: '2px' }}>
                           {init.notes.join(' · ')}
                         </div>
+                      )}
+                      {init.hasCombatFormation && (
+                        <button
+                          type="button"
+                          onClick={() => setUseCombatFormation(prev => !prev)}
+                          style={{
+                            marginTop: '4px',
+                            padding: '1px 6px',
+                            fontSize: '0.62rem',
+                            borderRadius: 6,
+                            cursor: 'pointer',
+                            border: '1px solid var(--border-color)',
+                            background: useCombatFormation ? 'rgba(99,102,241,0.22)' : 'transparent',
+                            color: useCombatFormation ? '#a5b4fc' : 'var(--text-muted)',
+                          }}
+                          title="Toggle Combat Formation opt-in (+1 Init & use INT if higher)"
+                        >
+                          Formation: {useCombatFormation ? 'ON' : 'OFF'}
+                        </button>
                       )}
                     </div>
                   </div>
