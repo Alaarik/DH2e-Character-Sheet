@@ -88,12 +88,14 @@ export interface Skill {
 export interface AttachedMod {
   inventoryItemId?: number;
   name: string;
+  quality?: string;
   effect?: string;
 }
 
 export interface LoadedAmmo {
   inventoryItemId: number;
   name: string;
+  quality?: string;
   active: boolean;
 }
 

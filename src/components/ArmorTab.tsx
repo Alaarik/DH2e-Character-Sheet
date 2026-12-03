@@ -133,10 +133,10 @@ export default function ArmorTab({ character, update }: Props) {
     const item = character.inventory?.find(i => i.id === itemId);
     if (!item) return;
 
-    // Get quality-specific effect based on the armor's quality
-    const armor = character.armor?.find(a => a.id === armorId);
-    const armorQuality = (armor?.quality || 'Common').toLowerCase() as 'poor' | 'common' | 'good' | 'best';
-    const effect = item.effects?.[armorQuality] || item.effects?.common || item.description || undefined;
+    // Resolve quality-specific effect based on the ARMOR MOD's own quality (not the armor piece's quality!)
+    const modQualityRaw = item.quality || 'Common';
+    const modQuality = modQualityRaw.toLowerCase() as 'poor' | 'common' | 'good' | 'best';
+    const effect = item.effects?.[modQuality] || item.effects?.common || item.description || undefined;
 
     let newArmorList = character.armor ? [...character.armor] : [];
     
@@ -151,7 +151,7 @@ export default function ArmorTab({ character, update }: Props) {
 
     const idx = newArmorList.findIndex(a => a.id === armorId);
     if (idx >= 0) {
-      newArmorList[idx].mods = [...(newArmorList[idx].mods || []), { inventoryItemId: item.id, name: item.name, effect }];
+      newArmorList[idx].mods = [...(newArmorList[idx].mods || []), { inventoryItemId: item.id, name: item.name, quality: modQualityRaw, effect }];
       await update({ armor: newArmorList });
     }
   };
@@ -209,10 +209,15 @@ export default function ArmorTab({ character, update }: Props) {
           <div style={{ marginTop: '2px', borderTop: '1px solid var(--border-color)', paddingTop: '4px' }}>
             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginBottom: '4px' }}>Armor Mods</div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              {eq.mods?.map((m, i) => (
+              {eq.mods?.map((m, i) => {
+                const linkedInv = m.inventoryItemId !== undefined
+                  ? character.inventory?.find(inv => inv.id === m.inventoryItemId)
+                  : undefined;
+                const mq = m.quality || linkedInv?.quality;
+                return (
                 <div key={i} style={{ fontSize: '0.65rem', background: 'rgba(251,191,36,0.12)', color: '#fbbf24', padding: '4px 6px', borderRadius: 8, border: '1px solid rgba(251,191,36,0.25)', textAlign: 'left' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <strong>{m.name}</strong>
+                    <strong>{m.name}{mq && mq !== 'Common' ? ` [${mq}]` : ''}</strong>
                     <button type="button" onClick={() => handleRemoveArmorMod(eq.id, i)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ef4444', padding: '0 2px', fontSize: '0.8rem', lineHeight: 1 }}>×</button>
                   </div>
                   {m.effect && (
@@ -221,7 +226,8 @@ export default function ArmorTab({ character, update }: Props) {
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
             <select className="input" style={{ fontSize: '0.7rem', padding: '4px 2px', marginTop: '4px', width: '100%' }} value="" onChange={e => handleAddArmorMod(eq.id, Number(e.target.value))}>
               <option value="">+ Add Mod...</option>

@@ -272,3 +272,58 @@ export function computeArmorSlotEffects(
   const effectiveMaxAg = baseMaxAg !== null ? Math.max(0, baseMaxAg + maxAgAdjust) : null;
   return { modFlatAp, conditionalBadges, effectiveMaxAg };
 }
+
+/**
+ * Compute effective magazine size for a ranged weapon on the Web Sheet, matching Bot 2.5E rules:
+ * - Expanded Magazine: x2 (Common/Good), x3 (Best)
+ * - Backpack Ammo Supply: x5
+ * - Hot-Shot Charge Packs: overrides magazine to 1 (Poor/Common), 10 (Good), or 20 (Best)
+ * - Ultraviolet Charge Pack: halves magazine on Poor/Common (full capacity on Good/Best)
+ */
+export function computeEffectiveMagazine(
+  weapon: { magazine: number | null; mods?: { inventoryItemId?: number; name: string; quality?: string }[]; ammo?: { inventoryItemId?: number; name: string; quality?: string; active: boolean }[] },
+  inventory: InventoryItem[] = []
+): number | null {
+  if (weapon.magazine === null || weapon.magazine === undefined || weapon.magazine <= 0) {
+    return null;
+  }
+
+  const resolveQuality = (item: { inventoryItemId?: number; name: string; quality?: string }): string => {
+    if (item.quality) return item.quality.toLowerCase();
+    const linked = item.inventoryItemId !== undefined
+      ? inventory.find(i => i.id === item.inventoryItemId)
+      : undefined;
+    if (linked?.quality) return linked.quality.toLowerCase();
+    const m = item.name.match(/\((poor|common|good|best)\)/i);
+    return m ? m[1].toLowerCase() : 'common';
+  };
+
+  let magOverride: number | null = null;
+  let ammoMult = 1;
+  const activeAmmo = (weapon.ammo || []).find(a => a.active);
+  if (activeAmmo) {
+    const an = activeAmmo.name.toLowerCase();
+    const ac = resolveQuality(activeAmmo);
+    if (an.includes('hot-shot') || an.includes('hot shot')) {
+      magOverride = ac === 'best' ? 20 : ac === 'good' ? 10 : 1;
+    } else if (an.includes('ultraviolet')) {
+      if (ac === 'poor' || ac === 'common') ammoMult = 0.5;
+    }
+  }
+
+  let modMult = 1;
+  if (magOverride === null) {
+    for (const m of weapon.mods || []) {
+      const mn = (m.name || '').toLowerCase();
+      const mc = resolveQuality(m);
+      if (mn.includes('expanded magazine')) {
+        modMult *= mc === 'best' ? 3 : 2;
+      } else if (mn.includes('backpack ammo')) {
+        modMult *= 5;
+      }
+    }
+  }
+
+  const base = magOverride !== null ? magOverride : weapon.magazine;
+  return Math.max(1, Math.floor(base * modMult * ammoMult));
+}

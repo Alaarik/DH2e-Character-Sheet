@@ -12,6 +12,8 @@ export interface PendingRoll {
   weaponName?: string;
   weaponCategory?: 'Melee' | 'Ranged';
   damageFormula?: string;
+  loadedAmmoOptions?: { label: string; value: string; active: boolean }[];
+  activatableMods?: { label: string; value: string }[];
   // /power defaults from sheet
   powerName?: string;
   defaultFocus?: 'fettered' | 'unfettered' | 'push';
@@ -43,6 +45,7 @@ interface RollResponse {
 interface Props {
   roll: PendingRoll;
   onClose: () => void;
+  onRollSuccess?: () => void;
   toast?: {
     success: (msg: string) => void;
     error: (msg: string) => void;
@@ -63,7 +66,7 @@ const RANGE_OPTIONS = [
 const RANGED_ACTIONS = ['Aim', 'Full Aim', 'Standard', 'Semi-Auto', 'Full Auto', 'Called Shot'];
 const MELEE_ACTIONS = ['Aim', 'Full Aim', 'Standard', 'All Out', 'Charge', 'Called Shot', 'Swift Attack', 'Lightning Attack'];
 
-export default function SendRollModal({ roll, onClose, toast }: Props) {
+export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: Props) {
   const [channels, setChannels] = useState<DiscordChannel[]>([]);
   const [defaultChannelId, setDefaultChannelId] = useState<string | null>(null);
   const [botOnline, setBotOnline] = useState<boolean>(true);
@@ -74,6 +77,9 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
   const [modifier, setModifier] = useState<number>(0);
   const [range, setRange] = useState<string>('');
   const [selectedActions, setSelectedActions] = useState<string[]>([]);
+  const [selectedMods, setSelectedMods] = useState<string[]>([]);
+  const defaultActiveAmmo = roll.loadedAmmoOptions?.find(a => a.active)?.value || '';
+  const [selectedAmmo, setSelectedAmmo] = useState<string>(defaultActiveAmmo);
   const [focus, setFocus] = useState<'fettered' | 'unfettered' | 'push'>(roll.defaultFocus || 'unfettered');
   const [pushAmount, setPushAmount] = useState<number>(roll.defaultPush || 1);
   const [powerCalledShot, setPowerCalledShot] = useState<boolean>(false);
@@ -147,6 +153,8 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
               : roll.type === 'power' && powerCalledShot
                 ? 'called_shot'
                 : undefined,
+          mod: roll.type === 'attack' && selectedMods.length > 0 ? selectedMods.join(', ') : undefined,
+          ammo: roll.type === 'attack' && roll.weaponCategory === 'Ranged' && selectedAmmo ? selectedAmmo : undefined,
           label: roll.type !== 'attack' && roll.type !== 'power' && customLabel.trim() ? customLabel.trim() : undefined,
           modifier,
           loa,
@@ -158,6 +166,7 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
         return;
       }
       setResult(data as RollResponse);
+      onRollSuccess?.();
       toast?.success(`Sent /${data.command} to #${data.channelName}`);
     } catch {
       setError('Network error reaching server.');
@@ -325,6 +334,51 @@ export default function SendRollModal({ roll, onClose, toast }: Props) {
                     onClick={() => toggleAction(act)}
                   >
                     {act}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Loaded Special Ammo selector (if weapon has loaded ammo) */}
+        {roll.type === 'attack' && roll.weaponCategory === 'Ranged' && roll.loadedAmmoOptions && roll.loadedAmmoOptions.length > 0 && (
+          <div>
+            <label htmlFor="attack-ammo-select" style={{ fontSize: '0.75rem', color: '#10b981', fontWeight: 600, display: 'block', marginBottom: 4 }}>
+              ⚡ Ammo Type
+            </label>
+            <select
+              id="attack-ammo-select"
+              className="input"
+              value={selectedAmmo}
+              onChange={e => setSelectedAmmo(e.target.value)}
+            >
+              <option value="Standard">Standard Ammo</option>
+              {roll.loadedAmmoOptions.map(a => (
+                <option key={a.value} value={a.value}>{a.label}{a.active ? ' (Loaded)' : ''}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Activatable Weapon Mod toggles (e.g. Red-Dot Laser, Tox Dispenser, Tripod/Bipod, Motion Predictor) */}
+        {roll.type === 'attack' && roll.activatableMods && roll.activatableMods.length > 0 && (
+          <div>
+            <div style={{ fontSize: '0.75rem', color: '#fbbf24', marginBottom: 6, fontWeight: 600 }}>
+              🔧 Activate Weapon Mods
+            </div>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              {roll.activatableMods.map(m => {
+                const active = selectedMods.includes(m.value);
+                return (
+                  <button
+                    key={m.value}
+                    type="button"
+                    className={`btn ${active ? 'btn--primary' : ''}`}
+                    style={{ padding: '4px 9px', fontSize: '0.74rem' }}
+                    onClick={() => setSelectedMods(prev => prev.includes(m.value) ? prev.filter(x => x !== m.value) : [...prev, m.value])}
+                  >
+                    {m.label}
                   </button>
                 );
               })}

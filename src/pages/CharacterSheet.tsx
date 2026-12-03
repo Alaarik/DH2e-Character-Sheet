@@ -52,7 +52,7 @@ interface Props {
 }
 
 export default function CharacterSheet({ characterId, onBack, toast, currentUser }: Props) {
-  const { character, loading, update } = useCharacter(characterId);
+  const { character, loading, update, reload } = useCharacter(characterId);
   const [activeTab, setActiveTab] = useState<Tab>('stats');
   const [editField, setEditField] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
@@ -235,6 +235,22 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
       setEditingWeapon(null);
     } catch {
       toast.error('Failed to remove weapon');
+    }
+  };
+
+  const handleUpdateWeaponAmmo = async (weaponId: number, newAmmo: number) => {
+    if (!character) return;
+    try {
+      const res = await fetch(`/api/characters/${character.id}/weapons/${weaponId}/ammo`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current_ammo: newAmmo }),
+      });
+      if (!res.ok) throw new Error('Failed');
+      await reload();
+    } catch {
+      toast.error('Failed to update ammo');
     }
   };
 
@@ -607,11 +623,32 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                   {equippedWeapons.map(w => (
                     <WeaponCard 
                       key={w.id} 
-                      weapon={w} 
-                      onClick={() => setEditingWeapon(w)} 
+                      weapon={w}
+                      inventory={character.inventory || []}
+                      onClick={() => setEditingWeapon(w)}
+                      onUpdateAmmo={(newAmmo) => handleUpdateWeaponAmmo(w.id, newAmmo)}
                       onRollAttack={() => {
                         const isMelee = w.category === 'Melee';
                         const attackStat = character.characteristics.find(c => c.abbrev === (isMelee ? 'WS' : 'BS'));
+                        const inv = character.inventory || [];
+                        const resolveQ = (item: { inventoryItemId?: number; name: string; quality?: string }) => {
+                          if (item.quality) return item.quality;
+                          const linked = item.inventoryItemId !== undefined ? inv.find(i => i.id === item.inventoryItemId) : undefined;
+                          return linked?.quality || 'Common';
+                        };
+                        const loadedAmmoOptions = (w.ammo || []).map(a => {
+                          const q = resolveQ(a);
+                          const key = /\((poor|common|good|best)\)\s*$/i.test(a.name) ? a.name : `${a.name} (${q})`;
+                          return { label: q !== 'Common' ? `${a.name} [${q}]` : a.name, value: key, active: a.active };
+                        });
+                        const ACTIVATABLE_MOD_RE = /(red-?dot\s*laser(?!\s*sight)|tox\s*dispenser|tripod|bipod|motion\s*predictor)/i;
+                        const activatableMods = (w.mods || [])
+                          .filter(m => ACTIVATABLE_MOD_RE.test(m.name))
+                          .map(m => {
+                            const q = resolveQ(m);
+                            const key = /\((poor|common|good|best)\)\s*$/i.test(m.name) ? m.name : `${m.name} (${q})`;
+                            return { label: q !== 'Common' ? `${m.name} [${q}]` : m.name, value: key };
+                          });
                         setPendingRoll({
                           characterId: character.id,
                           characterName: character.name,
@@ -621,6 +658,8 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                           weaponCategory: isMelee ? 'Melee' : 'Ranged',
                           targetNumber: attackStat?.total || 0,
                           damageFormula: w.damage || undefined,
+                          loadedAmmoOptions,
+                          activatableMods,
                         });
                       }}
                       onToggleEquip={async () => {
@@ -1412,7 +1451,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                       // Let's do it safely: update the other weapons immediately.
                       await update({ weapons: updatedWeapons });
 
-                      setEditingWeapon({ ...editingWeapon, mods: [...attachedMods, { inventoryItemId: item.id, name: item.name }] });
+                      setEditingWeapon({ ...editingWeapon, mods: [...attachedMods, { inventoryItemId: item.id, name: item.name, quality: item.quality || 'Common' }] });
                     }}>
                       <option value="">+ Attach mod from inventory…</option>
                       {weaponModItems.filter(i => !attachedIds.has(i.id)).map(i => {
@@ -1504,7 +1543,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                       await update({ weapons: updatedWeapons });
 
                       const isFirst = loadedAmmo.length === 0;
-                      setEditingWeapon({ ...editingWeapon, ammo: [...loadedAmmo, { inventoryItemId: item.id, name: item.name, active: isFirst }] });
+                      setEditingWeapon({ ...editingWeapon, ammo: [...loadedAmmo, { inventoryItemId: item.id, name: item.name, quality: item.quality || 'Common', active: isFirst }] });
                     }}>
                       <option value="">+ Load ammo from inventory…</option>
                       {ammoItems.filter(i => !loadedIds.has(i.id)).map(i => {
@@ -1556,7 +1595,8 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                 {character.weapons.filter(w => w.category === equippingWeaponCategory && !w.is_equipped).map(w => (
                   <WeaponCard 
                     key={w.id} 
-                    weapon={w} 
+                    weapon={w}
+                    inventory={character.inventory || []}
                     onToggleEquip={async () => {
                       const updatedWeapons = character.weapons.map(cw => 
                         cw.id === w.id ? { ...cw, is_equipped: true } : cw
@@ -1580,6 +1620,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
         <SendRollModal
           roll={pendingRoll}
           onClose={() => setPendingRoll(null)}
+          onRollSuccess={() => reload()}
           toast={toast}
         />
       )}

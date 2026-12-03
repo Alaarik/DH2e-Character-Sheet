@@ -7,6 +7,7 @@ router.use(authMiddleware);
 const TOOLS_CSV_URL = 'https://docs.google.com/spreadsheets/d/1lyE5dr0l18JeUxGj_jrkZ0P4bhj2VgYJbB3Oy5-0CrA/export?format=csv&gid=1234474182';
 const CONSUMABLES_CSV_URL = 'https://docs.google.com/spreadsheets/d/1lyE5dr0l18JeUxGj_jrkZ0P4bhj2VgYJbB3Oy5-0CrA/export?format=csv&gid=2021707157';
 const AMMO_CSV_URL = 'https://docs.google.com/spreadsheets/d/1lyE5dr0l18JeUxGj_jrkZ0P4bhj2VgYJbB3Oy5-0CrA/export?format=csv&gid=483500596';
+const WEAPON_MODS_CSV_URL = 'https://docs.google.com/spreadsheets/d/1lyE5dr0l18JeUxGj_jrkZ0P4bhj2VgYJbB3Oy5-0CrA/export?format=csv&gid=2144996450';
 const ARMOR_MODS_CSV_URL = 'https://docs.google.com/spreadsheets/d/1lyE5dr0l18JeUxGj_jrkZ0P4bhj2VgYJbB3Oy5-0CrA/export?format=csv&gid=1953481748';
 
 export interface GearTemplate {
@@ -142,10 +143,79 @@ async function fetchAndParseGear(): Promise<GearTemplate[]> {
     }
   };
 
+  // Fetch Special Ammo with its 4-craftsmanship-column layout
+  // Header: Name(0), Availability(1), Poor(2), Common(3), Good(4), Best(5), Used with(6), Amended(7), Page(8)
+  const fetchAmmo = async () => {
+    try {
+      const res = await fetch(AMMO_CSV_URL);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      const rows = parseCsvRows(text);
+      for (let i = 1; i < rows.length; i++) {
+        const r = rows[i];
+        if (!r[0] || !r[0].trim()) continue;
+        templates.push({
+          name: r[0].trim(),
+          category: 'Ammo',
+          weight: null,
+          cost: null,
+          availability: r[1] || null,
+          usedWith: r[6] || null,
+          description: r[3] || r[2] || undefined,
+          effects: {
+            poor: r[2] || null,
+            common: r[3] || null,
+            good: r[4] || null,
+            best: r[5] || null,
+          },
+          amended: (r[7] || '').toLowerCase() === 'yes',
+        });
+      }
+      console.log(`[Gear] Fetched ${rows.length - 1} Ammo templates`);
+    } catch (err) {
+      console.error('[Gear] Error fetching Ammo:', err);
+    }
+  };
+
+  // Fetch Weapon Mods with its 4-craftsmanship-column layout
+  // Header: Name(0), Weight(1), Availability(2), Poor(3), Common(4), Good(5), Best(6), Upgrades(7), Amended(8), Page(9)
+  const fetchWeaponMods = async () => {
+    try {
+      const res = await fetch(WEAPON_MODS_CSV_URL);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      const rows = parseCsvRows(text);
+      for (let i = 1; i < rows.length; i++) {
+        const r = rows[i];
+        if (!r[0] || !r[0].trim()) continue;
+        templates.push({
+          name: r[0].trim(),
+          category: 'Weapon Mod',
+          weight: r[1] || null,
+          cost: null,
+          availability: r[2] || null,
+          usedWith: r[7] || null,
+          description: r[4] || r[3] || undefined,
+          effects: {
+            poor: r[3] || null,
+            common: r[4] || null,
+            good: r[5] || null,
+            best: r[6] || null,
+          },
+          amended: (r[8] || '').toLowerCase() === 'yes',
+        });
+      }
+      console.log(`[Gear] Fetched ${rows.length - 1} Weapon Mod templates`);
+    } catch (err) {
+      console.error('[Gear] Error fetching Weapon Mods:', err);
+    }
+  };
+
   await Promise.all([
     fetchCategory(TOOLS_CSV_URL, 'Tool'),
     fetchCategory(CONSUMABLES_CSV_URL, 'Consumable'),
-    fetchCategory(AMMO_CSV_URL, 'Ammo'),
+    fetchAmmo(),
+    fetchWeaponMods(),
     fetchArmorMods()
   ]);
 

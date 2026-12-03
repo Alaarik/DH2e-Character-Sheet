@@ -452,8 +452,11 @@ router.put('/:id', (req: Request, res: Response) => {
       const mag = w.magazine ?? null;
       const ammoKey = `${String(w.name).toLowerCase()}|${String(w.alias || '').toLowerCase()}`;
       const prior = priorAmmo.has(ammoKey) ? priorAmmo.get(ammoKey) : undefined;
-      let curAmmo: number | null = prior !== undefined && prior !== null ? prior : mag;
-      if (curAmmo !== null && mag !== null) curAmmo = Math.min(curAmmo, mag);
+      // Preserve live current_ammo (do NOT clamp down to base magazine because Expanded Magazine / Backpack Ammo Supply multiply capacity)
+      let curAmmo: number | null = prior !== undefined && prior !== null
+        ? prior
+        : (w.current_ammo !== undefined && w.current_ammo !== null ? Number(w.current_ammo) : mag);
+      if (curAmmo !== null && curAmmo < 0) curAmmo = 0;
       insertWeapon.run(charId, w.name, w.alias || null, w.display_name || w.name,
         w.category, w.family || null, w.weapon_class || null, w.range || null,
         w.rof || null, w.damage || null, w.type || null, w.pen || null,
@@ -531,6 +534,40 @@ router.put('/:id', (req: Request, res: Response) => {
   }
 
   res.json({ ok: true });
+});
+
+// PATCH /api/characters/:id/weapons/:weaponId/ammo — Live-synced ammo adjustment / reload from Web Sheet
+router.patch('/:id/weapons/:weaponId/ammo', (req: Request, res: Response) => {
+  const userId = req.user!.discord_id;
+  const canEditAll = isGmOrAdmin(req.user!.role);
+  const charId = parseInt(req.params.id as string, 10);
+  const weaponId = parseInt(req.params.weaponId as string, 10);
+  const { current_ammo } = req.body;
+
+  if (typeof current_ammo !== 'number' || Number.isNaN(current_ammo)) {
+    res.status(400).json({ error: 'current_ammo must be a number' });
+    return;
+  }
+
+  const existing = canEditAll
+    ? db.prepare(`SELECT id FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, userId);
+
+  if (!existing) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const weapon = db.prepare(`SELECT id FROM weapons WHERE id = ? AND character_id = ?`).get(weaponId, charId) as { id: number } | undefined;
+  if (!weapon) {
+    res.status(404).json({ error: 'Weapon not found' });
+    return;
+  }
+
+  const clamped = Math.max(0, Math.floor(current_ammo));
+  db.prepare(`UPDATE weapons SET current_ammo = ? WHERE id = ?`).run(clamped, weapon.id);
+  db.prepare(`UPDATE characters SET updated_at = datetime('now') WHERE id = ?`).run(charId);
+  res.json({ ok: true, weaponId: weapon.id, current_ammo: clamped });
 });
 
 // DELETE /api/characters/:id (owner or Admin)
