@@ -231,12 +231,12 @@ export function computeArmorSlotEffects(
       const lasAp = modCraft === 'best' ? 4 : modCraft === 'good' ? 3 : 2;
       conditionalBadges.push(`+${lasAp} vs Las`);
     } else if (nameLower.includes('cut-down plating') || nameLower.includes('cut down plating')) {
-      maxAgAdjust += modCraft === 'poor' ? 10 : 5;
+      maxAgAdjust += modCraft === 'common' ? 5 : 10;
     } else if (nameLower.includes('auto-senses') || nameLower.includes('auto senses')) {
       const awBonus = modCraft === 'best' ? 20 : modCraft === 'good' ? 15 : modCraft === 'poor' ? 5 : 10;
       conditionalBadges.push(`+${awBonus} Awareness (Sight/Hearing)`);
-    } else if (nameLower.includes('hexagrammic')) {
-      conditionalBadges.push('Hexagrammic Wards');
+    } else if (nameLower.includes('hexagramm')) {
+      conditionalBadges.push('Hexagrammatic Wards');
     } else if (nameLower.includes('chameleoline')) {
       const brackets = modCraft === 'best' ? 3 : modCraft === 'good' ? 2 : 1;
       conditionalBadges.push(`Chameleoline (+${brackets} Range Bracket${brackets > 1 ? 's' : ''})`);

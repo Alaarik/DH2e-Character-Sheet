@@ -542,42 +542,67 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                 Equip Ranged
               </button>
             </div>
-            {character.weapons.filter(w => w.is_equipped).length === 0 ? (
-              <div className="empty-state">
-                <div className="empty-state__icon">†</div>
-                <p className="empty-state__text">No weapons equipped.</p>
-              </div>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
-                {character.weapons.filter(w => w.is_equipped).map(w => (
-                  <WeaponCard 
-                    key={w.id} 
-                    weapon={w} 
-                    onClick={() => setEditingWeapon(w)} 
-                    onRollAttack={() => {
-                      const isMelee = w.category === 'Melee';
-                      const attackStat = character.characteristics.find(c => c.abbrev === (isMelee ? 'WS' : 'BS'));
-                      setPendingRoll({
-                        characterId: character.id,
-                        characterName: character.name,
-                        type: 'attack',
-                        displayLabel: w.display_name,
-                        weaponName: w.display_name || w.name,
-                        weaponCategory: isMelee ? 'Melee' : 'Ranged',
-                        targetNumber: attackStat?.total || 0,
-                        damageFormula: w.damage || undefined,
-                      });
-                    }}
-                    onToggleEquip={async () => {
-                      const updatedWeapons = character.weapons.map(cw => 
-                        cw.id === w.id ? { ...cw, is_equipped: !cw.is_equipped } : cw
-                      );
-                      await update({ weapons: updatedWeapons });
-                    }}
-                  />
-                ))}
-              </div>
-            )}
+            {(() => {
+              const equippedWeapons = character.weapons.filter(w => w.is_equipped);
+              const hasUnarmedSpecialist = (character.talents || []).some(t => t.name.toLowerCase().includes('unarmed specialist'));
+              const hasEquippedUnarmed = equippedWeapons.some(w => w.name.toLowerCase().includes('unarmed'));
+              const sStat = character.characteristics.find(c => c.abbrev === 'S');
+              const sb = sStat ? (sStat.bonus ?? (Math.floor(sStat.total / 10) + (sStat.unnatural || 0))) : 0;
+
+              if (equippedWeapons.length === 0 && !hasUnarmedSpecialist) {
+                return (
+                  <div className="empty-state">
+                    <div className="empty-state__icon">†</div>
+                    <p className="empty-state__text">No weapons equipped.</p>
+                  </div>
+                );
+              }
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
+                  {equippedWeapons.map(w => (
+                    <WeaponCard 
+                      key={w.id} 
+                      weapon={w} 
+                      onClick={() => setEditingWeapon(w)} 
+                      onRollAttack={() => {
+                        const isMelee = w.category === 'Melee';
+                        const attackStat = character.characteristics.find(c => c.abbrev === (isMelee ? 'WS' : 'BS'));
+                        setPendingRoll({
+                          characterId: character.id,
+                          characterName: character.name,
+                          type: 'attack',
+                          displayLabel: w.display_name,
+                          weaponName: w.display_name || w.name,
+                          weaponCategory: isMelee ? 'Melee' : 'Ranged',
+                          targetNumber: attackStat?.total || 0,
+                          damageFormula: w.damage || undefined,
+                        });
+                      }}
+                      onToggleEquip={async () => {
+                        const updatedWeapons = character.weapons.map(cw => 
+                          cw.id === w.id ? { ...cw, is_equipped: !cw.is_equipped } : cw
+                        );
+                        await update({ weapons: updatedWeapons });
+                      }}
+                    />
+                  ))}
+                  {hasUnarmedSpecialist && !hasEquippedUnarmed && (
+                    <div className="glass-card" style={{ padding: 'var(--space-md)', borderLeft: '3px solid var(--theme-color, var(--color-accent))' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                        <strong style={{ fontSize: '0.95rem' }}>👊 Unarmed (Unarmed Specialist)</strong>
+                        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Melee · Auto</span>
+                      </div>
+                      <div style={{ fontSize: '0.85rem', color: 'var(--text-primary)' }}>
+                        <strong>1d5+{sb} I</strong> · Pen <strong>0</strong> · <em>Proven (2)</em>
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 4 }}>
+                        Counts as armed vs. weapon-wielding foes; All Out Attack gains Concussive (0).
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
 

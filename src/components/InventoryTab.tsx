@@ -66,9 +66,15 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
     groups[cat].push(item);
   }
 
-  // Calculate total weight and DH2e Carry Capacity (with Beast of Burden +1 SB/TB)
+  // Calculate total weight and DH2e Carry Capacity (with Beast of Burden +1 SB/TB, and Suspensors/Compact half weapon weight)
   const totalWeight = items.reduce((sum, item) => {
-    const w = parseFloat(item.weight || '0') || 0;
+    let w = parseFloat(item.weight || '0') || 0;
+    if (item._type === 'weapon' && Array.isArray(item.mods)) {
+      const hasSuspensors = item.mods.some((m: any) => /suspensor/i.test(m?.name || ''));
+      const hasCompact = item.mods.some((m: any) => /\bcompact\b/i.test(m?.name || ''));
+      if (hasSuspensors) w *= 0.5;
+      if (hasCompact) w *= 0.5;
+    }
     const q = item.quantity || 1;
     return sum + w * q;
   }, 0);
