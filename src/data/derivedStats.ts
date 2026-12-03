@@ -156,11 +156,11 @@ export function computeTraitArmorBonus(
   let naturalAp = 0;
 
   for (const entry of entries) {
-    const mMatch = entry.match(/^machine\s*\((\d+)\)/i);
+    const mMatch = entry.match(/\bmachine\s*\((\d+)\)/i);
     if (mMatch) {
       machineAp = Math.max(machineAp, parseInt(mMatch[1], 10) || 0);
     }
-    const nMatch = entry.match(/^natural\s+armou?r\s*\((\d+)\)/i);
+    const nMatch = entry.match(/\bnatural\s+armou?r\s*\((\d+)\)/i);
     if (nMatch) {
       naturalAp = Math.max(naturalAp, parseInt(nMatch[1], 10) || 0);
     }
