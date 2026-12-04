@@ -2,6 +2,7 @@ import Database, { type Database as DatabaseType } from 'better-sqlite3';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
+import { normalizeCharacterTraits } from './traitUtils.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Works identically from server/ (dev) and dist/server/ (prod) regardless of cwd
@@ -316,20 +317,6 @@ try {
 
 // Idempotent migration: normalize Tested on Terra, reclassify non-trait Features, and stack Not Quite Human (X)
 try {
-  const FEATURE_NAMES_TO_RECLASSIFY = new Set([
-    'tested on terra',
-    'prepared contingency',
-    'independent execution',
-    'hive acclimation',
-    'war without fronts',
-    'psycho-indoctrination trauma',
-    'expendable attachment',
-    'presumption of fault',
-    'outstanding debt',
-  ]);
-  const NOT_QUITE_HUMAN_DEFAULT_DESC =
-    'Suffer a -10 penalty per rank to Fellowship tests when interacting with baseline humans, and they gain a +10 bonus per rank to Scrutiny tests against you.';
-
   const rows = db.prepare(`SELECT id, traits FROM characters WHERE traits IS NOT NULL AND traits != ''`).all() as { id: number; traits: string }[];
   const updateTraits = db.prepare(`UPDATE characters SET traits = ? WHERE id = ?`);
 
@@ -343,80 +330,9 @@ try {
       continue;
     }
 
-    let changed = false;
-    const cleaned: any[] = [];
-    let nqhTotal = 0;
-    let nqhDesc = '';
-    let hasTestedOnTerra = false;
-
-    for (const rawItem of parsed) {
-      const item = typeof rawItem === 'string' ? { name: rawItem, description: '' } : { ...rawItem };
-      const rawName = String(item.name || '').trim();
-      if (!rawName) continue;
-      const lower = rawName.toLowerCase();
-
-      // Drop orphaned split fragment of Tested on Terra
-      if (lower.startsWith('he also gains the sanctioned trait')) {
-        changed = true;
-        continue;
-      }
-
-      // Normalize Tested on Terra into a single Feature (type: 'ability')
-      if (lower.startsWith('tested on terra')) {
-        if (!hasTestedOnTerra) {
-          hasTestedOnTerra = true;
-          const fullDesc =
-            'If the character takes the Psyker elite advance during character creation, he also gains the Sanctioned trait (see page 138 of Dark Heresy core rulebook).';
-          if (rawName !== 'Tested on Terra' || item.type !== 'ability' || item.description !== fullDesc) {
-            changed = true;
-          }
-          cleaned.push({
-            name: 'Tested on Terra',
-            description: fullDesc,
-            type: 'ability',
-            source: item.source || 'Background: Adeptus Astra Telepathica',
-          });
-        } else {
-          changed = true;
-        }
-        continue;
-      }
-
-      // Stack & normalize Not Quite Human -> "Not Quite Human (N)" in Traits
-      const nqhMatch = rawName.match(/^not\s+quite\s+human(?:\s*\((\d+)\))?$/i);
-      if (nqhMatch) {
-        const count = nqhMatch[1] ? parseInt(nqhMatch[1], 10) : 1;
-        nqhTotal += Math.max(1, count);
-        if (item.description && String(item.description).trim().length > nqhDesc.length) {
-          nqhDesc = String(item.description).trim();
-        }
-        if (!nqhMatch[1] || item.type === 'ability') changed = true;
-        continue;
-      }
-
-      // Reclassify known custom/background features out of Traits into Features (type: 'ability')
-      if (item.type !== 'ability' && item.type !== 'divination' && FEATURE_NAMES_TO_RECLASSIFY.has(lower)) {
-        item.type = 'ability';
-        changed = true;
-      }
-
-      cleaned.push(item);
-    }
-
-    if (nqhTotal > 0) {
-      // Check if stacking collapsed multiple entries
-      const origNqhCount = parsed.filter((x: any) =>
-        /^not\s+quite\s+human(?:\s*\(\d+\))?$/i.test(String(typeof x === 'string' ? x : x?.name || '').trim())
-      ).length;
-      if (origNqhCount > 1 || !nqhDesc) changed = true;
-      cleaned.unshift({
-        name: `Not Quite Human (${nqhTotal})`,
-        description: nqhDesc || NOT_QUITE_HUMAN_DEFAULT_DESC,
-      });
-    }
-
+    const { traits: normalized, changed } = normalizeCharacterTraits(parsed);
     if (changed) {
-      updateTraits.run(JSON.stringify(cleaned), row.id);
+      updateTraits.run(JSON.stringify(normalized), row.id);
     }
   }
 } catch (e) {

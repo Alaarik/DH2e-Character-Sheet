@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import db from '../db.js';
 import { authMiddleware, isGmOrAdmin } from '../middleware/auth.js';
 import { importFromGoogleSheet } from '../import.js';
+import { normalizeCharacterTraits } from '../traitUtils.js';
 
 const router = Router();
 
@@ -221,7 +222,7 @@ router.post('/', (req: Request, res: Response) => {
       initWounds,
       initWoundsMax,
       psy_rating || null,
-      JSON.stringify(traits || []),
+      JSON.stringify(normalizeCharacterTraits(Array.isArray(traits) ? traits : []).traits),
       JSON.stringify(elite_advances || []),
       influence || 0,
       req.body.insanity_points || 0,
@@ -365,7 +366,7 @@ router.put('/:id', (req: Request, res: Response) => {
     insanity_tests: Array.isArray(insanity_tests) ? JSON.stringify(insanity_tests) : undefined,
     total_xp,
     aptitudes: Array.isArray(aptitudes) ? JSON.stringify(aptitudes) : undefined,
-    traits: Array.isArray(traits) ? JSON.stringify(traits) : undefined,
+    traits: Array.isArray(traits) ? JSON.stringify(normalizeCharacterTraits(traits).traits) : undefined,
     elite_advances: Array.isArray(elite_advances) ? JSON.stringify(elite_advances) : undefined,
     cybernetics: Array.isArray(cybernetics) ? JSON.stringify(cybernetics) : undefined
   };

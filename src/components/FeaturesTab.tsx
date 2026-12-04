@@ -256,28 +256,35 @@ export default function FeaturesTab({ character, update }: Props) {
       let finalDesc = editingEntry.description.trim();
 
       // Normalize Not Quite Human to always carry a stack number, and auto-stack with existing if adding new
-      const nqhMatch = finalName.match(/^not\s+quite\s+human(?:\s*\((\d+)\))?$/i);
+      const nqhMatch = finalName.match(/^not\s+quite\s+human(?:\s*\(\+?(\d+)\))?$/i);
       const rawList = [...(character.traits || [])];
+      const NQH_VERBATIM_DESC =
+        'The character suffers a –10 penalty to all Fellowship-based tests when dealing with humans, imposes the same penalty on humans who interact with him, and increases the Difficulty of all Scrutiny tests made by humans against him by one level. These penalties may be reduced or removed when dealing with individuals or groups who have become familiar with or who trust him, for whatever reason (at GM discretion). Note as Not Quite Human increases, the character becomes progressively more difficult for baseline humans to intuitively understand and relate to, even when outwardly composed.';
 
       if (targetKind === 'trait' && nqhMatch) {
         const addCount = nqhMatch[1] ? Math.max(1, parseInt(nqhMatch[1], 10)) : 1;
         finalName = `Not Quite Human (${addCount})`;
         if (!finalDesc) {
-          finalDesc = 'Suffer a -10 penalty per rank to Fellowship tests when interacting with baseline humans, and they gain a +10 bonus per rank to Scrutiny tests against you.';
+          finalDesc = NQH_VERBATIM_DESC;
         }
         // If creating a new Not Quite Human and one already exists, stack onto the existing entry!
         if (editingEntry.origIndex === null) {
           const existingIdx = rawList.findIndex((x: any) =>
-            /^not\s+quite\s+human(?:\s*\((\d+)\))?$/i.test(String(typeof x === 'string' ? x : x?.name || '').trim())
+            /^not\s+quite\s+human(?:\s*\(\+?(\d+)\))?$/i.test(String(typeof x === 'string' ? x : x?.name || '').trim())
           );
           if (existingIdx >= 0) {
-            const ex = typeof rawList[existingIdx] === 'string'
+            const ex: any = typeof rawList[existingIdx] === 'string'
               ? { name: rawList[existingIdx], description: '' }
               : { ...rawList[existingIdx] };
-            const exM = String(ex.name).match(/\((\d+)\)/);
+            const exM = String(ex.name).match(/\(\+?(\d+)\)/);
             const exCount = exM ? parseInt(exM[1], 10) : 1;
             ex.name = `Not Quite Human (${exCount + addCount})`;
             if (!ex.description) ex.description = finalDesc;
+            const addedSrc = editingEntry.source.trim();
+            if (addedSrc) {
+              const tagged = `${addedSrc} (+${addCount})`;
+              ex.source = ex.source ? `${ex.source}, ${tagged}` : tagged;
+            }
             rawList[existingIdx] = ex;
             await update({ traits: rawList });
             setEditingEntry(null);
@@ -296,6 +303,7 @@ export default function FeaturesTab({ character, update }: Props) {
         : {
             name: finalName,
             description: finalDesc,
+            ...(editingEntry.source.trim() ? { source: editingEntry.source.trim() } : {}),
           };
 
       if (editingEntry.origIndex !== null && editingEntry.origIndex >= 0 && editingEntry.origIndex < rawList.length) {
@@ -507,7 +515,14 @@ export default function FeaturesTab({ character, update }: Props) {
             return (
               <div key={origIndex} style={cardStyle(isOpen)} onClick={() => toggleTrait(origIndex)}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <div style={{ fontWeight: 600, fontSize: '0.85rem', flex: 1, minWidth: 0 }}>{trait.name}</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>{trait.name}</div>
+                    {trait.source && (
+                      <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 1 }}>
+                        {trait.source}
+                      </div>
+                    )}
+                  </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                     {stackVal !== null && (
                       <>
@@ -584,30 +599,35 @@ export default function FeaturesTab({ character, update }: Props) {
               />
             </label>
 
-            {editingEntry.kind === 'feature' && (
-              <label className="stat-edit-form__label">
-                Source (optional)
-                <input
-                  className="input"
-                  value={editingEntry.source}
-                  onChange={e => setEditingEntry({ ...editingEntry, source: e.target.value })}
-                  placeholder="e.g. GM Granted, Unique, Homeworld, Background, Role"
-                />
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-                  {['GM Granted', 'Unique', 'Homeworld', 'Background', 'Role'].map(src => (
-                    <button
-                      key={src}
-                      type="button"
-                      className={`btn ${editingEntry.source === src ? 'btn--primary' : ''}`}
-                      style={{ fontSize: '0.68rem', padding: '2px 7px' }}
-                      onClick={() => setEditingEntry({ ...editingEntry, source: src })}
-                    >
-                      {src}
-                    </button>
-                  ))}
-                </div>
-              </label>
-            )}
+            <label className="stat-edit-form__label">
+              Source (optional)
+              <input
+                className="input"
+                value={editingEntry.source}
+                onChange={e => setEditingEntry({ ...editingEntry, source: e.target.value })}
+                placeholder={
+                  editingEntry.kind === 'feature'
+                    ? 'e.g. GM Granted, Unique, Homeworld, Background, Role'
+                    : 'e.g. Cybernetics, Mutation, Elite Advance, Homeworld'
+                }
+              />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                {(editingEntry.kind === 'feature'
+                  ? ['GM Granted', 'Unique', 'Homeworld', 'Background', 'Role']
+                  : ['Cybernetics', 'Mutation', 'Elite Advance', 'Homeworld', 'Background']
+                ).map(src => (
+                  <button
+                    key={src}
+                    type="button"
+                    className={`btn ${editingEntry.source === src ? 'btn--primary' : ''}`}
+                    style={{ fontSize: '0.68rem', padding: '2px 7px' }}
+                    onClick={() => setEditingEntry({ ...editingEntry, source: src })}
+                  >
+                    {src}
+                  </button>
+                ))}
+              </div>
+            </label>
 
             <label className="stat-edit-form__label">
               Effect / Description

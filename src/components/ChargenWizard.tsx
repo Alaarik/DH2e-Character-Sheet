@@ -685,8 +685,16 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       if (ea.traits) {
         const traitNames = ea.traits.split(',').map((s: string) => s.trim()).filter(Boolean);
         for (const tName of traitNames) {
-          const traitDef = traitsData.find((t: any) => t.name.toLowerCase() === tName.toLowerCase());
-          charTraits.push({ name: tName, description: traitDef?.description || '' });
+          const baseName = tName.replace(/\s*\([^)]*\)$/, '').trim().toLowerCase();
+          const traitDef = traitsData.find((t: any) => {
+            const dn = t.name.toLowerCase();
+            return dn === tName.toLowerCase() || dn.replace(/\s*\([^)]*\)$/, '').trim() === baseName;
+          });
+          charTraits.push({
+            name: tName,
+            description: traitDef?.description || '',
+            source: `Elite Advance: ${eaName}`,
+          } as any);
         }
       }
 
@@ -747,40 +755,56 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       } as any);
     }
 
-    if (selHomeworld?.variant === 'Black Ship' && !hwAltActive) {
-      charTraits.push({
-        name: 'Not Quite Human (1)',
-        description: 'Suffer a -10 penalty to Fellowship tests with baseline humans, and they gain a +10 to Scrutiny against you. (From Black Ship Homeworld)',
-      });
+    // Homeworld-granted Not Quite Human (Catachan, Krieg, Necromunda, Voidborn, Black Ship [!hwAltActive], Darkholder, Half-born)
+    if (selHomeworld?.special && !(selHomeworld.variant === 'Black Ship' && hwAltActive)) {
+      const hwNqhMatch = selHomeworld.special.match(/not\s+quite\s+human\s*\(\+?(\d+)\)/i);
+      if (hwNqhMatch) {
+        const hwNqhRank = Math.max(1, parseInt(hwNqhMatch[1], 10));
+        const hwLabel = selHomeworld.variant === '-' ? selHomeworld.name : `${selHomeworld.name} — ${selHomeworld.variant}`;
+        charTraits.push({
+          name: `Not Quite Human (${hwNqhRank})`,
+          description: '',
+          source: `Homeworld: ${hwLabel}`,
+        } as any);
+      }
     }
 
-    // Add Gene-Enhanced traits (Unnatural Characteristic, Not Quite Human)
+    // Add Gene-Enhanced traits (Unnatural Characteristic, Not Quite Human (1), or (2) if doubled)
     if (isGeneEnhanced) {
       if (geUnnatural1 === geUnnatural2) {
         const charName = CHAR_FULL_NAMES[geUnnatural1] || geUnnatural1;
         charTraits.push({
           name: `Unnatural ${charName} (2)`,
           description: `Automatically gained from Gene-Enhanced background. Bonus +20 to ${charName} tests.`,
-        });
+          source: 'Background: Gene-Enhanced',
+        } as any);
         charTraits.push({
-          name: 'Not Quite Human (1)',
-          description: 'Suffer a -10 penalty to Fellowship tests with baseline humans, and they gain a +10 to Scrutiny against you. (From doubled Gene-Enhanced Unnatural Characteristic).',
-        });
+          name: 'Not Quite Human (2)',
+          description: '',
+          source: 'Background: Gene-Enhanced (Doubled)',
+        } as any);
       } else {
         const charName1 = CHAR_FULL_NAMES[geUnnatural1] || geUnnatural1;
         const charName2 = CHAR_FULL_NAMES[geUnnatural2] || geUnnatural2;
         charTraits.push({
           name: `Unnatural ${charName1} (1)`,
           description: `Automatically gained from Gene-Enhanced background. Bonus +10 to ${charName1} tests.`,
-        });
+          source: 'Background: Gene-Enhanced',
+        } as any);
         charTraits.push({
           name: `Unnatural ${charName2} (1)`,
           description: `Automatically gained from Gene-Enhanced background. Bonus +10 to ${charName2} tests.`,
-        });
+          source: 'Background: Gene-Enhanced',
+        } as any);
+        charTraits.push({
+          name: 'Not Quite Human (1)',
+          description: '',
+          source: 'Background: Gene-Enhanced',
+        } as any);
       }
     }
 
-    // Divination trait
+    // Divination trait (and any Not Quite Human granted by Divination, e.g. 49–52 "Dark dreams lie upon the heart.")
     if (divinationRolled) {
       charTraits.push({
         name: `Divination: ${divinationRolled.prophecy}`,
@@ -788,6 +812,15 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         type: 'divination',
         source: 'Divination',
       } as any);
+      const divNqhMatch = divinationRolled.effect?.match(/not\s+quite\s+human\s*\(\+?(\d+)\)/i);
+      if (divNqhMatch) {
+        const divNqhRank = Math.max(1, parseInt(divNqhMatch[1], 10));
+        charTraits.push({
+          name: `Not Quite Human (${divNqhRank})`,
+          description: '',
+          source: 'Divination',
+        } as any);
+      }
     }
 
     // Add background-granted traits & features (do NOT comma-split prose "Name: Description" entries like Tested on Terra!)
@@ -807,23 +840,42 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       } else {
         const bgTraitNames = rawBgTraits.split(',').map((s: string) => s.trim()).filter(Boolean);
         for (const tName of bgTraitNames) {
-          if (!charTraits.find((ct: any) => ct.name.toLowerCase() === tName.toLowerCase() && ct.type !== 'ability')) {
-            const traitDef = traitsData.find((t: any) => t.name.toLowerCase() === tName.toLowerCase());
-            charTraits.push({ name: tName, description: traitDef?.description || '' });
+          const isNqh = /^not\s+quite\s+human(?:\s*\(\+?(\d+)\))?$/i.test(tName);
+          // Never deduplicate Not Quite Human — every source must contribute to the stacked total!
+          if (isNqh || !charTraits.find((ct: any) => ct.name.toLowerCase() === tName.toLowerCase() && ct.type !== 'ability')) {
+            const baseName = tName.replace(/\s*\([^)]*\)$/, '').trim().toLowerCase();
+            const traitDef = traitsData.find((t: any) => {
+              const dn = t.name.toLowerCase();
+              return dn === tName.toLowerCase() || dn.replace(/\s*\([^)]*\)$/, '').trim() === baseName;
+            });
+            charTraits.push({
+              name: tName,
+              description: traitDef?.description || '',
+              source: `Background: ${selBackground.name}`,
+            } as any);
           }
         }
       }
     }
 
-    // Normalize & stack Not Quite Human entries into a single "Not Quite Human (N)" trait
+    // Normalize & stack all Not Quite Human entries from every source into a single "Not Quite Human (N)" trait
     {
+      const NQH_VERBATIM_DESC =
+        'The character suffers a –10 penalty to all Fellowship-based tests when dealing with humans, imposes the same penalty on humans who interact with him, and increases the Difficulty of all Scrutiny tests made by humans against him by one level. These penalties may be reduced or removed when dealing with individuals or groups who have become familiar with or who trust him, for whatever reason (at GM discretion). Note as Not Quite Human increases, the character becomes progressively more difficult for baseline humans to intuitively understand and relate to, even when outwardly composed.';
       let nqhCount = 0;
       let nqhDesc = '';
+      const nqhSources: string[] = [];
       const otherTraits: typeof charTraits = [];
       for (const ct of charTraits) {
-        const m = ct.name.trim().match(/^not\s+quite\s+human(?:\s*\((\d+)\))?$/i);
+        const m = ct.name.trim().match(/^not\s+quite\s+human(?:\s*\(\+?(\d+)\))?$/i);
         if (m) {
-          nqhCount += m[1] ? Math.max(1, parseInt(m[1], 10)) : 1;
+          const rank = m[1] ? Math.max(1, parseInt(m[1], 10)) : 1;
+          nqhCount += rank;
+          const src = (ct as any).source ? String((ct as any).source).trim() : '';
+          if (src) {
+            const tagged = rank > 1 ? `${src} (+${rank})` : `${src} (+1)`;
+            if (!nqhSources.includes(tagged)) nqhSources.push(tagged);
+          }
           if (ct.description && ct.description.trim().length > nqhDesc.length) {
             nqhDesc = ct.description.trim();
           }
@@ -832,10 +884,12 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         }
       }
       if (nqhCount > 0) {
+        const nqhDef = traitsData.find((t: any) => /^not\s+quite\s+human/i.test(t.name));
         otherTraits.unshift({
           name: `Not Quite Human (${nqhCount})`,
-          description: nqhDesc || 'Suffer a -10 penalty per rank to Fellowship tests when interacting with baseline humans, and they gain a +10 bonus per rank to Scrutiny tests against you.',
-        });
+          description: nqhDef?.description || nqhDesc || NQH_VERBATIM_DESC,
+          ...(nqhSources.length > 0 ? { source: nqhSources.join(', ') } : {}),
+        } as any);
       }
       charTraits.length = 0;
       charTraits.push(...otherTraits);
@@ -1531,10 +1585,12 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
             {selHomeworld.special}
           </div>
 
-          {selHomeworld.variant === 'Black Ship' && !hwAltChosen && (
+          {selHomeworld.special && !(selHomeworld.variant === 'Black Ship' && hwAltChosen) && /not\s+quite\s+human\s*\(\+?(\d+)\)/i.test(selHomeworld.special) && (
             <div style={{ marginBottom: 'var(--space-sm)' }}>
               <div className="stat-edit-form__label">Bonus Trait:</div>
-              <span className="badge" style={{ fontSize: '0.75rem', background: 'rgba(139, 92, 246, 0.2)' }}>Not Quite Human (1)</span>
+              <span className="badge" style={{ fontSize: '0.75rem', background: 'rgba(139, 92, 246, 0.2)' }}>
+                Not Quite Human ({selHomeworld.special.match(/not\s+quite\s+human\s*\(\+?(\d+)\)/i)?.[1] || '1'})
+              </span>
             </div>
           )}
 
@@ -1809,9 +1865,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 {geUnnatural1 && geUnnatural2 && (
                   <div style={{ marginBottom: '12px', padding: '8px', background: 'rgba(0,0,0,0.2)', borderRadius: '4px', fontSize: '0.8rem' }}>
                     {geUnnatural1 === geUnnatural2 ? (
-                      <span style={{ color: 'var(--color-warning)' }}><strong>Doubled:</strong> +20 to {CHAR_FULL_NAMES[geUnnatural1]}, requires -20 Penalty, gain Not Quite Human.</span>
+                      <span style={{ color: 'var(--color-warning)' }}><strong>Doubled:</strong> +20 to {CHAR_FULL_NAMES[geUnnatural1]}, requires -20 Penalty, gain Not Quite Human (2).</span>
                     ) : (
-                      <span style={{ color: 'var(--color-success)' }}><strong>Split:</strong> +10 to {CHAR_FULL_NAMES[geUnnatural1]} and {CHAR_FULL_NAMES[geUnnatural2]}, requires -10 Penalty.</span>
+                      <span style={{ color: 'var(--color-success)' }}><strong>Split:</strong> +10 to {CHAR_FULL_NAMES[geUnnatural1]} and {CHAR_FULL_NAMES[geUnnatural2]}, requires -10 Penalty, gain Not Quite Human (1).</span>
                     )}
                   </div>
                 )}
@@ -2715,9 +2771,65 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 </span>
               </div>
             )}
-            {selHomeworld?.variant === 'Black Ship' && !hwAltActive && (
-              <div className="skill-row"><strong>Bonus Trait:</strong> <span style={{ marginLeft: 8 }}>Not Quite Human (1)</span></div>
-            )}
+            {(() => {
+              let previewNqh = 0;
+              const previewSources: string[] = [];
+              if (selHomeworld?.special && !(selHomeworld.variant === 'Black Ship' && hwAltActive)) {
+                const m = selHomeworld.special.match(/not\s+quite\s+human\s*\(\+?(\d+)\)/i);
+                if (m) {
+                  const n = Math.max(1, parseInt(m[1], 10));
+                  previewNqh += n;
+                  previewSources.push(`Homeworld (+${n})`);
+                }
+              }
+              if (isGeneEnhanced) {
+                const n = geUnnatural1 && geUnnatural1 === geUnnatural2 ? 2 : 1;
+                previewNqh += n;
+                previewSources.push(`Gene-Enhanced (+${n})`);
+              } else if (selBackground?.traits) {
+                const bgParts = selBackground.traits.split(',').map((s: string) => s.trim());
+                for (const p of bgParts) {
+                  const m = p.match(/^not\s+quite\s+human(?:\s*\(\+?(\d+)\))?$/i);
+                  if (m) {
+                    const n = m[1] ? Math.max(1, parseInt(m[1], 10)) : 1;
+                    previewNqh += n;
+                    previewSources.push(`${selBackground.name} (+${n})`);
+                  }
+                }
+              }
+              for (const eaName of selectedEliteAdvances) {
+                const ea = eliteAdvancesData.find((e: any) => e.name === eaName);
+                if (ea?.traits) {
+                  for (const p of ea.traits.split(',').map((s: string) => s.trim())) {
+                    const m = p.match(/^not\s+quite\s+human(?:\s*\(\+?(\d+)\))?$/i);
+                    if (m) {
+                      const n = m[1] ? Math.max(1, parseInt(m[1], 10)) : 1;
+                      previewNqh += n;
+                      previewSources.push(`${eaName} (+${n})`);
+                    }
+                  }
+                }
+              }
+              if (divinationRolled?.effect) {
+                const m = divinationRolled.effect.match(/not\s+quite\s+human\s*\(\+?(\d+)\)/i);
+                if (m) {
+                  const n = Math.max(1, parseInt(m[1], 10));
+                  previewNqh += n;
+                  previewSources.push(`Divination (+${n})`);
+                }
+              }
+              return previewNqh > 0 ? (
+                <div className="skill-row">
+                  <strong>Stacked Trait:</strong>{' '}
+                  <span style={{ marginLeft: 8 }}>
+                    Not Quite Human ({previewNqh})
+                    <span style={{ opacity: 0.7, fontSize: '0.78rem', marginLeft: 6 }}>
+                      [{previewSources.join(', ')}]
+                    </span>
+                  </span>
+                </div>
+              ) : null;
+            })()}
             <div className="skill-row"><strong>Fate:</strong> <span style={{ marginLeft: 8 }}>{selHomeworld?.fate}</span></div>
             {(insanityManual || rolledInsanity) && (
               <div className="skill-row"><strong>Insanity:</strong> <span style={{ marginLeft: 8 }}>{insanityManual || rolledInsanity}</span></div>
