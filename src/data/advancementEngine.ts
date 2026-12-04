@@ -104,10 +104,13 @@ const KNOWN_TRAITS_AND_EAS = new Set([
   'daemonic',
   'psyker',
   'sanctioned',
+  'sanctioned psyker',
   'soul bound',
   'unbound psyker',
   'ferric lure implants',
   'auto sanguine implants',
+  'swift attack',
+  'shielding faith',
   'ogryn',
   'ratling',
   'felinid',
@@ -480,15 +483,28 @@ function hasPowerMatch(char: CharacterFull, nameRaw: string): boolean {
 function hasTraitOrEaMatch(char: CharacterFull, nameRaw: string): boolean {
   const target = normText(nameRaw).toLowerCase();
   const baseTarget = stripParens(target);
+  const targetAlpha = baseTarget.replace(/[-\s]+/g, ' ').replace(/\s+implants?$/, '').trim();
   if (baseTarget === 'psyker' && (char.psy_rating || 0) > 0) return true;
 
   const traits = (char.traits || []).map((t: any) =>
     normText(typeof t === 'string' ? t : t?.name || '').toLowerCase()
   );
+  if (baseTarget === 'sanctioned psyker') {
+    const isPsyker = (char.psy_rating || 0) > 0 || traits.some(tr => stripParens(tr) === 'psyker');
+    const isSanctioned = traits.some(tr => stripParens(tr) === 'sanctioned' || tr === 'sanctioned psyker');
+    return isPsyker && isSanctioned;
+  }
   if (traits.some(tr => tr === target || stripParens(tr) === baseTarget)) return true;
 
   const eas = (char.elite_advances || []).map(e => normText(e).toLowerCase());
   if (eas.some(e => e === target || e === baseTarget)) return true;
+
+  // Check installed cybernetics (e.g. "Ferric Lure Implants", "Auto-Sanguine" <-> "Auto Sanguine Implants")
+  const cybers = (char.cybernetics || []).map(c => normText(c.name || '').toLowerCase());
+  if (cybers.some(cy => {
+    const cyAlpha = stripParens(cy).replace(/[-\s]+/g, ' ').replace(/\s+implants?$/, '').trim();
+    return cy === target || stripParens(cy) === baseTarget || (targetAlpha.length >= 4 && cyAlpha === targetAlpha);
+  })) return true;
 
   // Also check talents in case a trait/implant was stored as a talent (e.g. Ferric Lure Implants)
   return hasTalentMatch(char, nameRaw);
@@ -499,8 +515,11 @@ function isKnownCatalogEntry(nameRaw: string, catalog?: PrereqCatalog): boolean 
   const base = stripParens(clean);
   if (KNOWN_TRAITS_AND_EAS.has(clean) || KNOWN_TRAITS_AND_EAS.has(base)) return true;
   if (!catalog) return false;
-  if (catalog.talentNames.has(clean) || catalog.talentNames.has(base)) return true;
-  if (catalog.powerNames.has(clean) || catalog.powerNames.has(base)) return true;
+  // Also check US spelling variant ("favored" vs "favoured") against raw catalog sets
+  const cleanUs = clean.replace(/\bfavoured\b/g, 'favored');
+  const baseUs = base.replace(/\bfavoured\b/g, 'favored');
+  if (catalog.talentNames.has(clean) || catalog.talentNames.has(base) || catalog.talentNames.has(cleanUs) || catalog.talentNames.has(baseUs)) return true;
+  if (catalog.powerNames.has(clean) || catalog.powerNames.has(base) || catalog.powerNames.has(cleanUs) || catalog.powerNames.has(baseUs)) return true;
   if (catalog.skillNames.has(clean) || catalog.skillNames.has(base)) return true;
   return false;
 }
@@ -554,8 +573,11 @@ function meetsAtomicRequirement(
       const counts = new Map<string, number>();
       for (const p of powers) {
         const tmpl = catalog?.powerTemplates.find(t => normText(t.name).toLowerCase() === normText(p.name).toLowerCase());
-        const tech = (p.technique || tmpl?.technique || '').trim().toLowerCase();
-        if (tech && tech !== '-') counts.set(tech, (counts.get(tech) || 0) + 1);
+        const tech = (p.technique || tmpl?.technique || '').trim();
+        if (isCountedTechniqueTree(tech)) {
+          const key = tech.toLowerCase();
+          counts.set(key, (counts.get(key) || 0) + 1);
+        }
       }
       return Array.from(counts.values()).some(c => c >= needed);
     }
@@ -568,11 +590,17 @@ function meetsAtomicRequirement(
     return matching.length >= needed;
   }
 
-  // Insanity / Corruption points
+  // Insanity / Corruption points (0 Corruption means === 0, not >= 0!)
   const ipMatch = req.match(/^(\d+)\s+insanity(?:\s+points?)?$/i);
   if (ipMatch) return (char.insanity_points || 0) >= parseInt(ipMatch[1], 10);
   const cpMatch = req.match(/^(\d+)\s+corruption(?:\s+points?)?$/i);
-  if (cpMatch) return (char.corruption || 0) >= parseInt(cpMatch[1], 10);
+  if (cpMatch) {
+    const needed = parseInt(cpMatch[1], 10);
+    return needed === 0 ? (char.corruption || 0) === 0 : (char.corruption || 0) >= needed;
+  }
+
+  // Bare characteristic name without threshold (defensive: never pass as unknown flavor text)
+  if (CHAR_ALIASES[lower]) return false;
 
   // Characteristic requirement: "Strength 40", "WS 35", "Ag 30", "40 Willpower"
   const charFirst = req.match(/^([a-zA-Z\s]+?)\s+(\d+)$/);
@@ -592,8 +620,8 @@ function meetsAtomicRequirement(
     }
   }
 
-  // "Rank N (Trained) in <Skill> [skill]"
-  const rankInMatch = req.match(/^rank\s+(\d+)\s*(?:\([^)]*\))?\s+in\s+(.+?)(?:\s+skill)?$/i);
+  // "Rank N (Trained) in [the] <Skill> [skill]"
+  const rankInMatch = req.match(/^rank\s+(\d+)\s*(?:\([^)]*\))?\s+in\s+(?:the\s+)?(.+?)(?:\s+skill)?$/i);
   if (rankInMatch) {
     const rankNum = parseInt(rankInMatch[1], 10);
     const minBonus = rankNum >= 4 ? 30 : rankNum === 3 ? 20 : rankNum === 2 ? 10 : 0;
@@ -650,18 +678,27 @@ function meetsRequirementClause(
   const clause = normText(rawClause);
   if (!clause) return true;
 
+  // Do not split "N or more ..." on the word "or"!
+  if (/^\d+\s+or\s+more\b/i.test(clause)) {
+    return meetsAtomicRequirement(char, clause, catalog);
+  }
+
   // Split top-level " or " first
   const orAlts = splitTopLevel(clause, 'or');
 
-  // Detect shared trailing characteristic threshold, e.g. "Willpower or Fellowship 35" or "WS or BS 40"
-  const lastAlt = orAlts[orAlts.length - 1] || '';
-  const trailingCharNum = lastAlt.match(/^([a-zA-Z\s]+?)\s+(\d+)$/);
-  const sharedCharNum =
-    trailingCharNum && CHAR_ALIASES[trailingCharNum[1].trim().toLowerCase()]
-      ? trailingCharNum[2]
-      : null;
+  // Detect shared trailing characteristic threshold, e.g. "Willpower or Fellowship 35" or "Weapon Skill or Intelligence 35 and Tech-Use +0"
+  let sharedCharNum: string | null = null;
+  for (let i = orAlts.length - 1; i >= 0; i--) {
+    const firstChunk = splitTopLevel(orAlts[i], 'and')[0]?.trim() || '';
+    const m = firstChunk.match(/^([a-zA-Z\s]+?)\s+(\d+)$/);
+    if (m && CHAR_ALIASES[m[1].trim().toLowerCase()]) {
+      sharedCharNum = m[2];
+      break;
+    }
+  }
 
   // Detect shared trailing skill rank, e.g. "Dodge or Parry +10"
+  const lastAlt = orAlts[orAlts.length - 1] || '';
   const trailingSkillRank = lastAlt.match(/^(.+?)\s*\+(\d+)$/);
   const sharedSkillRank = trailingSkillRank ? `+${trailingSkillRank[2]}` : null;
 

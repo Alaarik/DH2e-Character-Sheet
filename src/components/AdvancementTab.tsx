@@ -546,13 +546,25 @@ export default function AdvancementTab({ character, update }: Props) {
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
           {aptitudes.map(apt => (
             <span key={apt} className="badge" style={{ cursor: 'pointer', fontSize: '0.8rem' }}
-              onClick={() => update({ aptitudes: aptitudes.filter(a => a !== apt) })}
+              onClick={() => {
+                if (cart.length > 0) {
+                  window.alert('Please checkout or clear your Pending Advances cart before changing Aptitudes.');
+                  return;
+                }
+                update({ aptitudes: aptitudes.filter(a => a !== apt) });
+              }}
               title="Click to remove">
               {apt} ✕
             </span>
           ))}
           <button className="btn" style={{ padding: '2px 10px', fontSize: '0.8rem', borderStyle: 'dashed' }}
-            onClick={() => setAddingAptitude(true)}>+</button>
+            onClick={() => {
+              if (cart.length > 0) {
+                window.alert('Please checkout or clear your Pending Advances cart before changing Aptitudes.');
+                return;
+              }
+              setAddingAptitude(true);
+            }}>+</button>
         </div>
       </div>
 
@@ -612,7 +624,13 @@ export default function AdvancementTab({ character, update }: Props) {
                   className="input"
                   style={{ padding: '1px 4px', fontSize: '0.7rem', width: 'auto' }}
                   value={basePotential}
-                  onChange={e => update({ psychic_potential: parseInt(e.target.value, 10) || 4 })}
+                  onChange={e => {
+                    if (cart.some(c => c.category === 'Psy Rating' || c.category === 'Talent')) {
+                      window.alert('Please checkout or clear pending Psy Rating / Talent advances from your cart before changing Psychic Potential.');
+                      return;
+                    }
+                    update({ psychic_potential: parseInt(e.target.value, 10) || 4 });
+                  }}
                 >
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(p => (
                     <option key={p} value={p}>{p}</option>
