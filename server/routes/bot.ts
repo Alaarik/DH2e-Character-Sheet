@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import db from '../db.js';
+import { resolveUserRole } from '../middleware/auth.js';
 
 const router = Router();
 
@@ -98,6 +99,12 @@ function loadFullCharacter(charId: number, character: Record<string, unknown>) {
     inventory,
   };
 }
+
+// GET /api/bot/users/:discordId/role — Authoritative role ('player' | 'gm' | 'admin')
+router.get('/users/:discordId/role', (req: Request, res: Response) => {
+  const discordId = String(req.params.discordId || '');
+  res.json({ discordId, role: resolveUserRole(discordId) });
+});
 
 // GET /api/bot/users/:discordId/characters — List characters for a Discord user
 router.get('/users/:discordId/characters', (req: Request, res: Response) => {

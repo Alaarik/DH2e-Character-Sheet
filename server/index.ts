@@ -28,6 +28,9 @@ if (process.env.NODE_ENV === 'production' && process.env.DEV_MODE === 'true') {
 }
 
 import './db.js'; // Initialize database on startup
+import { syncEnvAdminsToDb } from './middleware/auth.js';
+
+syncEnvAdminsToDb();
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.basename(path.dirname(__dirname)) === 'dist'

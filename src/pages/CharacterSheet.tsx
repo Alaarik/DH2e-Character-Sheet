@@ -664,6 +664,8 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                             const key = /\((poor|common|good|best)\)\s*$/i.test(m.name) ? m.name : `${m.name} (${q})`;
                             return { label: q !== 'Common' ? `${m.name} [${q}]` : m.name, value: key };
                           });
+                        const qualitiesText = Array.isArray(w.qualities) ? w.qualities.join(', ') : String(w.qualities || '');
+                        const isSprayWeapon = !isMelee && /\bspray\b/i.test(qualitiesText);
                         setPendingRoll({
                           characterId: character.id,
                           characterName: character.name,
@@ -671,6 +673,8 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                           displayLabel: w.display_name,
                           weaponName: w.display_name || w.name,
                           weaponCategory: isMelee ? 'Melee' : 'Ranged',
+                          weaponClass: w.weapon_class || undefined,
+                          isSpray: isSprayWeapon,
                           targetNumber: attackStat?.total || 0,
                           damageFormula: w.damage || undefined,
                           loadedAmmoOptions,

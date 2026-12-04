@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import { generateToken, resolveUserRole, AuthUser } from './middleware/auth.js';
+import { generateToken, resolveUserRole, getEnvAdminIds, AuthUser } from './middleware/auth.js';
 import db from './db.js';
 import dotenv from 'dotenv';
 
@@ -109,15 +109,28 @@ router.get('/discord/callback', async (req: Request, res: Response) => {
       ? `https://cdn.discordapp.com/avatars/${userData.id}/${userData.avatar}.png`
       : null;
 
-    // Upsert user in DB
-    db.prepare(`
-      INSERT INTO users (discord_id, username, avatar_url, last_login)
-      VALUES (?, ?, ?, datetime('now'))
-      ON CONFLICT(discord_id) DO UPDATE SET
-        username = excluded.username,
-        avatar_url = excluded.avatar_url,
-        last_login = datetime('now')
-    `).run(userData.id, userData.username, avatarUrl);
+    // Upsert user in DB (persist env-configured admins directly into users.role so Discord Bot SQLite reads match)
+    const isEnvAdmin = getEnvAdminIds().has(userData.id);
+    if (isEnvAdmin) {
+      db.prepare(`
+        INSERT INTO users (discord_id, username, avatar_url, role, last_login)
+        VALUES (?, ?, ?, 'admin', datetime('now'))
+        ON CONFLICT(discord_id) DO UPDATE SET
+          username = excluded.username,
+          avatar_url = excluded.avatar_url,
+          role = 'admin',
+          last_login = datetime('now')
+      `).run(userData.id, userData.username, avatarUrl);
+    } else {
+      db.prepare(`
+        INSERT INTO users (discord_id, username, avatar_url, last_login)
+        VALUES (?, ?, ?, datetime('now'))
+        ON CONFLICT(discord_id) DO UPDATE SET
+          username = excluded.username,
+          avatar_url = excluded.avatar_url,
+          last_login = datetime('now')
+      `).run(userData.id, userData.username, avatarUrl);
+    }
 
     const user: AuthUser = {
       discord_id: userData.id,

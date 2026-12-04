@@ -11,6 +11,8 @@ export interface PendingRoll {
   skillKey?: string;
   weaponName?: string;
   weaponCategory?: 'Melee' | 'Ranged';
+  weaponClass?: string;
+  isSpray?: boolean;
   damageFormula?: string;
   loadedAmmoOptions?: { label: string; value: string; active: boolean }[];
   activatableMods?: { label: string; value: string }[];
@@ -86,7 +88,14 @@ const RANGE_OPTIONS = [
   { label: 'Extreme Range (-30)', value: '-30' },
 ];
 
+const SPRAY_RANGE_OPTIONS = [
+  { label: 'All Cone Targets (PB/Short –10 Ag · Standard +10 Ag)', value: '' },
+  { label: 'Point Blank / Short Range (Target tests –10 Agility)', value: '10' },
+  { label: 'Standard Range (Target tests +10 Agility)', value: '0' },
+];
+
 const RANGED_ACTIONS = ['Aim', 'Full Aim', 'Standard', 'Semi-Auto', 'Full Auto', 'Called Shot'];
+const SPRAY_ACTIONS = ['Braced'];
 const MELEE_ACTIONS = ['Aim', 'Full Aim', 'Standard', 'All Out', 'Charge', 'Called Shot', 'Swift Attack', 'Lightning Attack'];
 
 export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: Props) {
@@ -156,7 +165,12 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
   const defaultChannelObj = channels.find(c => c.id === defaultChannelId) || null;
   const effectiveChannelId = overrideChannelId || defaultChannelId || '';
   const multipleGuilds = new Set(channels.map(c => c.guildId)).size > 1;
-  const actionList = roll.weaponCategory === 'Melee' ? MELEE_ACTIONS : RANGED_ACTIONS;
+  const isSprayAttack = roll.type === 'attack' && Boolean(roll.isSpray);
+  const actionList = roll.weaponCategory === 'Melee'
+    ? MELEE_ACTIONS
+    : isSprayAttack
+      ? ((roll.weaponClass || '').toLowerCase() === 'heavy' ? SPRAY_ACTIONS : [])
+      : RANGED_ACTIONS;
 
   const formatChannelLabel = (ch: DiscordChannel) =>
     multipleGuilds ? `#${ch.name} (${ch.guildName})` : `#${ch.name}`;
@@ -279,7 +293,12 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
                 {activeInitNotes.join(' · ')}
               </div>
             )}
-            {roll.type === 'attack' && roll.damageFormula && (
+            {roll.type === 'attack' && isSprayAttack && (
+              <div style={{ fontSize: '0.72rem', color: '#fb923c', marginTop: 2 }}>
+                🔥 Spray auto-hits cone (no BS test) — Bot rolls Jam Check &amp; Damage only
+              </div>
+            )}
+            {roll.type === 'attack' && !isSprayAttack && roll.damageFormula && (
               <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>
                 Bot handles qualities, mods, ammo, fatigue &amp; Fate Point buttons
               </div>
@@ -292,14 +311,20 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
           </div>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-              {roll.type === 'init' ? (initBonusOverride.trim() !== '' ? 'Override' : 'Init Bonus') : 'Base'}
+              {roll.type === 'init'
+                ? (initBonusOverride.trim() !== '' ? 'Override' : 'Init Bonus')
+                : isSprayAttack
+                  ? 'Spray'
+                  : 'Base'}
             </div>
-            <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--theme-color)', lineHeight: 1.1 }}>
+            <div style={{ fontSize: isSprayAttack ? '1.05rem' : '1.35rem', fontWeight: 800, color: isSprayAttack ? '#fb923c' : 'var(--theme-color)', lineHeight: 1.1 }}>
               {roll.type === 'init'
                 ? (initBonusOverride.trim() !== ''
                     ? initBonusOverride
                     : (combatFormation && roll.initBonusWithFormation !== undefined ? roll.initBonusWithFormation : roll.targetNumber))
-                : roll.targetNumber}
+                : isSprayAttack
+                  ? 'No BS Roll'
+                  : roll.targetNumber}
             </div>
           </div>
         </div>
@@ -383,7 +408,7 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
         {roll.type === 'attack' && roll.weaponCategory === 'Ranged' && (
           <div>
             <label htmlFor="attack-range-select" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: 4 }}>
-              Range
+              {isSprayAttack ? 'Target Distance in Cone' : 'Range'}
             </label>
             <select
               id="attack-range-select"
@@ -391,14 +416,14 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
               value={range}
               onChange={e => setRange(e.target.value)}
             >
-              {RANGE_OPTIONS.map(r => (
+              {(isSprayAttack ? SPRAY_RANGE_OPTIONS : RANGE_OPTIONS).map(r => (
                 <option key={r.label} value={r.value}>{r.label}</option>
               ))}
             </select>
           </div>
         )}
 
-        {roll.type === 'attack' && (
+        {roll.type === 'attack' && actionList.length > 0 && (
           <div>
             <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>
               Combat Actions
@@ -564,36 +589,38 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
           </div>
         )}
 
-        {/* Modifier Controls */}
-        <div>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>
-            {roll.type === 'init' ? 'Initiative Modifier' : 'Misc Modifier'}
+        {/* Modifier Controls (hidden for Spray attacks — no BS test to modify) */}
+        {!isSprayAttack && (
+          <div>
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>
+              {roll.type === 'init' ? 'Initiative Modifier' : 'Misc Modifier'}
+            </div>
+            <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginBottom: '8px' }}>
+              {(roll.type === 'init' ? INIT_QUICK_MODS : QUICK_MODS).map(m => (
+                <button
+                  key={m}
+                  type="button"
+                  className={`btn ${modifier === m ? 'btn--primary' : ''}`}
+                  style={{ padding: '4px 8px', fontSize: '0.75rem', flex: '1 1 auto' }}
+                  onClick={() => setModifier(m)}
+                >
+                  {m > 0 ? `+${m}` : m === 0 ? '+0' : m}
+                </button>
+              ))}
+            </div>
+            <input
+              type="number"
+              className="input"
+              value={modifier}
+              onChange={e => setModifier(parseInt(e.target.value, 10) || 0)}
+              placeholder={roll.type === 'init' ? 'Custom initiative modifier (e.g. +2 or -1)' : 'Custom modifier (e.g. -15 or +20)'}
+              aria-label="Custom modifier"
+            />
           </div>
-          <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginBottom: '8px' }}>
-            {(roll.type === 'init' ? INIT_QUICK_MODS : QUICK_MODS).map(m => (
-              <button
-                key={m}
-                type="button"
-                className={`btn ${modifier === m ? 'btn--primary' : ''}`}
-                style={{ padding: '4px 8px', fontSize: '0.75rem', flex: '1 1 auto' }}
-                onClick={() => setModifier(m)}
-              >
-                {m > 0 ? `+${m}` : m === 0 ? '+0' : m}
-              </button>
-            ))}
-          </div>
-          <input
-            type="number"
-            className="input"
-            value={modifier}
-            onChange={e => setModifier(parseInt(e.target.value, 10) || 0)}
-            placeholder={roll.type === 'init' ? 'Custom initiative modifier (e.g. +2 or -1)' : 'Custom modifier (e.g. -15 or +20)'}
-            aria-label="Custom modifier"
-          />
-        </div>
+        )}
 
         {/* Law of Averages + Optional Label */}
-        {roll.type !== 'init' && (
+        {roll.type !== 'init' && !isSprayAttack && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: 'var(--text-primary)', cursor: 'pointer' }}>
               <input

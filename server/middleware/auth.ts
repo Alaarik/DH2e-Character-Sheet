@@ -36,6 +36,20 @@ export function getEnvAdminIds(): Set<string> {
   );
 }
 
+export function syncEnvAdminsToDb(): void {
+  const envAdmins = getEnvAdminIds();
+  if (envAdmins.size === 0) return;
+
+  const upsert = db.prepare(`
+    INSERT INTO users (discord_id, username, role, last_login)
+    VALUES (?, ?, 'admin', NULL)
+    ON CONFLICT(discord_id) DO UPDATE SET role = 'admin'
+  `);
+  for (const discordId of envAdmins) {
+    upsert.run(discordId, `Admin ${discordId.slice(-4)}`);
+  }
+}
+
 export function resolveUserRole(discordId: string): UserRole {
   if (DEV_MODE && discordId === 'dev-user-001') {
     return 'admin';
