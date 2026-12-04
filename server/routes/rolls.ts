@@ -46,6 +46,26 @@ router.get('/channels', async (_req: Request, res: Response) => {
   }
 });
 
+// GET /api/rolls/combats — Scan Discord server for active Combat Tracker encounters
+router.get('/combats', async (_req: Request, res: Response) => {
+  try {
+    const botRes = await fetch(`${getBotInternalUrl()}/internal/combats`, {
+      headers: getBotHeaders(),
+    });
+    if (!botRes.ok) {
+      res.json({ combats: [], botOnline: false });
+      return;
+    }
+    const data = (await botRes.json()) as { combats?: any[] };
+    res.json({
+      combats: Array.isArray(data.combats) ? data.combats : [],
+      botOnline: true,
+    });
+  } catch {
+    res.json({ combats: [], botOnline: false });
+  }
+});
+
 // PUT /api/rolls/default-channel — Admin sets the default Discord channel for web-sheet rolls
 router.put('/default-channel', requireAdmin, (req: Request, res: Response) => {
   const { channelId } = req.body as { channelId?: string | null };
@@ -83,6 +103,8 @@ router.post('/', async (req: Request, res: Response) => {
     focus,
     push,
     qualities,
+    bonus,
+    combatFormation,
     modifier,
     loa,
   } = req.body;
@@ -131,6 +153,8 @@ router.post('/', async (req: Request, res: Response) => {
         focus: focus || undefined,
         push: push !== undefined && push !== null ? Number(push) : undefined,
         qualities: qualities || undefined,
+        bonus: bonus !== undefined && bonus !== null && bonus !== '' ? Number(bonus) : undefined,
+        combatFormation: Boolean(combatFormation),
         modifier: modifier !== undefined && modifier !== null ? Number(modifier) : 0,
         loa: Boolean(loa),
       }),

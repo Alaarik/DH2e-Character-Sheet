@@ -21,8 +21,16 @@ export default function FeaturesTab({ character, update }: Props) {
   const [expandedTraits, setExpandedTraits] = useState<Set<number>>(new Set());
   const [expandedDivinations, setExpandedDivinations] = useState<Set<number>>(new Set());
   const [expandedTalents, setExpandedTalents] = useState<Set<number>>(new Set());
-  const [expandedAbilities, setExpandedAbilities] = useState<Set<number>>(new Set());
+  const [expandedFeatures, setExpandedFeatures] = useState<Set<number>>(new Set());
   const [expandedCyberIds, setExpandedCyberIds] = useState<Set<number>>(new Set());
+  const [editingEntry, setEditingEntry] = useState<{
+    origIndex: number | null;
+    kind: 'feature' | 'trait';
+    name: string;
+    source: string;
+    description: string;
+  } | null>(null);
+  const [savingEntry, setSavingEntry] = useState(false);
   const [editingCyber, setEditingCyber] = useState<Partial<Cybernetic> | null>(null);
   const [savingCyber, setSavingCyber] = useState(false);
   const [cyberSearch, setCyberSearch] = useState('');
@@ -209,17 +217,111 @@ export default function FeaturesTab({ character, update }: Props) {
     setCyberSearch('');
   };
 
-  // Separate traits into actual traits, abilities, and divinations
-  const traits = (character.traits || []).filter((t: any) => t.type !== 'ability' && t.type !== 'divination');
-  const abilities = (character.traits || []).filter((t: any) => t.type === 'ability');
-  const divinations = (character.traits || []).filter((t: any) => t.type === 'divination');
+  // Keep original array indices so Add / Edit / Move / Stack / Delete always target the exact item
+  const allTraitEntries = (character.traits || []).map((t: any, origIndex: number) => ({
+    item: typeof t === 'string' ? { name: t, description: '' } : t,
+    origIndex,
+  }));
+  const features = allTraitEntries.filter(e => e.item.type === 'ability' || e.item.type === 'feature');
+  const divinations = allTraitEntries.filter(e => e.item.type === 'divination');
+  const traits = allTraitEntries.filter(e => e.item.type !== 'ability' && e.item.type !== 'feature' && e.item.type !== 'divination');
   const talents = (character.talents || []).filter(t => !t.source?.startsWith('cyber:'));
 
   const toggleTrait = (idx: number) => { setExpandedTraits(prev => { const next = new Set(prev); next.has(idx) ? next.delete(idx) : next.add(idx); return next; }); };
   const toggleDivination = (idx: number) => { setExpandedDivinations(prev => { const next = new Set(prev); next.has(idx) ? next.delete(idx) : next.add(idx); return next; }); };
   const toggleTalent = (idx: number) => { setExpandedTalents(prev => { const next = new Set(prev); next.has(idx) ? next.delete(idx) : next.add(idx); return next; }); };
-  const toggleAbility = (idx: number) => { setExpandedAbilities(prev => { const next = new Set(prev); next.has(idx) ? next.delete(idx) : next.add(idx); return next; }); };
+  const toggleFeature = (idx: number) => { setExpandedFeatures(prev => { const next = new Set(prev); next.has(idx) ? next.delete(idx) : next.add(idx); return next; }); };
   const toggleCyber = (id: number) => { setExpandedCyberIds(prev => { const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id); return next; }); };
+
+  const adjustTraitStack = async (origIndex: number, delta: number) => {
+    const rawList = [...(character.traits || [])];
+    const current = rawList[origIndex];
+    if (!current) return;
+    const obj = typeof current === 'string' ? { name: current, description: '' } : { ...current };
+    const m = String(obj.name || '').trim().match(/^(.+?)\s*\((\d+)\)$/);
+    if (!m) return;
+    const baseName = m[1].trim();
+    const nextVal = Math.max(1, parseInt(m[2], 10) + delta);
+    obj.name = `${baseName} (${nextVal})`;
+    rawList[origIndex] = obj;
+    await update({ traits: rawList });
+  };
+
+  const handleSaveEntry = async (overrideKind?: 'feature' | 'trait') => {
+    if (!editingEntry || !editingEntry.name.trim()) return;
+    setSavingEntry(true);
+    try {
+      const targetKind = overrideKind || editingEntry.kind;
+      let finalName = editingEntry.name.trim();
+      let finalDesc = editingEntry.description.trim();
+
+      // Normalize Not Quite Human to always carry a stack number, and auto-stack with existing if adding new
+      const nqhMatch = finalName.match(/^not\s+quite\s+human(?:\s*\((\d+)\))?$/i);
+      const rawList = [...(character.traits || [])];
+
+      if (targetKind === 'trait' && nqhMatch) {
+        const addCount = nqhMatch[1] ? Math.max(1, parseInt(nqhMatch[1], 10)) : 1;
+        finalName = `Not Quite Human (${addCount})`;
+        if (!finalDesc) {
+          finalDesc = 'Suffer a -10 penalty per rank to Fellowship tests when interacting with baseline humans, and they gain a +10 bonus per rank to Scrutiny tests against you.';
+        }
+        // If creating a new Not Quite Human and one already exists, stack onto the existing entry!
+        if (editingEntry.origIndex === null) {
+          const existingIdx = rawList.findIndex((x: any) =>
+            /^not\s+quite\s+human(?:\s*\((\d+)\))?$/i.test(String(typeof x === 'string' ? x : x?.name || '').trim())
+          );
+          if (existingIdx >= 0) {
+            const ex = typeof rawList[existingIdx] === 'string'
+              ? { name: rawList[existingIdx], description: '' }
+              : { ...rawList[existingIdx] };
+            const exM = String(ex.name).match(/\((\d+)\)/);
+            const exCount = exM ? parseInt(exM[1], 10) : 1;
+            ex.name = `Not Quite Human (${exCount + addCount})`;
+            if (!ex.description) ex.description = finalDesc;
+            rawList[existingIdx] = ex;
+            await update({ traits: rawList });
+            setEditingEntry(null);
+            return;
+          }
+        }
+      }
+
+      const nextObj: any = targetKind === 'feature'
+        ? {
+            name: finalName,
+            description: finalDesc,
+            type: 'ability',
+            source: editingEntry.source.trim() || 'Unique / GM Granted',
+          }
+        : {
+            name: finalName,
+            description: finalDesc,
+          };
+
+      if (editingEntry.origIndex !== null && editingEntry.origIndex >= 0 && editingEntry.origIndex < rawList.length) {
+        rawList[editingEntry.origIndex] = nextObj;
+      } else {
+        rawList.push(nextObj);
+      }
+
+      await update({ traits: rawList });
+      setEditingEntry(null);
+    } finally {
+      setSavingEntry(false);
+    }
+  };
+
+  const handleDeleteEntry = async () => {
+    if (!editingEntry || editingEntry.origIndex === null) return;
+    setSavingEntry(true);
+    try {
+      const rawList = (character.traits || []).filter((_: any, i: number) => i !== editingEntry.origIndex);
+      await update({ traits: rawList });
+      setEditingEntry(null);
+    } finally {
+      setSavingEntry(false);
+    }
+  };
 
 
   // Group talents by tier
@@ -277,39 +379,75 @@ export default function FeaturesTab({ character, update }: Props) {
   return (
     <div style={{ paddingBottom: 32 }}>
 
-      {/* Abilities Section */}
-      {abilities.length > 0 && (
-        <div style={sectionStyle}>
-          <div style={headerStyle}>
-            <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span> Abilities {countBadge(abilities.length)}
+      {/* Features Section (formerly Abilities — Homeworld/Background/Role & Unique GM-Granted Features) */}
+      <div style={sectionStyle}>
+        <div style={{ ...headerStyle, justifyContent: 'space-between' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
+            Features {countBadge(features.length)}
+            <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
+          </span>
+          <button
+            className="btn btn--primary"
+            onClick={() => setEditingEntry({ origIndex: null, kind: 'feature', name: '', source: 'GM Granted', description: '' })}
+            id="add-feature-btn"
+            style={{ fontSize: '0.75rem', padding: '3px 10px', textTransform: 'none', letterSpacing: 0 }}
+          >
+            + Add Feature
+          </button>
+        </div>
+        {features.length === 0 ? (
+          <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '8px 0' }}>
+            No features yet. Use <strong>+ Add Feature</strong> to add unique GM-granted abilities or traits.
           </div>
-          {abilities.map((ability: any, idx: number) => {
-            const isOpen = expandedAbilities.has(idx);
+        ) : (
+          features.map(({ item: feat, origIndex }) => {
+            const isOpen = expandedFeatures.has(origIndex);
             return (
-              <div key={idx} style={cardStyle(isOpen)} onClick={() => toggleAbility(idx)}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>{ability.name}</div>
-                  <span style={{ fontSize: '0.7rem', opacity: 0.5, transition: 'transform 0.2s', transform: isOpen ? 'rotate(180deg)' : 'none' }}>▼</span>
-                </div>
-                {ability.source && (
-                  <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                    {ability.source}
+              <div key={origIndex} style={cardStyle(isOpen)} onClick={() => toggleFeature(origIndex)}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>{feat.name}</div>
+                    {feat.source && (
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                        {feat.source}
+                      </div>
+                    )}
                   </div>
-                )}
-                {isOpen && ability.description && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={e => {
+                        e.stopPropagation();
+                        setEditingEntry({
+                          origIndex,
+                          kind: 'feature',
+                          name: feat.name || '',
+                          source: feat.source || '',
+                          description: feat.description || '',
+                        });
+                      }}
+                      style={{ fontSize: '0.68rem', padding: '2px 7px' }}
+                    >Edit</button>
+                    <span style={{ fontSize: '0.7rem', opacity: 0.5, transition: 'transform 0.2s', transform: isOpen ? 'rotate(180deg)' : 'none' }}>▼</span>
+                  </div>
+                </div>
+                {isOpen && (
                   <div style={{
                     marginTop: 8, paddingTop: 8,
                     borderTop: '1px solid var(--border-color)',
-                    fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.5
+                    fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.5,
+                    fontStyle: feat.description ? 'normal' : 'italic',
                   }}>
-                    {ability.description}
+                    {feat.description || 'No description.'}
                   </div>
                 )}
               </div>
             );
-          })}
-        </div>
-      )}
+          })
+        )}
+      </div>
 
       {/* Divinations Section */}
       {divinations.length > 0 && (
@@ -317,10 +455,10 @@ export default function FeaturesTab({ character, update }: Props) {
           <div style={headerStyle}>
             <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span> Divination <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
           </div>
-          {divinations.map((div: any, idx: number) => {
-            const isOpen = expandedDivinations.has(idx);
+          {divinations.map(({ item: div, origIndex }) => {
+            const isOpen = expandedDivinations.has(origIndex);
             return (
-              <div key={idx} style={cardStyle(isOpen)} onClick={() => toggleDivination(idx)}>
+              <div key={origIndex} style={cardStyle(isOpen)} onClick={() => toggleDivination(origIndex)}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>{div.name}</div>
                   <span style={{ fontSize: '0.7rem', opacity: 0.5, transition: 'transform 0.2s', transform: isOpen ? 'rotate(180deg)' : 'none' }}>▼</span>
@@ -342,29 +480,80 @@ export default function FeaturesTab({ character, update }: Props) {
 
       {/* Traits Section */}
       <div style={sectionStyle}>
-        <div style={headerStyle}>
-          <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span> Traits {countBadge(traits.length)} <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
+        <div style={{ ...headerStyle, justifyContent: 'space-between' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
+            Traits {countBadge(traits.length)}
+            <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
+          </span>
+          <button
+            className="btn btn--primary"
+            onClick={() => setEditingEntry({ origIndex: null, kind: 'trait', name: '', source: '', description: '' })}
+            id="add-trait-btn"
+            style={{ fontSize: '0.75rem', padding: '3px 10px', textTransform: 'none', letterSpacing: 0 }}
+          >
+            + Add Trait
+          </button>
         </div>
         {traits.length === 0 ? (
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '8px 0' }}>
             No traits.
           </div>
         ) : (
-          traits.map((trait: any, idx: number) => {
-            const isOpen = expandedTraits.has(idx);
+          traits.map(({ item: trait, origIndex }) => {
+            const isOpen = expandedTraits.has(origIndex);
+            const stackMatch = String(trait.name || '').trim().match(/^(.+?)\s*\((\d+)\)$/);
+            const stackVal = stackMatch ? parseInt(stackMatch[2], 10) : null;
             return (
-              <div key={idx} style={cardStyle(isOpen)} onClick={() => toggleTrait(idx)}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ fontWeight: 600, fontSize: '0.85rem' }}>{trait.name}</div>
-                  <span style={{ fontSize: '0.7rem', opacity: 0.5, transition: 'transform 0.2s', transform: isOpen ? 'rotate(180deg)' : 'none' }}>▼</span>
+              <div key={origIndex} style={cardStyle(isOpen)} onClick={() => toggleTrait(origIndex)}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <div style={{ fontWeight: 600, fontSize: '0.85rem', flex: 1, minWidth: 0 }}>{trait.name}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    {stackVal !== null && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={stackVal <= 1}
+                          onClick={e => { e.stopPropagation(); adjustTraitStack(origIndex, -1); }}
+                          style={{ fontSize: '0.68rem', padding: '1px 6px', minWidth: 22 }}
+                          title="Decrease stack rank"
+                        >−</button>
+                        <button
+                          type="button"
+                          className="btn"
+                          onClick={e => { e.stopPropagation(); adjustTraitStack(origIndex, 1); }}
+                          style={{ fontSize: '0.68rem', padding: '1px 6px', minWidth: 22 }}
+                          title="Increase stack rank"
+                        >+</button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={e => {
+                        e.stopPropagation();
+                        setEditingEntry({
+                          origIndex,
+                          kind: 'trait',
+                          name: trait.name || '',
+                          source: trait.source || '',
+                          description: trait.description || '',
+                        });
+                      }}
+                      style={{ fontSize: '0.68rem', padding: '2px 7px' }}
+                    >Edit</button>
+                    <span style={{ fontSize: '0.7rem', opacity: 0.5, transition: 'transform 0.2s', transform: isOpen ? 'rotate(180deg)' : 'none' }}>▼</span>
+                  </div>
                 </div>
-                {isOpen && trait.description && (
+                {isOpen && (
                   <div style={{
                     marginTop: 8, paddingTop: 8,
                     borderTop: '1px solid var(--border-color)',
-                    fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.5
+                    fontSize: '0.78rem', color: 'var(--text-secondary)', lineHeight: 1.5,
+                    fontStyle: trait.description ? 'normal' : 'italic',
                   }}>
-                    {trait.description}
+                    {trait.description || 'No description.'}
                   </div>
                 )}
               </div>
@@ -372,6 +561,101 @@ export default function FeaturesTab({ character, update }: Props) {
           })
         )}
       </div>
+
+      {/* Add / Edit Feature or Trait Modal */}
+      {editingEntry && (
+        <EditModal
+          title={
+            editingEntry.origIndex !== null
+              ? (editingEntry.kind === 'feature' ? 'Edit Feature' : 'Edit Trait')
+              : (editingEntry.kind === 'feature' ? 'Add Unique Feature' : 'Add Trait')
+          }
+          onClose={() => setEditingEntry(null)}
+        >
+          <div className="stat-edit-form" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
+            <label className="stat-edit-form__label">
+              Name
+              <input
+                className="input"
+                value={editingEntry.name}
+                onChange={e => setEditingEntry({ ...editingEntry, name: e.target.value })}
+                placeholder={editingEntry.kind === 'feature' ? 'e.g. Prepared Contingency' : 'e.g. Not Quite Human (1)'}
+                autoFocus
+              />
+            </label>
+
+            {editingEntry.kind === 'feature' && (
+              <label className="stat-edit-form__label">
+                Source (optional)
+                <input
+                  className="input"
+                  value={editingEntry.source}
+                  onChange={e => setEditingEntry({ ...editingEntry, source: e.target.value })}
+                  placeholder="e.g. GM Granted, Unique, Homeworld, Background, Role"
+                />
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                  {['GM Granted', 'Unique', 'Homeworld', 'Background', 'Role'].map(src => (
+                    <button
+                      key={src}
+                      type="button"
+                      className={`btn ${editingEntry.source === src ? 'btn--primary' : ''}`}
+                      style={{ fontSize: '0.68rem', padding: '2px 7px' }}
+                      onClick={() => setEditingEntry({ ...editingEntry, source: src })}
+                    >
+                      {src}
+                    </button>
+                  ))}
+                </div>
+              </label>
+            )}
+
+            <label className="stat-edit-form__label">
+              Effect / Description
+              <textarea
+                className="input"
+                value={editingEntry.description}
+                onChange={e => setEditingEntry({ ...editingEntry, description: e.target.value })}
+                placeholder="Describe mechanical effects, bonuses, or drawbacks…"
+                rows={4}
+                style={{ resize: 'vertical', fontFamily: 'inherit', fontSize: '0.85rem' }}
+              />
+            </label>
+          </div>
+
+          <div className="modal-sheet__actions" style={{ marginTop: 'var(--space-md)', flexWrap: 'wrap', gap: 6 }}>
+            {editingEntry.origIndex !== null && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn--danger"
+                  onClick={handleDeleteEntry}
+                  disabled={savingEntry}
+                  style={{ fontSize: '0.78rem', padding: '6px 10px' }}
+                >Delete</button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => handleSaveEntry(editingEntry.kind === 'feature' ? 'trait' : 'feature')}
+                  disabled={savingEntry || !editingEntry.name.trim()}
+                  style={{ fontSize: '0.75rem', padding: '6px 10px' }}
+                >
+                  {editingEntry.kind === 'feature' ? '→ Move to Traits' : '→ Move to Features'}
+                </button>
+              </>
+            )}
+            <div style={{ flex: 1 }} />
+            <button type="button" className="btn" onClick={() => setEditingEntry(null)} disabled={savingEntry}>Cancel</button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={() => handleSaveEntry()}
+              disabled={savingEntry || !editingEntry.name.trim()}
+            >
+              {savingEntry ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </EditModal>
+      )}
 
       {/* Cybernetics Section */}
       {(() => {

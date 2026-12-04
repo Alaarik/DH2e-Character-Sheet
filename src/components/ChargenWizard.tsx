@@ -790,16 +790,55 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       } as any);
     }
 
-    // Add background-granted traits (e.g., Mechanicus Implants)
+    // Add background-granted traits & features (do NOT comma-split prose "Name: Description" entries like Tested on Terra!)
     if (!isGeneEnhanced && selBackground?.traits && selBackground.traits.trim()) {
-      const bgTraitNames = selBackground.traits.split(',').map((s: string) => s.trim()).filter(Boolean);
-      for (const tName of bgTraitNames) {
-        // Don't re-add if already in charTraits (e.g., from elite advances)
-        if (!charTraits.find((ct: any) => ct.name.toLowerCase() === tName.toLowerCase() && ct.type !== 'ability')) {
-          const traitDef = traitsData.find((t: any) => t.name.toLowerCase() === tName.toLowerCase());
-          charTraits.push({ name: tName, description: traitDef?.description || '' });
+      const rawBgTraits = selBackground.traits.trim();
+      if (rawBgTraits.includes(':')) {
+        // Named background feature (e.g., "Tested on Terra: If the character takes the Psyker elite advance..., he also gains the Sanctioned trait.")
+        const colonIdx = rawBgTraits.indexOf(':');
+        const featName = rawBgTraits.slice(0, colonIdx).trim();
+        const featDesc = rawBgTraits.slice(colonIdx + 1).trim();
+        charTraits.push({
+          name: featName,
+          description: featDesc || rawBgTraits,
+          type: 'ability',
+          source: `Background: ${selBackground.name}`,
+        } as any);
+      } else {
+        const bgTraitNames = rawBgTraits.split(',').map((s: string) => s.trim()).filter(Boolean);
+        for (const tName of bgTraitNames) {
+          if (!charTraits.find((ct: any) => ct.name.toLowerCase() === tName.toLowerCase() && ct.type !== 'ability')) {
+            const traitDef = traitsData.find((t: any) => t.name.toLowerCase() === tName.toLowerCase());
+            charTraits.push({ name: tName, description: traitDef?.description || '' });
+          }
         }
       }
+    }
+
+    // Normalize & stack Not Quite Human entries into a single "Not Quite Human (N)" trait
+    {
+      let nqhCount = 0;
+      let nqhDesc = '';
+      const otherTraits: typeof charTraits = [];
+      for (const ct of charTraits) {
+        const m = ct.name.trim().match(/^not\s+quite\s+human(?:\s*\((\d+)\))?$/i);
+        if (m) {
+          nqhCount += m[1] ? Math.max(1, parseInt(m[1], 10)) : 1;
+          if (ct.description && ct.description.trim().length > nqhDesc.length) {
+            nqhDesc = ct.description.trim();
+          }
+        } else {
+          otherTraits.push(ct);
+        }
+      }
+      if (nqhCount > 0) {
+        otherTraits.unshift({
+          name: `Not Quite Human (${nqhCount})`,
+          description: nqhDesc || 'Suffer a -10 penalty per rank to Fellowship tests when interacting with baseline humans, and they gain a +10 bonus per rank to Scrutiny tests against you.',
+        });
+      }
+      charTraits.length = 0;
+      charTraits.push(...otherTraits);
     }
 
     const dedupApts = Array.from(new Set(aptitudes));

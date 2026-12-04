@@ -4,10 +4,10 @@ import EditModal from './EditModal';
 export interface PendingRoll {
   characterId: number;
   characterName: string;
-  type: 'characteristic' | 'skill' | 'attack' | 'power';
+  type: 'characteristic' | 'skill' | 'attack' | 'power' | 'init';
   displayLabel: string;
   targetNumber: number;
-  // Exact key the bot's /test, /attack, or /power command expects
+  // Exact key the bot's /test, /attack, /power, or /init command expects
   skillKey?: string;
   weaponName?: string;
   weaponCategory?: 'Melee' | 'Ranged';
@@ -19,6 +19,15 @@ export interface PendingRoll {
   defaultFocus?: 'fettered' | 'unfettered' | 'push';
   defaultPush?: number;
   maxPush?: number;
+  // /init defaults from sheet
+  initFormula?: string;
+  initCharAbbrev?: string;
+  initNotes?: string[];
+  hasCombatFormation?: boolean;
+  initFormulaWithFormation?: string;
+  initCharAbbrevWithFormation?: string;
+  initBonusWithFormation?: number;
+  initNotesWithFormation?: string[];
 }
 
 interface DiscordChannel {
@@ -26,6 +35,19 @@ interface DiscordChannel {
   name: string;
   guildId: string;
   guildName: string;
+}
+
+interface ActiveCombatInfo {
+  channelId: string;
+  channelName: string;
+  guildId: string;
+  guildName: string;
+  title: string;
+  round: number;
+  combatStarted: boolean;
+  gmUserId: string;
+  gmUsername: string;
+  combatantCount: number;
 }
 
 interface BotCommandSummary {
@@ -38,7 +60,7 @@ interface RollResponse {
   ok: boolean;
   channelId: string;
   channelName: string;
-  command: 'test' | 'attack' | 'power';
+  command: 'test' | 'attack' | 'power' | 'init';
   summary?: BotCommandSummary | null;
 }
 
@@ -54,6 +76,7 @@ interface Props {
 }
 
 const QUICK_MODS = [-30, -20, -10, 0, 10, 20, 30];
+const INIT_QUICK_MODS = [-2, -1, 0, 1, 2, 3, 4, 5];
 
 const RANGE_OPTIONS = [
   { label: 'Standard (+0)', value: '' },
@@ -68,6 +91,7 @@ const MELEE_ACTIONS = ['Aim', 'Full Aim', 'Standard', 'All Out', 'Charge', 'Call
 
 export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: Props) {
   const [channels, setChannels] = useState<DiscordChannel[]>([]);
+  const [combats, setCombats] = useState<ActiveCombatInfo[]>([]);
   const [defaultChannelId, setDefaultChannelId] = useState<string | null>(null);
   const [botOnline, setBotOnline] = useState<boolean>(true);
   const [loadingChannels, setLoadingChannels] = useState<boolean>(true);
@@ -75,6 +99,8 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
   // Empty string = use server default channel. Non-empty = one-time override for this roll only.
   const [overrideChannelId, setOverrideChannelId] = useState<string>('');
   const [modifier, setModifier] = useState<number>(0);
+  const [initBonusOverride, setInitBonusOverride] = useState<string>('');
+  const [combatFormation, setCombatFormation] = useState<boolean>(false);
   const [range, setRange] = useState<string>('');
   const [selectedActions, setSelectedActions] = useState<string[]>([]);
   const [selectedMods, setSelectedMods] = useState<string[]>([]);
@@ -93,13 +119,30 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
     let active = true;
     (async () => {
       try {
-        const res = await fetch('/api/rolls/channels', { credentials: 'include' });
-        if (!res.ok) throw new Error('Failed to load channels');
-        const data = await res.json();
+        const requests: Promise<Response>[] = [
+          fetch('/api/rolls/channels', { credentials: 'include' }),
+        ];
+        if (roll.type === 'init') {
+          requests.push(fetch('/api/rolls/combats', { credentials: 'include' }));
+        }
+        const responses = await Promise.all(requests);
+        if (!responses[0].ok) throw new Error('Failed to load channels');
+        const data = await responses[0].json();
         if (!active) return;
         setChannels(Array.isArray(data.channels) ? data.channels : []);
         setDefaultChannelId(data.defaultChannelId || null);
         setBotOnline(Boolean(data.botOnline));
+
+        if (roll.type === 'init' && responses[1]?.ok) {
+          const cData = await responses[1].json();
+          if (!active) return;
+          const activeList: ActiveCombatInfo[] = Array.isArray(cData.combats) ? cData.combats : [];
+          setCombats(activeList);
+          // Auto-select the first active combat so rolling Initiative joins it immediately
+          if (activeList.length > 0) {
+            setOverrideChannelId(activeList[0].channelId);
+          }
+        }
       } catch {
         if (!active) return;
         setBotOnline(false);
@@ -108,7 +151,7 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
       }
     })();
     return () => { active = false; };
-  }, []);
+  }, [roll.type]);
 
   const defaultChannelObj = channels.find(c => c.id === defaultChannelId) || null;
   const effectiveChannelId = overrideChannelId || defaultChannelId || '';
@@ -155,9 +198,11 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
                 : undefined,
           mod: roll.type === 'attack' && selectedMods.length > 0 ? selectedMods.join(', ') : undefined,
           ammo: roll.type === 'attack' && roll.weaponCategory === 'Ranged' && selectedAmmo ? selectedAmmo : undefined,
+          bonus: roll.type === 'init' && initBonusOverride.trim() !== '' ? parseInt(initBonusOverride, 10) : undefined,
+          combatFormation: roll.type === 'init' ? combatFormation : undefined,
           label: roll.type !== 'attack' && roll.type !== 'power' && customLabel.trim() ? customLabel.trim() : undefined,
           modifier,
-          loa,
+          loa: roll.type === 'init' ? false : loa,
         }),
       });
       const data = await res.json();
@@ -175,14 +220,27 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
     }
   };
 
+  const activeInitFormula = combatFormation && roll.initFormulaWithFormation
+    ? roll.initFormulaWithFormation
+    : (roll.initFormula || `1d10 + ${roll.targetNumber}`);
+  const activeInitChar = combatFormation && roll.initCharAbbrevWithFormation
+    ? roll.initCharAbbrevWithFormation
+    : (roll.initCharAbbrev || 'AG');
+  const activeInitNotes = combatFormation && roll.initNotesWithFormation
+    ? roll.initNotesWithFormation
+    : (roll.initNotes || []);
+  const selectedCombat = combats.find(c => c.channelId === effectiveChannelId) || null;
+
   return (
     <EditModal
       title={
-        roll.type === 'attack'
-          ? `⚔️ /attack — ${roll.weaponName}`
-          : roll.type === 'power'
-            ? `☸ /power — ${roll.powerName || roll.displayLabel}`
-            : `🎲 /test — ${roll.displayLabel}`
+        roll.type === 'init'
+          ? `⚡ /init — Initiative`
+          : roll.type === 'attack'
+            ? `⚔️ /attack — ${roll.weaponName}`
+            : roll.type === 'power'
+              ? `☸ /power — ${roll.powerName || roll.displayLabel}`
+              : `🎲 /test — ${roll.displayLabel}`
       }
       onClose={onClose}
     >
@@ -199,11 +257,18 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
         }}>
           <div>
             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-              {roll.characterName} · Bot {roll.type === 'attack' ? '/attack' : roll.type === 'power' ? '/power' : '/test'}
+              {roll.characterName} · Bot {roll.type === 'init' ? '/init' : roll.type === 'attack' ? '/attack' : roll.type === 'power' ? '/power' : '/test'}
             </div>
             <div style={{ fontSize: '0.82rem', color: 'var(--text-primary)', fontWeight: 600, marginTop: 2 }}>
-              {roll.type === 'attack' ? roll.weaponName : roll.type === 'power' ? roll.powerName : roll.displayLabel}
+              {roll.type === 'init'
+                ? `${activeInitFormula}${modifier !== 0 ? ` ${modifier > 0 ? `+ ${modifier}` : `- ${Math.abs(modifier)}`}` : ''} (${initBonusOverride.trim() !== '' ? 'Override' : `${activeInitChar}B`})`
+                : roll.type === 'attack' ? roll.weaponName : roll.type === 'power' ? roll.powerName : roll.displayLabel}
             </div>
+            {roll.type === 'init' && activeInitNotes.length > 0 && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--theme-color)', marginTop: 2 }}>
+                {activeInitNotes.join(' · ')}
+              </div>
+            )}
             {roll.type === 'attack' && roll.damageFormula && (
               <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>
                 Bot handles qualities, mods, ammo, fatigue &amp; Fate Point buttons
@@ -216,9 +281,15 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
             )}
           </div>
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Base</div>
+            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+              {roll.type === 'init' ? `${activeInitChar}B` : 'Base'}
+            </div>
             <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--theme-color)', lineHeight: 1.1 }}>
-              {roll.targetNumber}
+              {roll.type === 'init'
+                ? (initBonusOverride.trim() !== ''
+                    ? initBonusOverride
+                    : (combatFormation && roll.initBonusWithFormation !== undefined ? roll.initBonusWithFormation : roll.targetNumber))
+                : roll.targetNumber}
             </div>
           </div>
         </div>
@@ -386,13 +457,110 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
           </div>
         )}
 
+        {/* Initiative-only controls: Active Combat Scanner, Combat Formation & Bonus Override */}
+        {roll.type === 'init' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>
+                ⚔️ Active Combats on Server
+              </div>
+              {loadingChannels ? (
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>Scanning channels for active combats…</div>
+              ) : combats.length === 0 ? (
+                <div style={{
+                  fontSize: '0.76rem', color: 'var(--text-muted)', padding: '8px 10px',
+                  borderRadius: 'var(--radius-sm)', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)',
+                }}>
+                  No active combat encounters found. Your roll will post to the selected channel below.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {combats.map(c => {
+                    const isSelected = effectiveChannelId === c.channelId;
+                    return (
+                      <button
+                        key={c.channelId}
+                        type="button"
+                        onClick={() => setOverrideChannelId(c.channelId)}
+                        style={{
+                          textAlign: 'left',
+                          padding: '8px 10px',
+                          borderRadius: 'var(--radius-md)',
+                          cursor: 'pointer',
+                          fontFamily: 'inherit',
+                          background: isSelected ? 'rgba(74, 222, 128, 0.12)' : 'var(--bg-secondary)',
+                          border: isSelected ? '1px solid var(--theme-color, #4ade80)' : '1px solid var(--border-color)',
+                          color: 'var(--text-primary)',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 8,
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontSize: '0.82rem', fontWeight: 700 }}>
+                            {isSelected ? '✓ ' : ''}⚔️ {c.title}
+                          </div>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                            #{c.channelName}{multipleGuilds ? ` (${c.guildName})` : ''} · GM: <strong>{c.gmUsername}</strong>
+                          </div>
+                        </div>
+                        <div style={{ textAlign: 'right', fontSize: '0.68rem', color: 'var(--text-muted)', flexShrink: 0 }}>
+                          <div>{c.combatStarted ? `Round ${c.round}` : 'Rolling Init'}</div>
+                          <div>{c.combatantCount} combatant{c.combatantCount === 1 ? '' : 's'}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <label style={{
+              display: 'flex', alignItems: 'center', gap: 8,
+              padding: '8px 10px', borderRadius: 'var(--radius-sm)',
+              background: combatFormation ? 'rgba(74, 222, 128, 0.1)' : 'var(--bg-secondary)',
+              border: combatFormation ? '1px solid var(--theme-color, #4ade80)' : '1px solid var(--border-color)',
+              fontSize: '0.8rem', color: 'var(--text-primary)', cursor: 'pointer',
+            }}>
+              <input
+                type="checkbox"
+                checked={combatFormation}
+                onChange={e => setCombatFormation(e.target.checked)}
+              />
+              <div>
+                <div style={{ fontWeight: 600 }}>Combat Formation</div>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                  {roll.hasCombatFormation
+                    ? 'You have Combat Formation: +1 Init and use INT Bonus if higher.'
+                    : 'Opt in to an ally’s Combat Formation (+1 Init).'}
+                </div>
+              </div>
+            </label>
+
+            <div>
+              <label htmlFor="init-bonus-override" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                Override Bonus (optional)
+              </label>
+              <input
+                id="init-bonus-override"
+                type="number"
+                className="input"
+                value={initBonusOverride}
+                onChange={e => setInitBonusOverride(e.target.value)}
+                placeholder={`Leave blank to use sheet ${activeInitChar}B`}
+              />
+            </div>
+          </div>
+        )}
+
         {/* Modifier Controls */}
         <div>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBottom: 6, fontWeight: 600 }}>
-            Misc Modifier
+            {roll.type === 'init' ? 'Initiative Modifier' : 'Misc Modifier'}
           </div>
           <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginBottom: '8px' }}>
-            {QUICK_MODS.map(m => (
+            {(roll.type === 'init' ? INIT_QUICK_MODS : QUICK_MODS).map(m => (
               <button
                 key={m}
                 type="button"
@@ -409,22 +577,24 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
             className="input"
             value={modifier}
             onChange={e => setModifier(parseInt(e.target.value, 10) || 0)}
-            placeholder="Custom modifier (e.g. -15 or +20)"
+            placeholder={roll.type === 'init' ? 'Custom initiative modifier (e.g. +2 or -1)' : 'Custom modifier (e.g. -15 or +20)'}
             aria-label="Custom modifier"
           />
         </div>
 
         {/* Law of Averages + Optional Label */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: 'var(--text-primary)', cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={loa}
-              onChange={e => setLoa(e.target.checked)}
-            />
-            Law of Averages (forces roll to 50)
-          </label>
-        </div>
+        {roll.type !== 'init' && (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: 'var(--text-primary)', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={loa}
+                onChange={e => setLoa(e.target.checked)}
+              />
+              Law of Averages (forces roll to 50)
+            </label>
+          </div>
+        )}
 
         {roll.type !== 'attack' && roll.type !== 'power' && (
           <div>
@@ -534,7 +704,11 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
             disabled={rolling || !botOnline || !effectiveChannelId}
             onClick={handleSend}
           >
-            {rolling ? 'Sending to Bot...' : result ? '🎲 Roll Again in Discord' : '🎲 Send Roll to Bot'}
+            {rolling
+              ? 'Sending to Bot...'
+              : roll.type === 'init' && selectedCombat
+                ? (result ? `🎲 Re-Roll Init → ${selectedCombat.title}` : `🎲 Roll Init → ${selectedCombat.title}`)
+                : (result ? '🎲 Roll Again in Discord' : '🎲 Send Roll to Bot')}
           </button>
         </div>
       </div>

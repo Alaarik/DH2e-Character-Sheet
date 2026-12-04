@@ -70,7 +70,6 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
   const [editingInsanity, setEditingInsanity] = useState(false);
   const [insanityState, setInsanityState] = useState<{ base: number, tests: number[] }>({ base: 0, tests: [] });
   const [pendingRoll, setPendingRoll] = useState<PendingRoll | null>(null);
-  const [useCombatFormation, setUseCombatFormation] = useState(false);
 
   // Fetch weapon templates
   // Removed fetchWeaponTemplates because weapons are now added via Gear tab
@@ -461,36 +460,52 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
               })()}
 
               {(() => {
-                const init = computeInitiativeSummary(character.characteristics, character.talents, useCombatFormation);
+                const init = computeInitiativeSummary(character.characteristics, character.talents, false);
+                const initWithFormation = computeInitiativeSummary(character.characteristics, character.talents, true);
                 return (
-                  <div className="resource-item" style={{ cursor: 'default' }} title={init.notes.join(' · ') || `${init.charAbbrev} Bonus`}>
+                  <div
+                    className="resource-item"
+                    onClick={() =>
+                      setPendingRoll({
+                        characterId: character.id,
+                        characterName: character.name,
+                        type: 'init',
+                        displayLabel: 'Initiative',
+                        targetNumber: init.totalBonus,
+                        initFormula: init.formula,
+                        initCharAbbrev: init.charAbbrev,
+                        initNotes: init.notes,
+                        hasCombatFormation: init.hasCombatFormation,
+                        initFormulaWithFormation: initWithFormation.formula,
+                        initCharAbbrevWithFormation: initWithFormation.charAbbrev,
+                        initBonusWithFormation: initWithFormation.totalBonus,
+                        initNotesWithFormation: initWithFormation.notes,
+                      })
+                    }
+                    title="Click to roll Initiative to Discord (scans active combats)"
+                  >
                     <span className="resource-item__icon">⚡</span>
-                    <div className="resource-item__info">
-                      <div className="resource-item__label">Initiative ({init.charAbbrev}B)</div>
+                    <div className="resource-item__info" style={{ flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <div className="resource-item__label">Initiative ({init.charAbbrev}B)</div>
+                        <span
+                          style={{
+                            background: 'rgba(197, 160, 89, 0.14)',
+                            border: '1px solid rgba(197, 160, 89, 0.35)',
+                            borderRadius: 4,
+                            padding: '1px 5px',
+                            fontSize: '0.72rem',
+                            lineHeight: 1.2,
+                          }}
+                        >
+                          🎲
+                        </span>
+                      </div>
                       <div className="resource-item__value" style={{ fontSize: '0.95rem' }}>{init.formula}</div>
                       {init.notes.length > 0 && (
                         <div style={{ fontSize: '0.65rem', color: 'var(--theme-color)', marginTop: '2px' }}>
                           {init.notes.join(' · ')}
                         </div>
-                      )}
-                      {init.hasCombatFormation && (
-                        <button
-                          type="button"
-                          onClick={() => setUseCombatFormation(prev => !prev)}
-                          style={{
-                            marginTop: '4px',
-                            padding: '1px 6px',
-                            fontSize: '0.62rem',
-                            borderRadius: 6,
-                            cursor: 'pointer',
-                            border: '1px solid var(--border-color)',
-                            background: useCombatFormation ? 'rgba(99,102,241,0.22)' : 'transparent',
-                            color: useCombatFormation ? '#a5b4fc' : 'var(--text-muted)',
-                          }}
-                          title="Toggle Combat Formation opt-in (+1 Init & use INT if higher)"
-                        >
-                          Formation: {useCombatFormation ? 'ON' : 'OFF'}
-                        </button>
                       )}
                     </div>
                   </div>

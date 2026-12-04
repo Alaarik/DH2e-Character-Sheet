@@ -192,6 +192,14 @@ export default function SkillList({ skills, characteristics, onUpdateSkills, onR
     return 'none';
   };
 
+  const getSkillRank = (skill: Skill): { rank: number; label: string } => {
+    if (skill.plus_30) return { rank: 4, label: 'Veteran (+30)' };
+    if (skill.plus_20) return { rank: 3, label: 'Experienced (+20)' };
+    if (skill.plus_10) return { rank: 2, label: 'Trained (+10)' };
+    if (skill.trained) return { rank: 1, label: 'Known (+0)' };
+    return { rank: 0, label: 'Untrained (-20)' };
+  };
+
   return (
     <div className="skill-list" style={{ paddingBottom: '32px' }}>
       {categoryOrder.map(category => (
@@ -200,18 +208,51 @@ export default function SkillList({ skills, characteristics, onUpdateSkills, onR
             {category === 'Language' ? 'Languages' : category === 'Trade' ? 'Trades' : category === 'General' ? 'General Skills' : category}
           </div>
           
-          {groups[category].map(skill => (
+          {groups[category].map(skill => {
+            const { rank, label: rankLabel } = getSkillRank(skill);
+            return (
             <div 
               key={skill.id} 
               className={`skill-row ${!skill.trained ? 'skill-row--untrained' : ''}`} 
               onClick={() => handleEdit(skill)}
             >
-              <span className="skill-row__name" style={{ opacity: skill.trained ? 1 : 0.5 }}>
+              <span className="skill-row__name" style={{ opacity: skill.trained ? 1 : 0.55 }}>
                 {skill.name}
-                {!skill.trained && ' (Untrained)'}
+              </span>
+              <span
+                title={rankLabel}
+                aria-label={rankLabel}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  marginRight: 10,
+                  flexShrink: 0,
+                }}
+              >
+                {[1, 2, 3, 4].map(pip => {
+                  const filled = pip <= rank;
+                  return (
+                    <span
+                      key={pip}
+                      style={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: '50%',
+                        display: 'inline-block',
+                        background: filled ? 'var(--theme-color, var(--color-accent))' : 'transparent',
+                        border: filled
+                          ? '1.5px solid var(--theme-color, var(--color-accent))'
+                          : '1.5px solid var(--text-muted)',
+                        opacity: filled ? 1 : 0.45,
+                        boxShadow: filled ? '0 0 5px var(--theme-color, var(--color-accent))' : 'none',
+                      }}
+                    />
+                  );
+                })}
               </span>
               <span className="skill-row__char">{skill.characteristic}</span>
-              <span className="skill-row__value" style={{ opacity: skill.trained ? 1 : 0.5 }}>{skill.total}</span>
+              <span className="skill-row__value" style={{ opacity: skill.trained ? 1 : 0.55 }}>{skill.total}</span>
               {onRoll && (
                 <button
                   type="button"
@@ -236,7 +277,8 @@ export default function SkillList({ skills, characteristics, onUpdateSkills, onR
                 </button>
               )}
             </div>
-          ))}
+            );
+          })}
 
         </div>
       ))}
