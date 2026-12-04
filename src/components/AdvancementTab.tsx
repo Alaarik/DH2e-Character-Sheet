@@ -15,7 +15,9 @@ import {
   SkillTierKey,
   applyCartToCharacter,
   buildCheckoutPayload,
+  getKnownTechniqueTrees,
   getMaxBasePsyRating,
+  isCountedTechniqueTree,
   meetsPrerequisites,
   removeCartItemWithCascade,
 } from '../data/advancementEngine';
@@ -359,17 +361,23 @@ export default function AdvancementTab({ character, update }: Props) {
   };
 
   const basePR = previewCharacter.psy_rating || 0;
-  const knownTrees = new Set(
-    (previewCharacter.powers || [])
-      .map(p => p.technique || powerTemplates.find(t => t.name.toLowerCase() === p.name.toLowerCase())?.technique)
-      .filter((t): t is string => Boolean(t && t !== '-'))
-  );
-  const canLearnNewTree = knownTrees.size < basePR;
+  const knownTreesList = getKnownTechniqueTrees(previewCharacter, powerTemplates);
+  const knownTreesLower = new Set(knownTreesList.map(t => t.toLowerCase()));
+  const canLearnNewTree = knownTreesList.length < basePR;
+  const isUnboundPsyker = (previewCharacter.psyker_type || 'Bound').toLowerCase() !== 'bound';
 
   const addablePowers = powerTemplates.filter(t => {
-    if (previewCharacter.main_discipline && previewCharacter.main_discipline !== 'None' && t.discipline !== previewCharacter.main_discipline) return false;
+    const discLower = (t.discipline || '').trim().toLowerCase();
+    const isMinor = discLower === 'minor' || (t.technique || '').trim().toLowerCase() === 'minor';
+    // Bound psykers stick to their main discipline (+ Minor Manifestations); Unbound/Daemonic are unrestricted
+    if (!isUnboundPsyker && !isMinor && previewCharacter.main_discipline && previewCharacter.main_discipline !== 'None' && t.discipline !== previewCharacter.main_discipline) {
+      return false;
+    }
     if ((previewCharacter.powers || []).some(p => p.name.toLowerCase() === t.name.toLowerCase())) return false;
-    if (!canLearnNewTree && t.technique && t.technique !== '-' && !knownTrees.has(t.technique)) return false;
+    // Root & Minor powers never consume a Technique Tree slot
+    if (!canLearnNewTree && isCountedTechniqueTree(t.technique) && !knownTreesLower.has(t.technique.trim().toLowerCase())) {
+      return false;
+    }
     return true;
   }).map(t => {
     const check = meetsPrerequisites(previewCharacter, t.prerequisite, prereqCatalog);
@@ -797,11 +805,34 @@ export default function AdvancementTab({ character, update }: Props) {
 
       {/* Powers */}
       <div style={{ marginBottom: 'var(--space-sm)' }}>
-        <div className="skill-category" style={{ cursor: 'pointer' }} onClick={() => toggle('powers')}>
-          {expandedSections.powers ? '▼' : '▶'} Powers ({(previewCharacter.powers || []).length})
+        <div className="skill-category" style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }} onClick={() => toggle('powers')}>
+          <span>{expandedSections.powers ? '▼' : '▶'} Powers ({(previewCharacter.powers || []).length})</span>
+          {basePR > 0 && (
+            <span style={{ fontSize: '0.7rem', color: canLearnNewTree ? 'var(--color-success, #22c55e)' : 'var(--text-muted)', fontWeight: 600 }}>
+              Techniques: {knownTreesList.length} / {basePR}
+            </span>
+          )}
         </div>
         {expandedSections.powers && (
           <>
+            {basePR > 0 && (
+              <div style={{
+                fontSize: '0.75rem',
+                color: 'var(--text-secondary)',
+                padding: '6px 8px',
+                marginBottom: '6px',
+                borderRadius: '4px',
+                background: 'var(--bg-secondary)',
+                border: '1px solid var(--border-color)',
+              }}>
+                <strong>Allowed Technique Trees:</strong> {knownTreesList.length} / {basePR} (matches PR {basePR}; Root &amp; Minor powers don’t count)
+                {knownTreesList.length > 0 && (
+                  <div style={{ marginTop: 3, color: 'var(--theme-color)' }}>
+                    Active: {knownTreesList.join(', ')}
+                  </div>
+                )}
+              </div>
+            )}
             {(previewCharacter.powers || []).map(power => {
               const isPending = !(character.powers || []).some(p => p.id === power.id);
               const hasPurchase = savedPurchases.some(p => p.category === 'Power' && p.name === power.name);

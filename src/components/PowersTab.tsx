@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { CharacterFull } from '../hooks/useCharacter';
 import PowerCard from './PowerCard';
 import EditModal from './EditModal';
+import { getKnownTechniqueTrees } from '../data/advancementEngine';
 
 interface Props {
   character: CharacterFull;
@@ -89,7 +90,7 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
   const maxPush = psykerType === 'Bound' ? 3 : (psykerType === 'Daemonic' ? 4 : 5);
 
   const mainDisc = character.main_discipline || 'None';
-  
+  const knownTrees = getKnownTechniqueTrees(character, templates);
 
   
   return (
@@ -100,6 +101,13 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
           <div style={{ cursor: 'default' }}>
             <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Psy Rating</div>
             <div style={{ fontSize: '1.5rem', fontWeight: 'bold', color: 'var(--color-purple)' }}>{basePR}</div>
+          </div>
+
+          <div style={{ cursor: 'default' }} title={knownTrees.length > 0 ? `Known Techniques: ${knownTrees.join(', ')} (Root & Minor don't count)` : 'Allowed Psychic Technique Trees = Psy Rating (Root & Minor don\'t count)'}>
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Techniques</div>
+            <div style={{ fontSize: '1.5rem', fontWeight: 'bold', color: knownTrees.length < basePR ? 'var(--color-success, #22c55e)' : 'var(--text-primary)' }}>
+              {knownTrees.length} / {basePR}
+            </div>
           </div>
 
           <div onClick={() => { setEditingField('psyker_type'); setEditValue(psykerType); }} style={{ cursor: 'pointer' }}>

@@ -181,6 +181,34 @@ function splitTopLevel(str: string, delimiter: 'comma_semi' | 'or' | 'and'): str
 }
 
 /**
+ * Returns true if a power's Technique Tree counts toward a psyker's Technique Tree limit (equal to PR).
+ * Per Passion 2.5E rules, Root powers and Minor Manifestations do NOT consume a Technique Tree slot.
+ */
+export function isCountedTechniqueTree(technique: string | null | undefined): boolean {
+  if (!technique) return false;
+  const clean = technique.trim().toLowerCase();
+  return Boolean(clean && clean !== '-' && clean !== 'root' && clean !== 'minor' && clean !== 'none');
+}
+
+/**
+ * Compute the distinct counted Psychic Technique trees known by a character (excluding Root & Minor).
+ */
+export function getKnownTechniqueTrees(
+  char: CharacterFull,
+  powerTemplates: { name: string; technique?: string | null }[] = []
+): string[] {
+  const byLower = new Map<string, string>();
+  for (const p of char.powers || []) {
+    const tmpl = powerTemplates.find(t => normText(t.name).toLowerCase() === normText(p.name).toLowerCase());
+    const rawTech = (p.technique || tmpl?.technique || '').trim();
+    if (!isCountedTechniqueTree(rawTech)) continue;
+    const key = rawTech.toLowerCase();
+    if (!byLower.has(key)) byLower.set(key, rawTech);
+  }
+  return Array.from(byLower.values());
+}
+
+/**
  * Compute max base Psy Rating for a character state (2.5E Psychic Potential + Transcend the Potential).
  */
 export function getMaxBasePsyRating(char: CharacterFull): number {
@@ -789,22 +817,14 @@ export function removeCartItemWithCascade(
         if (!check.meets) {
           valid = false;
           reason = check.reason || 'Prerequisites no longer met';
-        } else if (item.technique && item.technique !== '-') {
-          // Verify Psychic Technique tree cap (knownTrees.size < runningPR unless tree already known)
-          const knownTrees = new Set(
-            (runningChar.powers || [])
-              .map(p => {
-                const tmpl = catalog?.powerTemplates.find(
-                  t => normText(t.name).toLowerCase() === normText(p.name).toLowerCase()
-                );
-                return (p.technique || tmpl?.technique || '').trim();
-              })
-              .filter(t => t && t !== '-')
-          );
+        } else if (isCountedTechniqueTree(item.technique)) {
+          // Verify Psychic Technique tree cap (knownTrees.length < runningPR unless tree already known; Root/Minor don't count!)
+          const knownTrees = getKnownTechniqueTrees(runningChar, catalog?.powerTemplates || []);
+          const knownLower = new Set(knownTrees.map(t => t.toLowerCase()));
           const curPR = runningChar.psy_rating || 0;
-          if (!knownTrees.has(item.technique) && knownTrees.size >= curPR) {
+          if (!knownLower.has(item.technique.trim().toLowerCase()) && knownLower.size >= curPR) {
             valid = false;
-            reason = `Requires Psy Rating ${knownTrees.size + 1} to unlock a new Psychic Technique (${item.technique})`;
+            reason = `Requires Psy Rating ${knownLower.size + 1} to unlock a new Psychic Technique (${item.technique})`;
           }
         }
       }
