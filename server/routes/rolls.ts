@@ -46,10 +46,12 @@ router.get('/channels', async (_req: Request, res: Response) => {
   }
 });
 
-// GET /api/rolls/combats — Scan Discord server for active Combat Tracker encounters
-router.get('/combats', async (_req: Request, res: Response) => {
+// GET /api/rolls/combats — Scan Discord server for active Combat Tracker encounters visible to this user
+router.get('/combats', async (req: Request, res: Response) => {
   try {
-    const botRes = await fetch(`${getBotInternalUrl()}/internal/combats`, {
+    const userId = encodeURIComponent(req.user!.discord_id);
+    const canViewAll = isGmOrAdmin(req.user!.role) ? '1' : '0';
+    const botRes = await fetch(`${getBotInternalUrl()}/internal/combats?userId=${userId}&canViewAll=${canViewAll}`, {
       headers: getBotHeaders(),
     });
     if (!botRes.ok) {

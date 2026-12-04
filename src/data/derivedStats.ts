@@ -127,9 +127,9 @@ export function computeInitiativeSummary(
     flatMod += 2;
     notes.push('Paranoia +2');
   }
-  if (applyFormation) {
+  if (useCombatFormation) {
     flatMod += 1;
-    notes.push('Combat Formation +1');
+    notes.push(hasCombatFormation ? 'Combat Formation +1' : 'Combat Formation +1 (ally)');
   }
 
   const totalBonus = best.bonus + flatMod;
@@ -305,9 +305,11 @@ export function computeEffectiveMagazine(
     const an = activeAmmo.name.toLowerCase();
     const ac = resolveQuality(activeAmmo);
     if (an.includes('hot-shot') || an.includes('hot shot')) {
-      magOverride = ac === 'best' ? 20 : ac === 'good' ? 10 : 1;
-    } else if (an.includes('ultraviolet')) {
+      magOverride = ac === 'best' ? 20 : ac === 'good' ? 10 : 5;
+    } else if (an.includes('ultraviolet') || an.includes('infernus')) {
       if (ac === 'poor' || ac === 'common') ammoMult = 0.5;
+    } else if (an.includes('ammunition belt') || an.includes('ammo belt')) {
+      if (ac === 'good' || ac === 'best') ammoMult = 2;
     }
   }
 

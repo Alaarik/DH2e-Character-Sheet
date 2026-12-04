@@ -104,7 +104,7 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
   const [range, setRange] = useState<string>('');
   const [selectedActions, setSelectedActions] = useState<string[]>([]);
   const [selectedMods, setSelectedMods] = useState<string[]>([]);
-  const defaultActiveAmmo = roll.loadedAmmoOptions?.find(a => a.active)?.value || '';
+  const defaultActiveAmmo = roll.loadedAmmoOptions?.find(a => a.active)?.value || 'Standard';
   const [selectedAmmo, setSelectedAmmo] = useState<string>(defaultActiveAmmo);
   const [focus, setFocus] = useState<'fettered' | 'unfettered' | 'push'>(roll.defaultFocus || 'unfettered');
   const [pushAmount, setPushAmount] = useState<number>(roll.defaultPush || 1);
@@ -220,9 +220,19 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
     }
   };
 
-  const activeInitFormula = combatFormation && roll.initFormulaWithFormation
-    ? roll.initFormulaWithFormation
-    : (roll.initFormula || `1d10 + ${roll.targetNumber}`);
+  const activeInitFormula = (() => {
+    const baseFormula = combatFormation && roll.initFormulaWithFormation
+      ? roll.initFormulaWithFormation
+      : (roll.initFormula || `1d10 + ${roll.targetNumber}`);
+    if (initBonusOverride.trim() !== '') {
+      const diePart = baseFormula.split('+')[0]?.trim() || '1d10';
+      const ov = parseInt(initBonusOverride, 10);
+      if (!Number.isNaN(ov)) {
+        return `${diePart} + ${ov}`;
+      }
+    }
+    return baseFormula;
+  })();
   const activeInitChar = combatFormation && roll.initCharAbbrevWithFormation
     ? roll.initCharAbbrevWithFormation
     : (roll.initCharAbbrev || 'AG');
@@ -282,7 +292,7 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
           </div>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-              {roll.type === 'init' ? `${activeInitChar}B` : 'Base'}
+              {roll.type === 'init' ? (initBonusOverride.trim() !== '' ? 'Override' : 'Init Bonus') : 'Base'}
             </div>
             <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--theme-color)', lineHeight: 1.1 }}>
               {roll.type === 'init'

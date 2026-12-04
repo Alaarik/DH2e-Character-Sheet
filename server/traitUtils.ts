@@ -71,8 +71,13 @@ export function normalizeCharacterTraits(rawList: any[]): { traits: any[]; chang
       if (item.source && !nqhSources.includes(String(item.source))) {
         nqhSources.push(String(item.source));
       }
-      if (item.description && String(item.description).trim().length > nqhDesc.length) {
-        nqhDesc = String(item.description).trim();
+      const descStr = String(item.description || '').trim();
+      // Ignore & auto-replace the old inverted Scrutiny placeholder so existing DB rows get Passion's verbatim 2.5E text
+      const isLegacyInvertedDesc = /gain a \+10(?: bonus per rank)? to scrutiny/i.test(descStr);
+      if (isLegacyInvertedDesc) {
+        changed = true;
+      } else if (descStr.length > nqhDesc.length) {
+        nqhDesc = descStr;
       }
       if (!nqhMatch[1] || rawName.includes('+') || item.type === 'ability' || item.type === 'feature') changed = true;
       continue;

@@ -163,6 +163,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   const [bgAptChoice, setBgAptChoice] = useState<string>('');
   const [bgSkillChoices, setBgSkillChoices] = useState<Record<number, string>>({});
   const [bgTalentChoices, setBgTalentChoices] = useState<Record<number, string>>({});
+  const [bgTraitChoice, setBgTraitChoice] = useState<string>('');
   const [bgPickOneInputs, setBgPickOneInputs] = useState<Record<string, string>>({});
   const [selRole, setSelRole] = useState<any>(null);
   const [roleTalentChoice, setRoleTalentChoice] = useState('');
@@ -239,14 +240,19 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       .catch(() => setLoading(false));
   }, []);
 
-  // Auto-select Psyker elite advance for Mystic role
+  // Auto-select Psyker elite advance for Mystic and Psi-Hound roles
   useEffect(() => {
-    if (selRole?.name === 'Mystic') {
+    if (selRole?.name === 'Mystic' || selRole?.name === 'Psi-Hound') {
       if (!selectedEliteAdvances.includes('Psyker')) {
         setSelectedEliteAdvances(prev => [...prev, 'Psyker']);
       }
     }
   }, [selRole]);
+
+  // Reset background trait choice when background changes
+  useEffect(() => {
+    setBgTraitChoice('');
+  }, [selBackground]);
 
   // Auto-select the homeworld's alternate advance when hwAltChosen is toggled on
   useEffect(() => {
@@ -839,7 +845,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         } as any);
       } else {
         const bgTraitNames = rawBgTraits.split(',').map((s: string) => s.trim()).filter(Boolean);
-        for (const tName of bgTraitNames) {
+        for (const rawTName of bgTraitNames) {
+          // Handle "A or B" trait choices (e.g., Mutant: "Abhor the Mutant or Not Quite Human (1)")
+          const tName = (/\s+or\s+/i.test(rawTName) && bgTraitChoice) ? bgTraitChoice : rawTName;
           const isNqh = /^not\s+quite\s+human(?:\s*\(\+?(\d+)\))?$/i.test(tName);
           // Never deduplicate Not Quite Human — every source must contribute to the stacked total!
           if (isNqh || !charTraits.find((ct: any) => ct.name.toLowerCase() === tName.toLowerCase() && ct.type !== 'ability')) {
@@ -1207,14 +1215,18 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   const allHwMixedChoicesMade = expandedHwMixedChoices.every((_: string[], i: number) => !!hwMixedChoices[i]);
   const step1Valid = !!selHomeworld && !!hwAptChoice && allHwSkillChoicesMade && allHwTalentChoicesMade && allHwMixedChoicesMade;
 
+  const bgTraitChoiceOptions = (!isGeneEnhanced && selBackground?.traits && !selBackground.traits.includes(':') && /\s+or\s+/i.test(selBackground.traits))
+    ? selBackground.traits.split(/\s+or\s+/i).map((s: string) => s.trim()).filter(Boolean)
+    : [];
   const allBgSkillChoicesMade = parsedBgSkills.choices.every((_: string[], i: number) => !!bgSkillChoices[i]);
   const allBgTalentChoicesMade = parsedBgTalents.choices.every((_: string[], i: number) => !!bgTalentChoices[i]);
+  const bgTraitChoiceMade = bgTraitChoiceOptions.length === 0 || !!bgTraitChoice;
   const step2Valid = isGeneEnhanced
     ? (!!selBackground && !!geUnnatural1 && !!geUnnatural2 && !!gePenaltyChar
       && Object.keys(geSkillChoices).length === 4 && Object.values(geSkillChoices).every(Boolean)
       && Object.keys(geTalentChoices).length === 2 && Object.values(geTalentChoices).every(Boolean)
       && !!bgAptChoice)
-    : (!!selBackground && !!bgAptChoice && allBgSkillChoicesMade && allBgTalentChoicesMade);
+    : (!!selBackground && !!bgAptChoice && allBgSkillChoicesMade && allBgTalentChoicesMade && bgTraitChoiceMade);
 
   const step3Valid = (() => {
     if (!selRole) return false;
@@ -1269,9 +1281,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     return allSkills && allTalents;
   });
 
-  // Step 5: all stats entered + WP >= 40 if Psyker without Mystic
+  // Step 5: all stats entered + WP >= 40 if Psyker without Mystic/Psi-Hound (both recommend WP 35+)
   const allStatsEntered = CHAR_ABBREVS.every(a => charStats[a] && charStats[a] > 0);
-  const psykerWithoutMystic = selectedEliteAdvances.includes('Psyker') && selRole?.name !== 'Mystic';
+  const psykerWithoutMystic = selectedEliteAdvances.includes('Psyker') && selRole?.name !== 'Mystic' && selRole?.name !== 'Psi-Hound';
   const wpMeetsRequirement = !psykerWithoutMystic || (charStats['WP'] || 0) >= 40;
   const step5Valid = allStatsEntered && wpMeetsRequirement;
 
@@ -2038,6 +2050,26 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
             </>
           )}
 
+          {/* Background Trait Choice (e.g., Mutant: Abhor the Mutant or Not Quite Human (1)) */}
+          {bgTraitChoiceOptions.length > 1 && (
+            <div style={{ marginBottom: 'var(--space-md)' }}>
+              <div className="stat-edit-form__label" style={{ fontSize: '0.75rem' }}>Choose Starting Trait:</div>
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {bgTraitChoiceOptions.map((opt: string) => (
+                  <button
+                    key={opt}
+                    type="button"
+                    className={`btn ${bgTraitChoice === opt ? 'btn--primary' : ''}`}
+                    style={{ fontSize: '0.75rem', padding: '2px 8px' }}
+                    onClick={() => setBgTraitChoice(opt)}
+                  >
+                    {opt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <button className="btn" style={{ fontSize: '0.8rem', marginTop: 'var(--space-sm)' }}
             onClick={() => setSelBackground(null)}>← Change Background</button>
         </div>
@@ -2242,6 +2274,11 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 {' '}The Mystic role grants the Psyker advance for free.
               </span>
             )}
+            {selRole?.name === 'Psi-Hound' && (
+              <span style={{ color: 'var(--color-warning, #f59e0b)', fontWeight: 600 }}>
+                {' '}The Psi-Hound role requires starting with the Psyker elite advance.
+              </span>
+            )}
           </p>
           {hwAltActive && (
             <div style={{
@@ -2259,6 +2296,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               .map((ea: any) => {
                 const isSelected = selectedEliteAdvances.includes(ea.name);
                 const isMysticFreePsyker = ea.name === 'Psyker' && selRole?.name === 'Mystic';
+                const isRoleRequiredPsyker = isMysticFreePsyker || (ea.name === 'Psyker' && selRole?.name === 'Psi-Hound');
                 const parsedEaSkills = ea.skills ? parseChoiceString(ea.skills) : { auto: [], choices: [] };
                 const parsedEaTalents = ea.talents ? parseChoiceString(ea.talents) : { auto: [], choices: [] };
                 // Limited origins is informational only (GM approval)
@@ -2292,7 +2330,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                       <button
                         className={`btn ${isSelected ? 'btn--primary' : ''}`}
                         style={{ fontSize: '0.75rem', padding: '2px 12px' }}
-                        disabled={isMysticFreePsyker} // Can't deselect Mystic's free Psyker
+                        disabled={isRoleRequiredPsyker} // Can't deselect Mystic/Psi-Hound required Psyker
                         onClick={() => {
                           if (isSelected) {
                             setSelectedEliteAdvances(selectedEliteAdvances.filter(n => n !== ea.name));
@@ -2788,7 +2826,8 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 previewSources.push(`Gene-Enhanced (+${n})`);
               } else if (selBackground?.traits) {
                 const bgParts = selBackground.traits.split(',').map((s: string) => s.trim());
-                for (const p of bgParts) {
+                for (const rawP of bgParts) {
+                  const p = (/\s+or\s+/i.test(rawP) && bgTraitChoice) ? bgTraitChoice : rawP;
                   const m = p.match(/^not\s+quite\s+human(?:\s*\(\+?(\d+)\))?$/i);
                   if (m) {
                     const n = m[1] ? Math.max(1, parseInt(m[1], 10)) : 1;
