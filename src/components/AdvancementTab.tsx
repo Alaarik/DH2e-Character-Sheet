@@ -1,13 +1,24 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { CharacterFull, XpPurchase, Talent } from '../hooks/useCharacter';
+import { useState, useEffect, useMemo } from 'react';
+import { CharacterFull } from '../hooks/useCharacter';
 import EditModal from './EditModal';
 import { BASE_SKILLS } from './SkillList';
 import {
   APTITUDE_LIST, CHARACTERISTIC_APTITUDES, CHAR_XP_COSTS, CHAR_ADVANCE_TIERS,
-  SKILL_XP_COSTS, SKILL_ADVANCE_TIERS, TALENT_XP_COSTS,
+  SKILL_XP_COSTS, SKILL_ADVANCE_TIERS, SKILL_APTITUDES, TALENT_XP_COSTS,
   countMatchingAptitudes, getCharAdvanceTierIndex, getSkillAdvanceTierIndex,
   getSkillAptitudes, CHAR_FULL_NAMES
 } from '../data/advancementData';
+import {
+  CartItem,
+  CascadeRemovedItem,
+  PrereqCatalog,
+  SkillTierKey,
+  applyCartToCharacter,
+  buildCheckoutPayload,
+  getMaxBasePsyRating,
+  meetsPrerequisites,
+  removeCartItemWithCascade,
+} from '../data/advancementEngine';
 
 interface TalentTemplate {
   name: string;
@@ -45,20 +56,18 @@ interface Props {
   update: (updates: Record<string, unknown>) => Promise<void>;
 }
 
+type DistributiveOmit<T, K extends keyof any> = T extends any ? Omit<T, K> : never;
+type PendingCartDraft = DistributiveOmit<CartItem, 'id' | 'isFree' | 'freeReason'>;
 
-interface CartItem {
-  id: number;
-  category: string;
-  name: string;
-  level: string;
-  cost: number;
-  isFree: boolean;
-  freeReason: string;
-  updates: Partial<CharacterFull>;
-}
+const STACKABLE_TALENT_RE = /^(sound constitution|infused knowledge|jaded|undisciplined psyker|armour-monger)/i;
 
 export default function AdvancementTab({ character, update }: Props) {
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [advisory, setAdvisory] = useState<{
+    removedSource: string;
+    dependents: CascadeRemovedItem[];
+  } | null>(null);
+  const [checkingOut, setCheckingOut] = useState(false);
 
   const [editingXp, setEditingXp] = useState(false);
   const [xpValue, setXpValue] = useState(0);
@@ -72,24 +81,53 @@ export default function AdvancementTab({ character, update }: Props) {
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
     chars: true, skills: false, talents: false, powers: false, ledger: false
   });
-  const [confirmPurchase, setConfirmPurchase] = useState<{ type: string; name: string; level: string; cost: number; updates: Partial<CharacterFull> } | null>(null);
+  const [confirmPurchase, setConfirmPurchase] = useState<PendingCartDraft | null>(null);
   const [isFree, setIsFree] = useState(false);
   const [freeReason, setFreeReason] = useState('');
 
-  
-  const previewCharacter = useMemo(() => {
-    let char = { ...character };
-    for (const item of cart) {
-      char = { ...char, ...item.updates };
+  // Reset cart if user switches to a different character
+  useEffect(() => {
+    setCart([]);
+    setAdvisory(null);
+  }, [character.id]);
+
+  // Pure replay of all cart deltas onto base character (always recalculates all skill totals!)
+  const previewCharacter = useMemo(
+    () => applyCartToCharacter(character, cart),
+    [character, cart]
+  );
+
+  // Build ruleset catalog for exact prerequisite evaluation (Talents, Powers, Skills)
+  const prereqCatalog = useMemo<PrereqCatalog>(() => {
+    const talentNames = new Set<string>();
+    for (const t of talentTemplates) {
+      if (t.name) talentNames.add(t.name.trim().toLowerCase());
     }
-    return char;
-  }, [character, cart]);
+    const powerNames = new Set<string>();
+    for (const p of powerTemplates) {
+      if (p.name) powerNames.add(p.name.trim().toLowerCase());
+    }
+    const skillNames = new Set<string>();
+    for (const b of BASE_SKILLS) skillNames.add(b.name.toLowerCase());
+    for (const k of Object.keys(SKILL_APTITUDES)) skillNames.add(k.toLowerCase());
+    for (const s of character.skills || []) skillNames.add(s.name.toLowerCase());
+    return {
+      talentNames,
+      powerNames,
+      skillNames,
+      powerTemplates: powerTemplates.map(p => ({
+        name: p.name,
+        discipline: p.discipline,
+        technique: p.technique,
+      })),
+    };
+  }, [talentTemplates, powerTemplates, character.skills]);
 
   const aptitudes = previewCharacter.aptitudes || [];
   const savedPurchases = character.xp_purchases || [];
   const totalXp = previewCharacter.total_xp || 0;
   const savedXpUsed = savedPurchases.reduce((s, p) => s + p.xp_cost, 0);
-  const cartXpUsed = cart.reduce((s, c) => s + c.cost, 0);
+  const cartXpUsed = cart.reduce((s, c) => s + (c.isFree ? 0 : c.cost), 0);
   const xpUsed = savedXpUsed + cartXpUsed;
   const xpRemaining = totalXp - xpUsed;
 
@@ -107,9 +145,28 @@ export default function AdvancementTab({ character, update }: Props) {
 
   const toggle = (key: string) => setExpandedSections(s => ({ ...s, [key]: !s[key] }));
 
-
+  // Remove a specific cart item and cascade-remove any items whose prerequisites are no longer met
+  const handleRemoveCartItem = (item: CartItem) => {
+    const { nextCart, removedDependents } = removeCartItemWithCascade(
+      character,
+      cart,
+      item.id,
+      prereqCatalog
+    );
+    setCart(nextCart);
+    if (removedDependents.length > 0) {
+      setAdvisory({
+        removedSource: `${item.name} (${item.level})`,
+        dependents: removedDependents,
+      });
+    }
+  };
 
   const removeXpPurchase = async (purchaseId: number) => {
+    if (cart.length > 0) {
+      window.alert('Please checkout or clear your Pending Advances cart before refunding a saved purchase.');
+      return;
+    }
     const purchase = savedPurchases.find(p => p.id === purchaseId);
     if (!purchase) return;
 
@@ -124,7 +181,7 @@ export default function AdvancementTab({ character, update }: Props) {
       if (char) {
         const newAdvances = Math.max(0, char.advances - 5);
         const newTotal = char.base + char.modifier + char.talent + newAdvances - char.temp_damage - char.perm_damage;
-        updates.characteristics = character.characteristics.map(c => 
+        updates.characteristics = character.characteristics.map(c =>
           c.abbrev === char.abbrev ? { ...c, advances: newAdvances, total: newTotal, bonus: Math.floor(newTotal / 10) + c.unnatural } : c
         );
       }
@@ -136,8 +193,8 @@ export default function AdvancementTab({ character, update }: Props) {
         else if (purchase.advance_level.includes('+20')) updated.plus_20 = false;
         else if (purchase.advance_level.includes('+10')) updated.plus_10 = false;
         else if (purchase.advance_level.includes('+0')) updated.trained = false;
-        
-        const baseStat = previewCharacter.characteristics.find(c => c.abbrev === skill.characteristic)?.total || 0;
+
+        const baseStat = character.characteristics.find(c => c.abbrev === skill.characteristic)?.total || 0;
         let bonus = -20;
         if (updated.plus_30) bonus = 30;
         else if (updated.plus_20) bonus = 20;
@@ -159,9 +216,9 @@ export default function AdvancementTab({ character, update }: Props) {
         return true;
       });
     } else if (purchase.category === 'Power') {
-      updates.powers = (previewCharacter.powers || []).filter(p => p.name !== purchase.name);
+      updates.powers = (character.powers || []).filter(p => p.name !== purchase.name);
     } else if (purchase.category === 'Psy Rating') {
-      updates.psy_rating = Math.max(0, (previewCharacter.psy_rating || 0) - 1);
+      updates.psy_rating = Math.max(0, (character.psy_rating || 0) - 1);
     }
 
     await update(updates);
@@ -178,16 +235,13 @@ export default function AdvancementTab({ character, update }: Props) {
     const matches = countMatchingAptitudes(aptitudes, slots);
     const cost = CHAR_XP_COSTS[matches][tier.index];
 
-    const updatedChars = previewCharacter.characteristics.map(c => {
-      if (c.abbrev !== abbrev) return c;
-      const newAdvances = c.advances + 5;
-      const newTotal = c.base + c.modifier + c.talent + newAdvances - c.temp_damage - c.perm_damage;
-      return { ...c, advances: newAdvances, total: newTotal, bonus: Math.floor(newTotal / 10) + c.unnatural };
-    });
-
     setConfirmPurchase({
-      type: 'Characteristic', name: CHAR_FULL_NAMES[abbrev] || abbrev, level: tier.label, cost,
-      updates: { characteristics: updatedChars }
+      category: 'Characteristic',
+      abbrev,
+      name: CHAR_FULL_NAMES[abbrev] || abbrev,
+      tierIndex: tierIdx,
+      level: tier.label,
+      cost,
     });
   };
 
@@ -196,7 +250,7 @@ export default function AdvancementTab({ character, update }: Props) {
   const hasTranscendPotential = (previewCharacter.talents || []).some(t =>
     t.name.toLowerCase().includes('transcend the potential')
   );
-  const maxBasePR = basePotential + (hasTranscendPotential ? 1 : 0);
+  const maxBasePR = getMaxBasePsyRating(previewCharacter);
   const getPsyRatingCost = (targetPR: number): number => {
     const band1 = Math.floor(basePotential / 3);
     const band2 = Math.floor((2 * basePotential) / 3);
@@ -212,20 +266,35 @@ export default function AdvancementTab({ character, update }: Props) {
     const cost = getPsyRatingCost(nextPR);
 
     setConfirmPurchase({
-      type: 'Psy Rating', name: 'Psy Rating', level: `PR ${nextPR}`, cost,
-      updates: { psy_rating: nextPR }
+      category: 'Psy Rating',
+      targetPR: nextPR,
+      name: 'Psy Rating',
+      level: `PR ${nextPR}`,
+      cost,
     });
   };
 
   // --- Skill purchase ---
   const buySkillAdvance = (skillName: string) => {
     let skill = previewCharacter.skills.find(s => s.name === skillName);
-    let isNew = false;
     if (!skill) {
       const base = BASE_SKILLS.find(b => b.name === skillName);
       if (!base) return;
-      skill = { ...base, id: -Math.random(), trained: false, plus_10: false, plus_20: false, plus_30: false, talent: 0, total: 0, advances: 0, modifier: 0, is_custom: 0, aptitude_1: null, aptitude_2: null };
-      isNew = true;
+      skill = {
+        ...base,
+        id: -1,
+        trained: false,
+        plus_10: false,
+        plus_20: false,
+        plus_30: false,
+        talent: 0,
+        total: 0,
+        advances: 0,
+        modifier: 0,
+        is_custom: 0,
+        aptitude_1: null,
+        aptitude_2: null,
+      };
     }
     const tierIdx = getSkillAdvanceTierIndex(skill);
     if (tierIdx >= 4) return;
@@ -234,47 +303,40 @@ export default function AdvancementTab({ character, update }: Props) {
     const matches = slots ? countMatchingAptitudes(aptitudes, slots) : 0;
     const cost = SKILL_XP_COSTS[matches][tier.index];
 
-    let updatedSkills = isNew ? [...previewCharacter.skills, skill] : [...previewCharacter.skills];
-
-    updatedSkills = updatedSkills.map(s => {
-      if (s.name !== skillName) return s;
-      const updated = { ...s };
-      if (tier.key === 'trained') updated.trained = true;
-      if (tier.key === 'plus_10') { updated.trained = true; updated.plus_10 = true; }
-      if (tier.key === 'plus_20') { updated.trained = true; updated.plus_10 = true; updated.plus_20 = true; }
-      if (tier.key === 'plus_30') { updated.trained = true; updated.plus_10 = true; updated.plus_20 = true; updated.plus_30 = true; }
-      const baseStat = previewCharacter.characteristics.find(c => c.abbrev === s.characteristic)?.total || 0;
-      let bonus = -20;
-      if (updated.plus_30) bonus = 30;
-      else if (updated.plus_20) bonus = 20;
-      else if (updated.plus_10) bonus = 10;
-      else if (updated.trained) bonus = 0;
-      updated.total = Math.max(0, baseStat + updated.talent + bonus);
-      return updated;
-    });
-
     setConfirmPurchase({
-      type: 'Skill', name: skillName, level: tier.label, cost,
-      updates: { skills: updatedSkills }
+      category: 'Skill',
+      skillName,
+      characteristic: skill.characteristic,
+      skillCategory: skill.category || 'General',
+      tierIndex: tierIdx,
+      tierKey: tier.key as SkillTierKey,
+      name: skillName,
+      level: tier.label,
+      cost,
     });
   };
 
   // --- Talent purchase ---
   const buyTalent = (template: TalentTemplate, spec: string) => {
-    const slots = [template.aptitude1 ? template.aptitude1.split(' or ').map(s => s.trim()) : [], template.aptitude2 ? template.aptitude2.split(' or ').map(s => s.trim()) : []].filter(s => s.length > 0);
+    const slots = [
+      template.aptitude1 ? template.aptitude1.split(' or ').map(s => s.trim()) : [],
+      template.aptitude2 ? template.aptitude2.split(' or ').map(s => s.trim()) : [],
+    ].filter(s => s.length > 0);
     const matches = countMatchingAptitudes(aptitudes, slots);
     const tierIdx = Math.max(0, Math.min(template.tier - 1, 2));
     const cost = TALENT_XP_COSTS[matches][tierIdx];
     const displayName = spec ? `${template.name} (${spec})` : template.name;
 
-    const newTalent: Talent = {
-      id: Date.now(), name: template.name, specialisation: spec || null,
-      tier: template.tier as 1 | 2 | 3, description: template.description, prerequisites: template.prerequisites
-    };
-
     setConfirmPurchase({
-      type: 'Talent', name: displayName, level: `Tier ${template.tier}`, cost,
-      updates: { talents: [...(previewCharacter.talents || []), newTalent] }
+      category: 'Talent',
+      talentName: template.name,
+      specialisation: spec || null,
+      tier: template.tier as 1 | 2 | 3,
+      description: template.description,
+      prerequisites: template.prerequisites,
+      name: displayName,
+      level: `Tier ${template.tier}`,
+      cost,
     });
   };
 
@@ -284,159 +346,23 @@ export default function AdvancementTab({ character, update }: Props) {
   );
 
   const removeTalent = async (talentId: number) => {
+    if (cart.length > 0) {
+      window.alert('Please checkout or clear your Pending Advances cart before removing a saved talent.');
+      return;
+    }
     const talent = (character.talents || []).find(t => t.id === talentId);
     if (!talent) return;
     const displayName = talent.specialisation ? `${talent.name} (${talent.specialisation})` : talent.name;
-    // Remove talent and its XP purchase
     const updatedTalents = (character.talents || []).filter(t => t.id !== talentId);
     const updatedPurchases = savedPurchases.filter(p => !(p.category === 'Talent' && p.name === displayName));
     await update({ talents: updatedTalents, xp_purchases: updatedPurchases });
   };
 
-  // --- Prerequisite checking (uses previewCharacter so cart items count) ---
-  const charNames: Record<string, string> = {
-    'weapon skill': 'WS', 'ballistic skill': 'BS', 'strength': 'S', 'toughness': 'T',
-    'agility': 'AG', 'intelligence': 'INT', 'perception': 'PER', 'willpower': 'WP', 'fellowship': 'FEL'
-  };
-  const CHAR_NAME_PATTERN = /^(Weapon Skill|Ballistic Skill|Strength|Toughness|Agility|Intelligence|Perception|Willpower|Fellowship)$/i;
-  const RANKED_SKILL_RE = /^(.+?)\s*\+(\d+)$/;
-
-  const hasTalent = (name: string): boolean => {
-    return (previewCharacter.talents || []).some(t => {
-      const display = t.specialisation ? `${t.name} (${t.specialisation})` : t.name;
-      return display.toLowerCase() === name.toLowerCase() || t.name.toLowerCase() === name.toLowerCase();
-    });
-  };
-
-  const hasSkill = (name: string, rank?: number): boolean => {
-    const skill = previewCharacter.skills.find(s => s.name.toLowerCase() === name.toLowerCase());
-    if (!skill) return false;
-    if (!rank || rank === 0) return skill.trained;
-    if (rank === 10) return skill.plus_10;
-    if (rank === 20) return skill.plus_20;
-    if (rank === 30) return skill.plus_30;
-    return skill.trained;
-  };
-
-  // Known talent/skill names that contain commas — must be protected before comma-splitting
-  const COMMA_NAMES = ['Look Out, Sir!', 'Hip Shooting, Dual Shot'];
-
-  const meetsPrerequisites = (prereqStr: string | undefined | null): { meets: boolean; reason?: string } => {
-    if (!prereqStr || prereqStr === '-' || prereqStr.trim() === '') return { meets: true };
-
-    // Protect known names that contain commas with placeholders
-    let safeStr = prereqStr;
-    const placeholders: Record<string, string> = {};
-    COMMA_NAMES.forEach((name, idx) => {
-      const ph = `__COMMA_NAME_${idx}__`;
-      if (safeStr.includes(name)) {
-        safeStr = safeStr.split(name).join(ph);
-        placeholders[ph] = name;
-      }
-    });
-
-    // Split on commas to get individual requirements, respecting parentheses
-    const parts: string[] = [];
-    let depth = 0, current = '';
-    for (const ch of safeStr) {
-      if (ch === '(') depth++;
-      if (ch === ')') depth--;
-      if (ch === ',' && depth === 0) { parts.push(current.trim()); current = ''; }
-      else current += ch;
-    }
-    if (current.trim()) parts.push(current.trim());
-
-    // Restore placeholders
-    const restoreParts = parts.map(p => {
-      let restored = p;
-      for (const [ph, name] of Object.entries(placeholders)) {
-        restored = restored.split(ph).join(name);
-      }
-      return restored;
-    });
-
-    for (const part of restoreParts) {
-      if (!part || part.toLowerCase().includes('gm discretion') || part.toLowerCase().includes('elite advance')) continue;
-
-      // "or" alternatives within a single requirement, but only split at top-level (not inside parens)
-      const alternatives = splitOrRespectingParens(part);
-      const anyMet = alternatives.some(alt => meetsOneRequirement(alt));
-      if (!anyMet) {
-        return { meets: false, reason: `Requires ${part}` };
-      }
-    }
-    return { meets: true };
-  };
-
-  // Split on top-level " or " only (not inside parentheses)
-  const splitOrRespectingParens = (str: string): string[] => {
-    const results: string[] = [];
-    let depth = 0, current = '';
-    for (let i = 0; i < str.length; i++) {
-      const ch = str[i];
-      if (ch === '(') depth++;
-      if (ch === ')') depth--;
-      // Match " or " at depth 0 (case-insensitive)
-      if (depth === 0 && i + 4 <= str.length) {
-        const slice = str.substring(i, i + 4);
-        if (slice.match(/^ or /i) || (i + 3 === str.length && str.substring(i, i + 3).match(/^ or$/i))) {
-          if (slice.match(/^ or /i)) {
-            results.push(current.trim());
-            current = '';
-            i += 3; // skip past " or "
-            continue;
-          }
-        }
-      }
-      current += ch;
-    }
-    if (current.trim()) results.push(current.trim());
-    return results.filter(Boolean);
-  };
-
-  const meetsOneRequirement = (req: string): boolean => {
-    if (!req) return true;
-    // Psy Rating N+
-    const prMatch = req.match(/Psy Rating\s*(\d+)/i);
-    if (prMatch) return (previewCharacter.psy_rating || 0) >= parseInt(prMatch[1]);
-    // Psyker
-    if (req.trim().toLowerCase() === 'psyker') return (previewCharacter.psy_rating || 0) > 0;
-    // Insanity / Corruption points
-    const ipMatch = req.match(/(\d+)\s*Insanity/i);
-    if (ipMatch) return (previewCharacter.insanity_points || 0) >= parseInt(ipMatch[1]);
-    const cpMatch = req.match(/(\d+)\s*Corruption/i);
-    if (cpMatch) return (previewCharacter.corruption || 0) >= parseInt(cpMatch[1]);
-    // Characteristic requirement: "Strength 40"
-    const charMatch = req.match(/^(Weapon Skill|Ballistic Skill|Strength|Toughness|Agility|Intelligence|Perception|Willpower|Fellowship)\s+(\d+)$/i);
-    if (charMatch) {
-      const abbrev = charNames[charMatch[1].toLowerCase()];
-      if (!abbrev) return true;
-      const stat = previewCharacter.characteristics.find(c => c.abbrev === abbrev);
-      return stat ? stat.total >= parseInt(charMatch[2]) : false;
-    }
-    // Ranked skill: "Trade (Armourer) +10"
-    const rankedMatch = req.match(RANKED_SKILL_RE);
-    if (rankedMatch) {
-      const skillName = rankedMatch[1].trim();
-      const rank = parseInt(rankedMatch[2]);
-      // Check if this is a characteristic name (skip if so)
-      if (!CHAR_NAME_PATTERN.test(skillName)) return hasSkill(skillName, rank);
-    }
-    // Skill with parenthetical like "Common Lore (any one)" or "Forbidden Lore (Daemonology)"
-    if (req.match(/\(any/i)) return true; // "any one" is always fine
-    // Check as a talent first (most prerequisite names are talents)
-    if (hasTalent(req)) return true;
-    // Check as a skill (unranked)
-    if (hasSkill(req)) return true;
-    // If it looks like a proper noun / unknown, treat as met (avoid false negatives for edge cases)
-    return true;
-  };
-
   const basePR = previewCharacter.psy_rating || 0;
   const knownTrees = new Set(
     (previewCharacter.powers || [])
-      .map(p => powerTemplates.find(t => t.name.toLowerCase() === p.name.toLowerCase())?.technique)
-      .filter(t => t && t !== '-')
+      .map(p => p.technique || powerTemplates.find(t => t.name.toLowerCase() === p.name.toLowerCase())?.technique)
+      .filter((t): t is string => Boolean(t && t !== '-'))
   );
   const canLearnNewTree = knownTrees.size < basePR;
 
@@ -446,8 +372,10 @@ export default function AdvancementTab({ character, update }: Props) {
     if (!canLearnNewTree && t.technique && t.technique !== '-' && !knownTrees.has(t.technique)) return false;
     return true;
   }).map(t => {
-    const check = meetsPrerequisites(t.prerequisite);
-    return { ...t, disabled: !check.meets, reason: check.reason };
+    const check = meetsPrerequisites(previewCharacter, t.prerequisite, prereqCatalog);
+    const baseCheck = cart.length > 0 ? meetsPrerequisites(character, t.prerequisite, prereqCatalog) : check;
+    const viaCart = check.meets && !baseCheck.meets;
+    return { ...t, disabled: !check.meets, reason: check.reason, viaCart };
   });
 
   const handleLearnPower = (templateName: string) => {
@@ -456,10 +384,15 @@ export default function AdvancementTab({ character, update }: Props) {
     if (!tmpl) return;
 
     const cost = tmpl.xp_cost || 0;
-
     setConfirmPurchase({
-      type: 'Power', name: tmpl.name, level: 'Learned', cost,
-      updates: { powers: [...(previewCharacter.powers || []), { id: Date.now() + Math.random(), name: tmpl.name, discipline: tmpl.discipline, technique: tmpl.technique }] }
+      category: 'Power',
+      powerName: tmpl.name,
+      discipline: tmpl.discipline,
+      technique: tmpl.technique,
+      prerequisites: tmpl.prerequisite || null,
+      name: tmpl.name,
+      level: 'Learned',
+      cost,
     });
   };
 
@@ -489,49 +422,111 @@ export default function AdvancementTab({ character, update }: Props) {
         ))}
       </div>
 
-      
+      {/* Prerequisite Cascade Removal Advisory Banner */}
+      {advisory && (
+        <div style={{
+          marginBottom: 'var(--space-md)',
+          padding: '10px 12px',
+          background: 'rgba(245, 158, 11, 0.12)',
+          border: '1px solid var(--color-warning, #f59e0b)',
+          borderRadius: 'var(--radius-md)',
+          fontSize: '0.8rem',
+          color: 'var(--text-primary)',
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+            <div>
+              <div style={{ fontWeight: 700, color: 'var(--color-warning, #f59e0b)', marginBottom: 4 }}>
+                ⚠ Removed Dependent Advance{advisory.dependents.length === 1 ? '' : 's'} From Cart
+              </div>
+              <div style={{ color: 'var(--text-secondary)', marginBottom: 4 }}>
+                Removing <strong>{advisory.removedSource}</strong> caused the following pending advance{advisory.dependents.length === 1 ? '' : 's'} to no longer meet requirements:
+              </div>
+              <ul style={{ margin: '4px 0 0 16px', padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                {advisory.dependents.map((d, i) => (
+                  <li key={i}>
+                    <strong>{d.name}</strong> <span style={{ color: 'var(--text-secondary)' }}>({d.level})</span> — {d.reason}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => setAdvisory(null)}
+              style={{ padding: '1px 7px', fontSize: '0.72rem', flexShrink: 0 }}
+              title="Dismiss advisory"
+            >✕</button>
+          </div>
+        </div>
+      )}
+
       {/* Shopping Cart */}
       {cart.length > 0 && (
         <div style={{ marginBottom: 'var(--space-md)', padding: 'var(--space-sm)', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-md)', border: '2px solid var(--theme-color, #8b5cf6)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-sm)' }}>
-            <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--theme-color, #8b5cf6)' }}>Pending Advances</div>
+            <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--theme-color, #8b5cf6)' }}>Pending Advances ({cart.length})</div>
             <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-primary)' }}>Cart Total: {cartXpUsed} xp</div>
           </div>
-          
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', marginBottom: 'var(--space-sm)' }}>
             {cart.map((item) => (
-              <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem', padding: '4px 8px', background: 'rgba(0,0,0,0.2)', borderRadius: '4px', color: 'var(--text-primary)' }}>
-                <span>
+              <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontSize: '0.8rem', padding: '4px 8px', background: 'rgba(0,0,0,0.2)', borderRadius: '4px', color: 'var(--text-primary)' }}>
+                <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ color: 'var(--text-muted)', marginRight: '6px' }}>[{item.category}]</span>
                   <strong>{item.name}</strong> <span style={{ color: 'var(--text-secondary)' }}>{item.level}</span>
-                  {item.isFree && <span style={{ color: 'var(--color-success, #22c55e)', marginLeft: '6px' }}>(Free)</span>}
+                  {item.isFree && <span style={{ color: 'var(--color-success, #22c55e)', marginLeft: '6px' }}>(Free{item.freeReason ? `: ${item.freeReason}` : ''})</span>}
                 </span>
-                <span style={{ color: 'var(--text-primary)' }}>{item.isFree ? 0 : item.cost} xp</span>
+                <span style={{ color: 'var(--text-primary)', flexShrink: 0 }}>{item.isFree ? 0 : item.cost} xp</span>
+                <button
+                  type="button"
+                  className="btn btn--danger"
+                  style={{ padding: '1px 6px', fontSize: '0.68rem', lineHeight: 1.2, flexShrink: 0 }}
+                  onClick={() => handleRemoveCartItem(item)}
+                  title={`Remove ${item.name} from cart`}
+                >✕</button>
               </div>
             ))}
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div style={{ display: 'flex', gap: '8px' }}>
-              <button className="btn btn--danger" style={{ padding: '4px 12px', fontSize: '0.8rem' }} onClick={() => setCart(cart.slice(0, -1))}>Undo Last</button>
-              <button className="btn" style={{ padding: '4px 12px', fontSize: '0.8rem' }} onClick={() => setCart([])}>Clear Cart</button>
+              <button
+                type="button"
+                className="btn btn--danger"
+                style={{ padding: '4px 12px', fontSize: '0.8rem' }}
+                disabled={checkingOut}
+                onClick={() => {
+                  const last = cart[cart.length - 1];
+                  if (last) handleRemoveCartItem(last);
+                }}
+              >Undo Last</button>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '4px 12px', fontSize: '0.8rem' }}
+                disabled={checkingOut}
+                onClick={() => { setCart([]); setAdvisory(null); }}
+              >Clear Cart</button>
             </div>
-            <button className="btn btn--primary" style={{ padding: '6px 16px', fontWeight: 600 }} onClick={async () => {
-              if (cart.length === 0) return;
-              const newPurchases = cart.map(item => ({
-                id: item.id,
-                category: item.category as any,
-                name: item.name,
-                advance_level: item.isFree ? `${item.level} (Free${item.freeReason ? `: ${item.freeReason}` : ''})` : item.level,
-                xp_cost: item.isFree ? 0 : item.cost
-              }));
-              await update({
-                ...previewCharacter,
-                xp_purchases: [...(character.xp_purchases || []), ...newPurchases]
-              });
-              setCart([]);
-            }} disabled={xpRemaining < 0}>
-              Checkout
+            <button
+              type="button"
+              className="btn btn--primary"
+              style={{ padding: '6px 16px', fontWeight: 600 }}
+              disabled={checkingOut || xpRemaining < 0}
+              onClick={async () => {
+                if (cart.length === 0 || checkingOut) return;
+                setCheckingOut(true);
+                try {
+                  const payload = buildCheckoutPayload(character, cart);
+                  await update(payload);
+                  setCart([]);
+                  setAdvisory(null);
+                } finally {
+                  setCheckingOut(false);
+                }
+              }}
+            >
+              {checkingOut ? 'Saving…' : 'Checkout'}
             </button>
           </div>
         </div>
@@ -565,18 +560,25 @@ export default function AdvancementTab({ character, update }: Props) {
           const slots = CHARACTERISTIC_APTITUDES[char.abbrev];
           const matches = slots ? countMatchingAptitudes(aptitudes, slots) : 0;
           const cost = nextTier ? CHAR_XP_COSTS[matches][nextTier.index] : 0;
+          const unaffordable = cost > xpRemaining;
           return (
             <div key={char.abbrev} className="skill-row" style={{ justifyContent: 'space-between' }}>
               <span className="skill-row__name" style={{ minWidth: '100px' }}>
                 {CHAR_FULL_NAMES[char.abbrev] || char.abbrev}
-                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px' }}>+{char.advances}</span>
+                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px' }}>
+                  {char.total} (+{char.advances})
+                </span>
               </span>
               {maxed ? (
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Maxed</span>
               ) : (
-                <button className="btn" style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '2px 8px', fontSize: '0.75rem', opacity: unaffordable ? 0.55 : 1 }}
                   onClick={() => buyCharAdvance(char.abbrev)}
-                  disabled={cost > xpRemaining}>
+                  title={unaffordable ? 'Insufficient XP (click to mark as Free Advance)' : undefined}
+                >
                   {nextTier!.label} — {cost} xp
                 </button>
               )}
@@ -591,6 +593,7 @@ export default function AdvancementTab({ character, update }: Props) {
         const nextPR = currentPR + 1;
         const atMaxPR = currentPR >= maxBasePR;
         const nextCost = getPsyRatingCost(nextPR);
+        const unaffordable = nextCost > xpRemaining;
         return (
           <div style={{ marginBottom: 'var(--space-sm)' }}>
             <div className="skill-category" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -619,9 +622,13 @@ export default function AdvancementTab({ character, update }: Props) {
               {atMaxPR ? (
                 <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Max PR</span>
               ) : (
-                <button className="btn" style={{ padding: '2px 8px', fontSize: '0.75rem' }}
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '2px 8px', fontSize: '0.75rem', opacity: unaffordable ? 0.55 : 1 }}
                   onClick={buyPsyRating}
-                  disabled={nextCost > xpRemaining}>
+                  title={unaffordable ? 'Insufficient XP (click to mark as Free Advance)' : undefined}
+                >
                   PR {nextPR} — {nextCost} xp
                 </button>
               )}
@@ -636,7 +643,6 @@ export default function AdvancementTab({ character, update }: Props) {
           <span>{expandedSections.skills ? '▼' : '▶'} Skill Advances</span>
         </div>
         {expandedSections.skills && (() => {
-          // Merge base skills with character's existing skills to show Untrained ones
           const mergedSkills = [...previewCharacter.skills];
           for (const base of BASE_SKILLS) {
             if (!mergedSkills.find(s => s.name === base.name)) {
@@ -659,80 +665,102 @@ export default function AdvancementTab({ character, update }: Props) {
               });
             }
           }
-          // Sort alphabetically
           mergedSkills.sort((a, b) => a.name.localeCompare(b.name));
 
           return (
             <>
               {mergedSkills.map(skill => {
                 const tierIdx = getSkillAdvanceTierIndex(skill);
-          const maxed = tierIdx >= 4;
-          const nextTier = maxed ? null : SKILL_ADVANCE_TIERS[tierIdx];
-          const slots = getSkillAptitudes(skill.name);
-          const matches = slots ? countMatchingAptitudes(aptitudes, slots) : 0;
-          const cost = nextTier ? SKILL_XP_COSTS[matches][nextTier.index] : 0;
-          const currentLabel = tierIdx === 0 ? 'Untrained' : SKILL_ADVANCE_TIERS[tierIdx - 1]?.label || 'Known';
-          return (
-            <div key={skill.name} className="skill-row" style={{ justifyContent: 'space-between' }}>
-              <span className="skill-row__name" style={{ minWidth: '100px' }}>
-                {skill.name}
-                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px' }}>{currentLabel}</span>
-              </span>
-              {maxed ? (
-                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Maxed</span>
-              ) : (
-                <button className="btn" style={{ padding: '2px 8px', fontSize: '0.75rem' }}
-                  onClick={() => buySkillAdvance(skill.name)}
-                  disabled={cost > xpRemaining}>
-                  {nextTier!.label} — {cost} xp
-                </button>
-              )}
-            </div>
+                const maxed = tierIdx >= 4;
+                const nextTier = maxed ? null : SKILL_ADVANCE_TIERS[tierIdx];
+                const slots = getSkillAptitudes(skill.name);
+                const matches = slots ? countMatchingAptitudes(aptitudes, slots) : 0;
+                const cost = nextTier ? SKILL_XP_COSTS[matches][nextTier.index] : 0;
+                const currentLabel = tierIdx === 0 ? 'Untrained' : SKILL_ADVANCE_TIERS[tierIdx - 1]?.label || 'Known';
+                const unaffordable = cost > xpRemaining;
+                return (
+                  <div key={skill.name} className="skill-row" style={{ justifyContent: 'space-between' }}>
+                    <span className="skill-row__name" style={{ minWidth: '100px' }}>
+                      {skill.name}
+                      <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px' }}>{currentLabel}</span>
+                    </span>
+                    {maxed ? (
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Maxed</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '2px 8px', fontSize: '0.75rem', opacity: unaffordable ? 0.55 : 1 }}
+                        onClick={() => buySkillAdvance(skill.name)}
+                        title={unaffordable ? 'Insufficient XP (click to mark as Free Advance)' : undefined}
+                      >
+                        {nextTier!.label} — {cost} xp
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              <div style={{ marginTop: 'var(--space-md)', padding: 'var(--space-sm)', background: 'var(--bg-secondary)', borderRadius: '4px' }}>
+                <div style={{ fontSize: '0.8rem', marginBottom: '8px' }}>Add Specialist Skill</div>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <select id="custom-skill-select" className="input" style={{ width: '160px' }}>
+                    <option value="Common Lore">Common Lore ()</option>
+                    <option value="Scholastic Lore">Scholastic Lore ()</option>
+                    <option value="Forbidden Lore">Forbidden Lore ()</option>
+                    <option value="Linguistics">Linguistics ()</option>
+                    <option value="Trade">Trade ()</option>
+                    <option value="Navigate">Navigate ()</option>
+                    <option value="Operate">Operate ()</option>
+                  </select>
+                  <input id="custom-skill-spec" className="input" placeholder="e.g. War, Tech, Voidfarer, Surface..." style={{ flex: 1 }} />
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    onClick={() => {
+                      const sel = document.getElementById('custom-skill-select') as HTMLSelectElement;
+                      const input = document.getElementById('custom-skill-spec') as HTMLInputElement;
+                      if (sel && input && input.value.trim()) {
+                        const spec = input.value.trim();
+                        const newName = `${sel.value} (${spec})`;
+                        if (!character.skills.find(s => s.name.toLowerCase() === newName.toLowerCase())) {
+                          const charAbbrev = sel.value === 'Operate' && !/voidship/i.test(spec) ? 'AG' : 'INT';
+                          const baseStat = character.characteristics.find(c => c.abbrev === charAbbrev)?.total || 0;
+                          const catMap: Record<string, string> = {
+                            'Common Lore': 'Common Lore',
+                            'Scholastic Lore': 'Scholastic Lore',
+                            'Forbidden Lore': 'Forbidden Lore',
+                            Linguistics: 'Language',
+                            Trade: 'Trade',
+                            Navigate: 'General',
+                            Operate: 'General',
+                          };
+                          const newSkill = {
+                            id: -Math.random(),
+                            name: newName,
+                            characteristic: charAbbrev,
+                            category: catMap[sel.value] || 'General',
+                            advances: 0,
+                            modifier: 0,
+                            is_custom: 1,
+                            aptitude_1: null,
+                            aptitude_2: null,
+                            talent: 0,
+                            trained: false,
+                            plus_10: false,
+                            plus_20: false,
+                            plus_30: false,
+                            total: Math.max(0, baseStat - 20)
+                          };
+                          update({ skills: [...character.skills, newSkill] });
+                        }
+                        input.value = '';
+                      }
+                    }}
+                  >Add</button>
+                </div>
+              </div>
+            </>
           );
-        })}
-        <div style={{ marginTop: 'var(--space-md)', padding: 'var(--space-sm)', background: 'var(--bg-secondary)', borderRadius: '4px' }}>
-          <div style={{ fontSize: '0.8rem', marginBottom: '8px' }}>Add Skill</div>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <select id="custom-skill-select" className="input" style={{ width: '160px' }}>
-              <option value="Common Lore">Common Lore ()</option>
-              <option value="Scholastic Lore">Scholastic Lore ()</option>
-              <option value="Forbidden Lore">Forbidden Lore ()</option>
-              <option value="Linguistics">Linguistics ()</option>
-              <option value="Trade">Trade ()</option>
-            </select>
-            <input id="custom-skill-spec" className="input" placeholder="e.g. War, Tech, Voidfarer..." style={{ flex: 1 }} />
-            <button className="btn btn--primary" onClick={() => {
-              const sel = document.getElementById('custom-skill-select') as HTMLSelectElement;
-              const input = document.getElementById('custom-skill-spec') as HTMLInputElement;
-              if (sel && input && input.value.trim()) {
-                const newName = `${sel.value} (${input.value.trim()})`;
-                if (!character.skills.find(s => s.name.toLowerCase() === newName.toLowerCase())) {
-                  const newSkill = {
-                    id: -Math.random(),
-                    name: newName,
-                    characteristic: 'INT', // These base skills default to INT
-                    category: sel.value === 'Trade' ? 'General' : (sel.value === 'Linguistics' ? 'Language' : 'Investigation'),
-                    advances: 0,
-                    modifier: 0,
-                    is_custom: 1,
-                    aptitude_1: null,
-                    aptitude_2: null,
-                    talent: 0,
-                    trained: false,
-                    plus_10: false,
-                    plus_20: false,
-                    plus_30: false,
-                    total: 0
-                  };
-                  update({ ...character, skills: [...character.skills, newSkill] });
-                }
-                input.value = '';
-              }
-            }}>Add</button>
-          </div>
-        </div>
-        </>
-        );
         })()}
       </div>
 
@@ -746,17 +774,17 @@ export default function AdvancementTab({ character, update }: Props) {
             {(previewCharacter.talents || []).map(talent => {
               const isPending = !(character.talents || []).some(t => t.id === talent.id);
               return (
-              <div key={talent.id} className="skill-row" style={{ justifyContent: 'space-between' }}>
-                <span className="skill-row__name" style={{ flex: 1 }}>
-                  {talent.name}{talent.specialisation ? ` (${talent.specialisation})` : ''}
-                  <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px' }}>T{talent.tier}</span>
-                </span>
-                {isPending ? (
-                  <span style={{ fontSize: '0.75rem', color: 'var(--theme-color)' }}>Pending</span>
-                ) : (
-                  <button className="btn btn--danger" style={{ padding: '2px 8px', fontSize: '0.7rem' }} onClick={() => removeTalent(talent.id)}>✕</button>
-                )}
-              </div>
+                <div key={talent.id} className="skill-row" style={{ justifyContent: 'space-between' }}>
+                  <span className="skill-row__name" style={{ flex: 1 }}>
+                    {talent.name}{talent.specialisation ? ` (${talent.specialisation})` : ''}
+                    <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px' }}>T{talent.tier}</span>
+                  </span>
+                  {isPending ? (
+                    <span style={{ fontSize: '0.75rem', color: 'var(--theme-color)' }}>Pending</span>
+                  ) : (
+                    <button className="btn btn--danger" style={{ padding: '2px 8px', fontSize: '0.7rem' }} onClick={() => removeTalent(talent.id)}>✕</button>
+                  )}
+                </div>
               );
             })}
             <button className="btn" style={{ width: '100%', marginTop: 'var(--space-xs)', borderStyle: 'dashed' }}
@@ -788,7 +816,7 @@ export default function AdvancementTab({ character, update }: Props) {
                 </div>
               );
             })}
-            
+
             <div style={{ marginTop: 'var(--space-sm)' }}>
               <select className="input" defaultValue="" onChange={(e) => {
                 handleLearnPower(e.target.value);
@@ -799,7 +827,7 @@ export default function AdvancementTab({ character, update }: Props) {
                   const cost = t.xp_cost || 0;
                   return (
                     <option key={t.name} value={t.name} disabled={t.disabled}>
-                      {t.name} ({t.discipline}{t.technique && t.technique !== '-' ? ` - ${t.technique}` : ''}) {t.disabled ? `[${t.reason}]` : `- ${cost} xp`}
+                      {t.name} ({t.discipline}{t.technique && t.technique !== '-' ? ` - ${t.technique}` : ''}) {t.disabled ? `[${t.reason}]` : `- ${cost} xp${t.viaCart ? ' ✓ via Cart' : ''}`}
                     </option>
                   );
                 })}
@@ -871,17 +899,28 @@ export default function AdvancementTab({ character, update }: Props) {
             onChange={e => setTalentSearch(e.target.value)} autoFocus style={{ marginBottom: 'var(--space-sm)' }} />
           <div style={{ maxHeight: '50vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '2px' }}>
             {filteredTemplates.slice(0, 50).map((t, i) => {
-              const slots = [t.aptitude1 ? t.aptitude1.split(' or ').map(s => s.trim()) : [], t.aptitude2 ? t.aptitude2.split(' or ').map(s => s.trim()) : []].filter(s => s.length > 0);
+              const slots = [
+                t.aptitude1 ? t.aptitude1.split(' or ').map(s => s.trim()) : [],
+                t.aptitude2 ? t.aptitude2.split(' or ').map(s => s.trim()) : [],
+              ].filter(s => s.length > 0);
               const matches = countMatchingAptitudes(aptitudes, slots);
               const cost = TALENT_XP_COSTS[matches][Math.max(0, Math.min(t.tier - 1, 2))];
-              const prereqCheck = meetsPrerequisites(t.prerequisites);
+              const prereqCheck = meetsPrerequisites(previewCharacter, t.prerequisites, prereqCatalog);
+              const baseCheck = cart.length > 0 ? meetsPrerequisites(character, t.prerequisites, prereqCatalog) : prereqCheck;
+              const viaCart = prereqCheck.meets && !baseCheck.meets;
+              const alreadyOwned =
+                t.specialisations.length === 0 &&
+                !STACKABLE_TALENT_RE.test(t.name) &&
+                (previewCharacter.talents || []).some(owned => owned.name.toLowerCase() === t.name.toLowerCase());
               return (
-                <button key={`${t.name}-${i}`} className="skill-row" style={{ cursor: 'pointer', textAlign: 'left', border: 'none', background: 'none', width: '100%', color: 'var(--text-primary)', opacity: prereqCheck.meets ? 1 : 0.5 }}
+                <button key={`${t.name}-${i}`} className="skill-row" style={{ cursor: 'pointer', textAlign: 'left', border: 'none', background: 'none', width: '100%', color: 'var(--text-primary)', opacity: (prereqCheck.meets && !alreadyOwned) ? 1 : 0.5 }}
                   onClick={() => { setSelectedTemplate(t); setSelectedSpec(''); }}>
                   <span style={{ flex: 1 }}>
                     <strong>{t.name}</strong>
                     <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px' }}>T{t.tier} — {cost} xp</span>
-                    {!prereqCheck.meets && <span style={{ color: 'var(--color-danger, #ef4444)', fontSize: '0.7rem', marginLeft: '6px' }}>✖ {prereqCheck.reason}</span>}
+                    {alreadyOwned && <span style={{ color: 'var(--text-muted)', fontSize: '0.7rem', marginLeft: '6px' }}>✓ Owned</span>}
+                    {!alreadyOwned && viaCart && <span style={{ color: 'var(--color-success, #22c55e)', fontSize: '0.7rem', marginLeft: '6px' }}>✔ via Cart</span>}
+                    {!alreadyOwned && !prereqCheck.meets && <span style={{ color: 'var(--color-danger, #ef4444)', fontSize: '0.7rem', marginLeft: '6px' }}>✖ {prereqCheck.reason}</span>}
                   </span>
                 </button>
               );
@@ -892,42 +931,58 @@ export default function AdvancementTab({ character, update }: Props) {
 
       {/* Talent Detail / Confirm Modal */}
       {addingTalent && selectedTemplate && (() => {
-        const prereqCheck = meetsPrerequisites(selectedTemplate.prerequisites);
+        const prereqCheck = meetsPrerequisites(previewCharacter, selectedTemplate.prerequisites, prereqCatalog);
+        const baseCheck = cart.length > 0 ? meetsPrerequisites(character, selectedTemplate.prerequisites, prereqCatalog) : prereqCheck;
+        const viaCart = prereqCheck.meets && !baseCheck.meets;
+        const alreadyOwned =
+          !STACKABLE_TALENT_RE.test(selectedTemplate.name) &&
+          (previewCharacter.talents || []).some(owned => {
+            if (selectedTemplate.specialisations.length > 0) {
+              return selectedSpec && owned.name.toLowerCase() === selectedTemplate.name.toLowerCase() && (owned.specialisation || '').toLowerCase() === selectedSpec.toLowerCase();
+            }
+            return owned.name.toLowerCase() === selectedTemplate.name.toLowerCase();
+          });
         return (
-        <EditModal title={selectedTemplate.name} onClose={() => setSelectedTemplate(null)}>
-          <div className="stat-edit-form">
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)' }}>
-              <strong>Tier {selectedTemplate.tier}</strong> · {selectedTemplate.aptitude1} / {selectedTemplate.aptitude2}
+          <EditModal title={selectedTemplate.name} onClose={() => setSelectedTemplate(null)}>
+            <div className="stat-edit-form">
+              <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)' }}>
+                <strong>Tier {selectedTemplate.tier}</strong> · {selectedTemplate.aptitude1} / {selectedTemplate.aptitude2}
+              </div>
+              {selectedTemplate.prerequisites && (
+                <div style={{ fontSize: '0.8rem', color: prereqCheck.meets ? 'var(--color-success, #22c55e)' : 'var(--color-danger, #ef4444)', marginBottom: 'var(--space-xs)' }}>
+                  <strong>Prerequisites:</strong> {selectedTemplate.prerequisites}{' '}
+                  {prereqCheck.meets ? (viaCart ? '✔ (met via Cart)' : '✔') : `✖ ${prereqCheck.reason || 'Not met'}`}
+                </div>
+              )}
+              {alreadyOwned && (
+                <div style={{ fontSize: '0.8rem', color: 'var(--color-warning, #f59e0b)', marginBottom: 'var(--space-xs)' }}>
+                  ✓ You already have this talent{selectedSpec ? ` (${selectedSpec})` : ''}.
+                </div>
+              )}
+              {selectedTemplate.description && (
+                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)', maxHeight: '200px', overflowY: 'auto' }}>
+                  {selectedTemplate.description}
+                </div>
+              )}
+              {selectedTemplate.specialisations.length > 0 && (
+                <label className="stat-edit-form__label">
+                  Specialisation
+                  <select className="input" value={selectedSpec} onChange={e => setSelectedSpec(e.target.value)}>
+                    <option value="">— Select —</option>
+                    {selectedTemplate.specialisations.map(s => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </label>
+              )}
             </div>
-            {selectedTemplate.prerequisites && (
-              <div style={{ fontSize: '0.8rem', color: prereqCheck.meets ? 'var(--color-success, #22c55e)' : 'var(--color-danger, #ef4444)', marginBottom: 'var(--space-xs)' }}>
-                <strong>Prerequisites:</strong> {selectedTemplate.prerequisites} {prereqCheck.meets ? '✔' : `✖ ${prereqCheck.reason || 'Not met'}`}
-              </div>
-            )}
-            {selectedTemplate.description && (
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)', maxHeight: '200px', overflowY: 'auto' }}>
-                {selectedTemplate.description}
-              </div>
-            )}
-            {selectedTemplate.specialisations.length > 0 && (
-              <label className="stat-edit-form__label">
-                Specialisation
-                <select className="input" value={selectedSpec} onChange={e => setSelectedSpec(e.target.value)}>
-                  <option value="">— Select —</option>
-                  {selectedTemplate.specialisations.map(s => <option key={s} value={s}>{s}</option>)}
-                </select>
-              </label>
-            )}
-          </div>
-          <div className="modal-sheet__actions" style={{ marginTop: 'var(--space-md)' }}>
-            <button className="btn" onClick={() => setSelectedTemplate(null)}>Back</button>
-            <button className="btn btn--primary"
-              disabled={(selectedTemplate.specialisations.length > 0 && !selectedSpec) || !prereqCheck.meets}
-              onClick={() => buyTalent(selectedTemplate, selectedSpec)}>
-              Purchase
-            </button>
-          </div>
-        </EditModal>
+            <div className="modal-sheet__actions" style={{ marginTop: 'var(--space-md)' }}>
+              <button className="btn" onClick={() => setSelectedTemplate(null)}>Back</button>
+              <button className="btn btn--primary"
+                disabled={(selectedTemplate.specialisations.length > 0 && !selectedSpec) || !prereqCheck.meets || alreadyOwned}
+                onClick={() => buyTalent(selectedTemplate, selectedSpec)}>
+                Purchase
+              </button>
+            </div>
+          </EditModal>
         );
       })()}
 
@@ -935,16 +990,18 @@ export default function AdvancementTab({ character, update }: Props) {
       {confirmPurchase && (
         <EditModal title="Confirm Purchase" onClose={() => { setConfirmPurchase(null); setIsFree(false); setFreeReason(''); }}>
           <div style={{ textAlign: 'center', padding: 'var(--space-md) 0' }}>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{confirmPurchase.type}</div>
+            <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{confirmPurchase.category}</div>
             <div style={{ fontSize: '1.2rem', fontWeight: 700, margin: 'var(--space-xs) 0' }}>{confirmPurchase.name}</div>
             <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>{confirmPurchase.level}</div>
             <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--theme-color, #8b5cf6)', margin: 'var(--space-sm) 0' }}>
               {isFree ? '0 XP' : `${confirmPurchase.cost} XP`}
             </div>
             {!isFree && confirmPurchase.cost > xpRemaining && (
-              <div style={{ fontSize: '0.8rem', color: 'var(--color-danger, #ef4444)' }}>⚠ Not enough XP remaining!</div>
+              <div style={{ fontSize: '0.8rem', color: 'var(--color-danger, #ef4444)' }}>
+                ⚠ Not enough XP remaining ({xpRemaining} xp available). Check "Mark as Free Advance" if GM-granted.
+              </div>
             )}
-            
+
             <div style={{ marginTop: 'var(--space-md)', textAlign: 'left', background: 'var(--bg-secondary)', padding: 'var(--space-sm)', borderRadius: 'var(--radius-md)' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginBottom: isFree ? '8px' : '0' }}>
                 <input type="checkbox" checked={isFree} onChange={e => setIsFree(e.target.checked)} />
@@ -957,24 +1014,26 @@ export default function AdvancementTab({ character, update }: Props) {
           </div>
           <div className="modal-sheet__actions">
             <button className="btn" onClick={() => { setConfirmPurchase(null); setIsFree(false); setFreeReason(''); }}>Cancel</button>
-            <button className="btn btn--primary" onClick={() => { 
-              setCart(prev => [...prev, {
-                id: Date.now() + Math.random(),
-                category: confirmPurchase.type,
-                name: confirmPurchase.name,
-                level: confirmPurchase.level,
-                cost: confirmPurchase.cost,
-                isFree,
-                freeReason,
-                updates: confirmPurchase.updates
-              }]);
-              setAddingTalent(false);
-              setSelectedTemplate(null);
-              setTalentSearch('');
-              setConfirmPurchase(null); 
-              setIsFree(false); 
-              setFreeReason(''); 
-            }}>
+            <button
+              className="btn btn--primary"
+              disabled={!isFree && confirmPurchase.cost > xpRemaining}
+              onClick={() => {
+                const nextItem: CartItem = {
+                  ...confirmPurchase,
+                  id: Date.now() + Math.random(),
+                  isFree,
+                  freeReason: freeReason.trim(),
+                } as CartItem;
+                setCart(prev => [...prev, nextItem]);
+                setAdvisory(null);
+                setAddingTalent(false);
+                setSelectedTemplate(null);
+                setTalentSearch('');
+                setConfirmPurchase(null);
+                setIsFree(false);
+                setFreeReason('');
+              }}
+            >
               Add to Cart
             </button>
           </div>

@@ -48,6 +48,7 @@ export const SKILL_APTITUDES: Record<string, string[][]> = {
   'Operate (Surface)':     [['Agility'], ['Fieldcraft', 'Tech']],
   'Operate (Aeronautica)': [['Agility'], ['Tech']],
   'Operate (Voidship)':    [['Intelligence'], ['Tech']],
+  'Operate':               [['Agility'], ['Tech']],
   'Parry':                 [['Weapon Skill'], ['Defence']],
   'Psyniscience':          [['Perception'], ['Psyker']],
   'Scholastic Lore':       [['Intelligence'], ['Knowledge']],

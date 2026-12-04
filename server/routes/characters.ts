@@ -378,162 +378,168 @@ router.put('/:id', (req: Request, res: Response) => {
     }
   }
 
-  if (updates.length > 0) {
-    updates.push(`updated_at = datetime('now')`);
-    values.push(charId);
-    db.prepare(`UPDATE characters SET ${updates.join(', ')} WHERE id = ?`).run(...values);
-  }
-
-  // Update characteristics if provided
-  if (characteristics && Array.isArray(characteristics)) {
-    const upsertChar = db.prepare(`
-      INSERT INTO characteristics (character_id, abbrev, base, modifier, talent, advances, total, unnatural, bonus, temp_damage, perm_damage)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(character_id, abbrev) DO UPDATE SET
-        base=excluded.base, modifier=excluded.modifier, talent=excluded.talent, advances=excluded.advances,
-        total=excluded.total, unnatural=excluded.unnatural, bonus=excluded.bonus,
-        temp_damage=excluded.temp_damage, perm_damage=excluded.perm_damage
-    `);
-    for (const c of characteristics) {
-      upsertChar.run(charId, c.abbrev, c.base || 0, c.modifier || 0, c.talent || 0, c.advances || 0, c.total || 0, c.unnatural || 0, c.bonus || 0, c.temp_damage || 0, c.perm_damage || 0);
+  const saveTransaction = db.transaction(() => {
+    if (updates.length > 0) {
+      updates.push(`updated_at = datetime('now')`);
+      values.push(charId);
+      db.prepare(`UPDATE characters SET ${updates.join(', ')} WHERE id = ?`).run(...values);
     }
-  }
 
-  // Update skills if provided (replace all)
-  if (skills && Array.isArray(skills)) {
-    db.prepare(`DELETE FROM skills WHERE character_id = ?`).run(charId);
-    const insertSkill = db.prepare(`
-      INSERT INTO skills (character_id, name, characteristic, category, talent, trained, plus_10, plus_20, plus_30, total)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const s of skills) {
-      insertSkill.run(charId, s.name, s.characteristic, s.category || 'General', s.talent || 0,
-        s.trained ? 1 : 0, s.plus_10 ? 1 : 0, s.plus_20 ? 1 : 0, s.plus_30 ? 1 : 0, s.total || 0);
-    }
-  }
-
-  // Whenever characteristics are updated (Stats tab or Advancement checkout), recalculate stored
-  // skill totals from the new characteristic values. Manual overrides from SkillList send only
-  // `{ skills }` without `characteristics`, so they remain untouched.
-  if (characteristics && Array.isArray(characteristics)) {
-    const charTotals = new Map<string, number>();
-    for (const c of characteristics) {
-      if (c.abbrev) {
-        charTotals.set(String(c.abbrev).toUpperCase(), Number(c.total) || 0);
+    // Update characteristics if provided
+    if (characteristics && Array.isArray(characteristics)) {
+      const upsertChar = db.prepare(`
+        INSERT INTO characteristics (character_id, abbrev, base, modifier, talent, advances, total, unnatural, bonus, temp_damage, perm_damage)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(character_id, abbrev) DO UPDATE SET
+          base=excluded.base, modifier=excluded.modifier, talent=excluded.talent, advances=excluded.advances,
+          total=excluded.total, unnatural=excluded.unnatural, bonus=excluded.bonus,
+          temp_damage=excluded.temp_damage, perm_damage=excluded.perm_damage
+      `);
+      for (const c of characteristics) {
+        upsertChar.run(charId, c.abbrev, c.base || 0, c.modifier || 0, c.talent || 0, c.advances || 0, c.total || 0, c.unnatural || 0, c.bonus || 0, c.temp_damage || 0, c.perm_damage || 0);
       }
     }
-    const existingSkills = db.prepare(
-      `SELECT id, characteristic, talent, trained, plus_10, plus_20, plus_30 FROM skills WHERE character_id = ?`
-    ).all(charId) as { id: number; characteristic: string; talent: number; trained: number; plus_10: number; plus_20: number; plus_30: number }[];
-    const updateSkillTotal = db.prepare(`UPDATE skills SET total = ? WHERE id = ?`);
-    for (const s of existingSkills) {
-      const key = String(s.characteristic || '').toUpperCase();
-      if (!charTotals.has(key)) continue;
-      const baseStat = charTotals.get(key)!;
-      const advBonus = s.plus_30 ? 30 : s.plus_20 ? 20 : s.plus_10 ? 10 : s.trained ? 0 : -20;
-      const newTotal = Math.max(0, baseStat + (s.talent || 0) + advBonus);
-      updateSkillTotal.run(newTotal, s.id);
-    }
-  }
 
-  // Update weapons if provided (replace all)
-  if (weapons && Array.isArray(weapons)) {
-    // current_ammo is owned by the live session (Discord bot). Preserve the server's value for
-    // weapons that still exist so a browser holding stale data can't roll back spent rounds.
-    const priorAmmo = new Map<string, number | null>();
-    for (const row of db.prepare(`SELECT name, alias, current_ammo FROM weapons WHERE character_id = ?`).all(charId) as any[]) {
-      priorAmmo.set(`${String(row.name).toLowerCase()}|${String(row.alias || '').toLowerCase()}`, row.current_ammo);
+    // Update skills if provided (replace all)
+    if (skills && Array.isArray(skills)) {
+      db.prepare(`DELETE FROM skills WHERE character_id = ?`).run(charId);
+      const insertSkill = db.prepare(`
+        INSERT INTO skills (character_id, name, characteristic, category, talent, trained, plus_10, plus_20, plus_30, total)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const s of skills) {
+        insertSkill.run(charId, s.name, s.characteristic, s.category || 'General', s.talent || 0,
+          s.trained ? 1 : 0, s.plus_10 ? 1 : 0, s.plus_20 ? 1 : 0, s.plus_30 ? 1 : 0, s.total || 0);
+      }
     }
-    db.prepare(`DELETE FROM weapons WHERE character_id = ?`).run(charId);
-    const insertWeapon = db.prepare(`
-      INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, current_ammo, qualities, weight, mods, ammo, image_url, is_equipped, quality)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const w of weapons) {
-      const mag = w.magazine ?? null;
-      const ammoKey = `${String(w.name).toLowerCase()}|${String(w.alias || '').toLowerCase()}`;
-      const prior = priorAmmo.has(ammoKey) ? priorAmmo.get(ammoKey) : undefined;
-      // Preserve live current_ammo (do NOT clamp down to base magazine because Expanded Magazine / Backpack Ammo Supply multiply capacity)
-      let curAmmo: number | null = prior !== undefined && prior !== null
-        ? prior
-        : (w.current_ammo !== undefined && w.current_ammo !== null ? Number(w.current_ammo) : mag);
-      if (curAmmo !== null && curAmmo < 0) curAmmo = 0;
-      insertWeapon.run(charId, w.name, w.alias || null, w.display_name || w.name,
-        w.category, w.family || null, w.weapon_class || null, w.range || null,
-        w.rof || null, w.damage || null, w.type || null, w.pen || null,
-        mag, curAmmo, w.qualities ? JSON.stringify(w.qualities) : null,
-        w.weight || null,
-        Array.isArray(w.mods) ? JSON.stringify(w.mods) : (w.mods ? JSON.stringify(w.mods) : '[]'),
-        Array.isArray(w.ammo) ? JSON.stringify(w.ammo) : '[]',
-        w.image_url || null, w.is_equipped ? 1 : 0, w.quality || 'Common');
-    }
-  }
 
-  // Update powers if provided (replace all)
-  if (powers && Array.isArray(powers)) {
-    db.prepare(`DELETE FROM powers WHERE character_id = ?`).run(charId);
-    const insertPower = db.prepare(`
-      INSERT INTO powers (character_id, name, discipline, technique)
-      VALUES (?, ?, ?, ?)
-    `);
-    for (const p of powers) {
-      insertPower.run(charId, p.name, p.discipline || null, p.technique || null);
+    // Whenever characteristics are updated (Stats tab or Advancement checkout), recalculate stored
+    // skill totals from the new characteristic values. Manual overrides from SkillList send only
+    // `{ skills }` without `characteristics`, so they remain untouched.
+    if (characteristics && Array.isArray(characteristics)) {
+      const charTotals = new Map<string, number>();
+      for (const c of characteristics) {
+        if (c.abbrev) {
+          charTotals.set(String(c.abbrev).toUpperCase(), Number(c.total) || 0);
+        }
+      }
+      const existingSkills = db.prepare(
+        `SELECT id, characteristic, talent, trained, plus_10, plus_20, plus_30 FROM skills WHERE character_id = ?`
+      ).all(charId) as { id: number; characteristic: string; talent: number; trained: number; plus_10: number; plus_20: number; plus_30: number }[];
+      const updateSkillTotal = db.prepare(`UPDATE skills SET total = ? WHERE id = ?`);
+      for (const s of existingSkills) {
+        const key = String(s.characteristic || '').toUpperCase();
+        if (!charTotals.has(key)) continue;
+        const baseStat = charTotals.get(key)!;
+        const advBonus = s.plus_30 ? 30 : s.plus_20 ? 20 : s.plus_10 ? 10 : s.trained ? 0 : -20;
+        const newTotal = Math.max(0, baseStat + (s.talent || 0) + advBonus);
+        updateSkillTotal.run(newTotal, s.id);
+      }
     }
-  }
 
-  // Update armor if provided
-  if (armor && Array.isArray(armor)) {
-    db.prepare(`DELETE FROM character_armor WHERE character_id = ?`).run(charId);
-    const insertArmor = db.prepare(`
-      INSERT INTO character_armor (character_id, location, name, ap, mods, quality)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `);
-    for (const a of armor) {
-      insertArmor.run(charId, a.location, a.name, a.ap || 0, Array.isArray(a.mods) ? JSON.stringify(a.mods) : (typeof a.mods === 'string' ? a.mods : '[]'), a.quality || 'Common');
+    // Update weapons if provided (replace all)
+    if (weapons && Array.isArray(weapons)) {
+      // current_ammo is owned by the live session (Discord bot). Preserve the server's value for
+      // weapons that still exist so a browser holding stale data can't roll back spent rounds.
+      const priorAmmo = new Map<string, number | null>();
+      for (const row of db.prepare(`SELECT name, alias, current_ammo FROM weapons WHERE character_id = ?`).all(charId) as any[]) {
+        priorAmmo.set(`${String(row.name).toLowerCase()}|${String(row.alias || '').toLowerCase()}`, row.current_ammo);
+      }
+      db.prepare(`DELETE FROM weapons WHERE character_id = ?`).run(charId);
+      const insertWeapon = db.prepare(`
+        INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, current_ammo, qualities, weight, mods, ammo, image_url, is_equipped, quality)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const w of weapons) {
+        const mag = w.magazine ?? null;
+        const ammoKey = `${String(w.name).toLowerCase()}|${String(w.alias || '').toLowerCase()}`;
+        const prior = priorAmmo.has(ammoKey) ? priorAmmo.get(ammoKey) : undefined;
+        // Preserve live current_ammo (do NOT clamp down to base magazine because Expanded Magazine / Backpack Ammo Supply multiply capacity)
+        let curAmmo: number | null = prior !== undefined && prior !== null
+          ? prior
+          : (w.current_ammo !== undefined && w.current_ammo !== null ? Number(w.current_ammo) : mag);
+        if (curAmmo !== null && curAmmo < 0) curAmmo = 0;
+        const qualitiesStr = typeof w.qualities === 'string'
+          ? w.qualities
+          : (w.qualities ? JSON.stringify(w.qualities) : null);
+        insertWeapon.run(charId, w.name, w.alias || null, w.display_name || w.name,
+          w.category, w.family || null, w.weapon_class || null, w.range || null,
+          w.rof || null, w.damage || null, w.type || null, w.pen || null,
+          mag, curAmmo, qualitiesStr,
+          w.weight || null,
+          Array.isArray(w.mods) ? JSON.stringify(w.mods) : (typeof w.mods === 'string' ? w.mods : '[]'),
+          Array.isArray(w.ammo) ? JSON.stringify(w.ammo) : (typeof w.ammo === 'string' ? w.ammo : '[]'),
+          w.image_url || null, w.is_equipped ? 1 : 0, w.quality || 'Common');
+      }
     }
-  }
 
-  // Update inventory if provided (replace all)
-  if (inventory && Array.isArray(inventory)) {
-    db.prepare(`DELETE FROM inventory_items WHERE character_id = ?`).run(charId);
-    const insertItem = db.prepare(`
-      INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality, effects, used_with)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const item of inventory) {
-      insertItem.run(
-        charId, item.name, item.description || null, item.quantity || 1,
-        item.weight || null, item.category || 'Gear', item.quality || 'Common',
-        item.effects ? JSON.stringify(item.effects) : null,
-        item.usedWith || item.used_with || null
-      );
+    // Update powers if provided (replace all)
+    if (powers && Array.isArray(powers)) {
+      db.prepare(`DELETE FROM powers WHERE character_id = ?`).run(charId);
+      const insertPower = db.prepare(`
+        INSERT INTO powers (character_id, name, discipline, technique)
+        VALUES (?, ?, ?, ?)
+      `);
+      for (const p of powers) {
+        insertPower.run(charId, p.name, p.discipline || null, p.technique || null);
+      }
     }
-  }
 
-  // Update talents if provided (replace all)
-  if (talents && Array.isArray(talents)) {
-    db.prepare(`DELETE FROM talents WHERE character_id = ?`).run(charId);
-    const insertTalent = db.prepare(`
-      INSERT INTO talents (character_id, name, specialisation, tier, description, prerequisites, source)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `);
-    for (const t of talents) {
-      insertTalent.run(charId, t.name, t.specialisation || null, t.tier || 1, t.description || null, t.prerequisites || null, t.source || null);
+    // Update armor if provided
+    if (armor && Array.isArray(armor)) {
+      db.prepare(`DELETE FROM character_armor WHERE character_id = ?`).run(charId);
+      const insertArmor = db.prepare(`
+        INSERT INTO character_armor (character_id, location, name, ap, mods, quality)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `);
+      for (const a of armor) {
+        insertArmor.run(charId, a.location, a.name, a.ap || 0, Array.isArray(a.mods) ? JSON.stringify(a.mods) : (typeof a.mods === 'string' ? a.mods : '[]'), a.quality || 'Common');
+      }
     }
-  }
 
-  // Update xp_purchases if provided (replace all)
-  if (xp_purchases && Array.isArray(xp_purchases)) {
-    db.prepare(`DELETE FROM xp_purchases WHERE character_id = ?`).run(charId);
-    const insertXp = db.prepare(`
-      INSERT INTO xp_purchases (character_id, category, name, advance_level, xp_cost)
-      VALUES (?, ?, ?, ?, ?)
-    `);
-    for (const xp of xp_purchases) {
-      insertXp.run(charId, xp.category, xp.name, xp.advance_level, xp.xp_cost || 0);
+    // Update inventory if provided (replace all)
+    if (inventory && Array.isArray(inventory)) {
+      db.prepare(`DELETE FROM inventory_items WHERE character_id = ?`).run(charId);
+      const insertItem = db.prepare(`
+        INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality, effects, used_with)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const item of inventory) {
+        insertItem.run(
+          charId, item.name, item.description || null, item.quantity || 1,
+          item.weight || null, item.category || 'Gear', item.quality || 'Common',
+          typeof item.effects === 'string' ? item.effects : (item.effects ? JSON.stringify(item.effects) : null),
+          item.usedWith || item.used_with || null
+        );
+      }
     }
-  }
 
+    // Update talents if provided (replace all)
+    if (talents && Array.isArray(talents)) {
+      db.prepare(`DELETE FROM talents WHERE character_id = ?`).run(charId);
+      const insertTalent = db.prepare(`
+        INSERT INTO talents (character_id, name, specialisation, tier, description, prerequisites, source)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (const t of talents) {
+        insertTalent.run(charId, t.name, t.specialisation || null, t.tier || 1, t.description || null, t.prerequisites || null, t.source || null);
+      }
+    }
+
+    // Update xp_purchases if provided (replace all)
+    if (xp_purchases && Array.isArray(xp_purchases)) {
+      db.prepare(`DELETE FROM xp_purchases WHERE character_id = ?`).run(charId);
+      const insertXp = db.prepare(`
+        INSERT INTO xp_purchases (character_id, category, name, advance_level, xp_cost)
+        VALUES (?, ?, ?, ?, ?)
+      `);
+      for (const xp of xp_purchases) {
+        insertXp.run(charId, xp.category, xp.name, xp.advance_level, xp.xp_cost || 0);
+      }
+    }
+  });
+
+  saveTransaction();
   res.json({ ok: true });
 });
 
