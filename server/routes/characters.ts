@@ -3,6 +3,14 @@ import db from '../db.js';
 import { authMiddleware, isGmOrAdmin } from '../middleware/auth.js';
 import { importFromGoogleSheet } from '../import.js';
 import { normalizeCharacterTraits } from '../traitUtils.js';
+import {
+  decodeAndValidateImageDataUrl,
+  deletePortraitFiles,
+  MAX_FULL_BYTES,
+  MAX_THUMB_BYTES,
+  savePortraitPair,
+  validateExternalPortraitUrl,
+} from '../portraitStorage.js';
 
 const router = Router();
 
@@ -329,9 +337,11 @@ router.put('/:id', (req: Request, res: Response) => {
   const charId = parseInt(req.params.id as string);
 
   // Verify ownership (or GM/Admin privilege)
-  const existing = canAccessAll
-    ? db.prepare(`SELECT id FROM characters WHERE id = ?`).get(charId)
-    : db.prepare(`SELECT id FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, userId);
+  const existing = (canAccessAll
+    ? db.prepare(`SELECT id, portrait_url FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id, portrait_url FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, userId)) as
+    | { id: number; portrait_url: string | null }
+    | undefined;
   if (!existing) {
     res.status(404).json({ error: 'Character not found' });
     return;
@@ -540,7 +550,95 @@ router.put('/:id', (req: Request, res: Response) => {
   });
 
   saveTransaction();
+
+  // If portrait_url changed away from a previously uploaded local file, clean up the replaced files
+  if (portrait_url !== undefined && existing.portrait_url && existing.portrait_url !== portrait_url) {
+    deletePortraitFiles(existing.portrait_url);
+  }
+
   res.json({ ok: true });
+});
+
+// POST /api/characters/:id/portrait — Upload compressed portrait pair (full + 256x256 thumb) or set external URL
+router.post('/:id/portrait', (req: Request, res: Response) => {
+  const userId = req.user!.discord_id;
+  const canEditAll = isGmOrAdmin(req.user!.role);
+  const charId = parseInt(req.params.id as string, 10);
+  if (Number.isNaN(charId)) {
+    res.status(400).json({ error: 'Invalid character id' });
+    return;
+  }
+
+  const existing = (canEditAll
+    ? db.prepare(`SELECT id, portrait_url FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id, portrait_url FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, userId)) as
+    | { id: number; portrait_url: string | null }
+    | undefined;
+
+  if (!existing) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const { fullDataUrl, thumbDataUrl, externalUrl } = req.body as {
+    fullDataUrl?: unknown;
+    thumbDataUrl?: unknown;
+    externalUrl?: unknown;
+  };
+
+  try {
+    let nextPortraitUrl: string;
+    if (fullDataUrl !== undefined || thumbDataUrl !== undefined) {
+      const full = decodeAndValidateImageDataUrl(fullDataUrl, MAX_FULL_BYTES, 'Full portrait');
+      const thumb = decodeAndValidateImageDataUrl(thumbDataUrl, MAX_THUMB_BYTES, 'Thumbnail');
+      nextPortraitUrl = savePortraitPair(charId, full.buffer, full.ext, thumb.buffer, thumb.ext);
+    } else if (externalUrl !== undefined) {
+      nextPortraitUrl = validateExternalPortraitUrl(externalUrl);
+    } else {
+      res.status(400).json({ error: 'Provide either an uploaded portrait or an image URL.' });
+      return;
+    }
+
+    db.prepare(`UPDATE characters SET portrait_url = ?, updated_at = datetime('now') WHERE id = ?`)
+      .run(nextPortraitUrl, charId);
+
+    // Delete replaced local portrait files (if different from the newly written hash)
+    if (existing.portrait_url && existing.portrait_url !== nextPortraitUrl) {
+      deletePortraitFiles(existing.portrait_url);
+    }
+
+    res.json({ ok: true, portrait_url: nextPortraitUrl });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Failed to save portrait' });
+  }
+});
+
+// DELETE /api/characters/:id/portrait — Remove character portrait and delete local files
+router.delete('/:id/portrait', (req: Request, res: Response) => {
+  const userId = req.user!.discord_id;
+  const canEditAll = isGmOrAdmin(req.user!.role);
+  const charId = parseInt(req.params.id as string, 10);
+  if (Number.isNaN(charId)) {
+    res.status(400).json({ error: 'Invalid character id' });
+    return;
+  }
+
+  const existing = (canEditAll
+    ? db.prepare(`SELECT id, portrait_url FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id, portrait_url FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, userId)) as
+    | { id: number; portrait_url: string | null }
+    | undefined;
+
+  if (!existing) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  db.prepare(`UPDATE characters SET portrait_url = NULL, updated_at = datetime('now') WHERE id = ?`).run(charId);
+  if (existing.portrait_url) {
+    deletePortraitFiles(existing.portrait_url);
+  }
+  res.json({ ok: true, portrait_url: null });
 });
 
 // PATCH /api/characters/:id/weapons/:weaponId/ammo — Live-synced ammo adjustment / reload from Web Sheet
@@ -583,12 +681,21 @@ router.delete('/:id', (req: Request, res: Response) => {
   const isAdmin = req.user!.role === 'admin';
   const charId = req.params.id as string;
 
+  const existing = (isAdmin
+    ? db.prepare(`SELECT portrait_url FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT portrait_url FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, userId)) as
+    | { portrait_url: string | null }
+    | undefined;
+
   const result = isAdmin
     ? db.prepare(`DELETE FROM characters WHERE id = ?`).run(charId)
     : db.prepare(`DELETE FROM characters WHERE id = ? AND discord_user_id = ?`).run(charId, userId);
   if (result.changes === 0) {
     res.status(404).json({ error: 'Character not found' });
     return;
+  }
+  if (existing?.portrait_url) {
+    deletePortraitFiles(existing.portrait_url);
   }
   res.json({ ok: true });
 });

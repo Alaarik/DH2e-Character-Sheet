@@ -1,4 +1,5 @@
 import { useCharacterList } from '../hooks/useCharacter';
+import { getPortraitThumbUrl } from '../utils/portraitUtils';
 
 interface Props {
   onSelect: (characterId: number, characterName: string) => void;
@@ -37,9 +38,10 @@ export default function CharacterJournalPicker({ onSelect, onClose }: Props) {
               >
                 {char.portrait_url && (
                   <img
-                    src={char.portrait_url}
+                    src={getPortraitThumbUrl(char.portrait_url) || char.portrait_url}
                     alt=""
                     className="journal-picker__item-portrait"
+                    loading="lazy"
                   />
                 )}
                 <span className="journal-picker__item-name">{char.name}</span>

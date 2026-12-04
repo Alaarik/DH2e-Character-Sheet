@@ -29,6 +29,7 @@ if (process.env.NODE_ENV === 'production' && process.env.DEV_MODE === 'true') {
 
 import './db.js'; // Initialize database on startup
 import { syncEnvAdminsToDb } from './middleware/auth.js';
+import { PORTRAITS_DIR } from './portraitStorage.js';
 
 syncEnvAdminsToDb();
 
@@ -41,7 +42,7 @@ const PORT = parseInt(process.env.PORT || process.env.SERVER_PORT || '3001');
 
 // Middleware
 app.use(cors({ origin: true, credentials: true }));
-app.use(express.json());
+app.use(express.json({ limit: '1.5mb' }));
 app.use(cookieParser());
 
 // Routes
@@ -56,6 +57,21 @@ app.use('/api/gear', gearRoutes);
 app.use('/api/bot', botRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/rolls', rollRoutes);
+
+// Static uploaded portraits — content-hashed filenames, immutable 1-year cache, strict content-type headers
+app.use('/uploads/portraits', express.static(PORTRAITS_DIR, {
+  maxAge: '365d',
+  immutable: true,
+  index: false,
+  fallthrough: true,
+  setHeaders: (res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'");
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+  },
+}), (_req, res) => {
+  res.status(404).end();
+});
 
 // Health check
 app.get('/api/health', (_req, res) => {

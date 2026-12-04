@@ -13,6 +13,9 @@ import InventoryTab from '../components/InventoryTab';
 import AdvancementTab from '../components/AdvancementTab';
 import FeaturesTab from '../components/FeaturesTab';
 import SendRollModal, { PendingRoll } from '../components/SendRollModal';
+import PortraitModal from '../components/PortraitModal';
+import PortraitLightbox from '../components/PortraitLightbox';
+import { getPortraitThumbUrl } from '../utils/portraitUtils';
 import { computeInitiativeSummary, computeFatigueSummary } from '../data/derivedStats';
 
 
@@ -70,6 +73,8 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
   const [editingInsanity, setEditingInsanity] = useState(false);
   const [insanityState, setInsanityState] = useState<{ base: number, tests: number[] }>({ base: 0, tests: [] });
   const [pendingRoll, setPendingRoll] = useState<PendingRoll | null>(null);
+  const [showPortraitModal, setShowPortraitModal] = useState(false);
+  const [showPortraitLightbox, setShowPortraitLightbox] = useState(false);
 
   // Fetch weapon templates
   // Removed fetchWeaponTemplates because weapons are now added via Gear tab
@@ -336,16 +341,61 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
 
         {/* Character Header */}
         <div className="char-header">
-          {character.portrait_url ? (
-            <img src={character.portrait_url} alt={character.name} className="char-header__portrait" />
-          ) : (
-            <div className="char-header__portrait" style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              background: 'var(--bg-tertiary)', fontSize: '2rem'
-            }}>
-              ☩
-            </div>
-          )}
+          <div style={{ position: 'relative', flexShrink: 0 }}>
+            {character.portrait_url ? (
+              <img
+                src={getPortraitThumbUrl(character.portrait_url) || character.portrait_url}
+                alt={character.name}
+                className="char-header__portrait"
+                style={{ cursor: 'pointer' }}
+                title="Click to view full character art"
+                onClick={() => setShowPortraitLightbox(true)}
+              />
+            ) : (
+              <button
+                type="button"
+                className="char-header__portrait"
+                onClick={() => setShowPortraitModal(true)}
+                title="Upload character art"
+                style={{
+                  display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                  background: 'var(--bg-tertiary)', fontSize: '1.6rem', cursor: 'pointer', padding: 0,
+                  color: 'var(--text-secondary)', gap: 2,
+                }}
+              >
+                <span>☩</span>
+                <span style={{ fontSize: '0.58rem', textTransform: 'uppercase', letterSpacing: '0.06em', opacity: 0.85 }}>Add Art</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowPortraitModal(true);
+              }}
+              title={character.portrait_url ? 'Change character art' : 'Upload character art'}
+              aria-label={character.portrait_url ? 'Change character art' : 'Upload character art'}
+              style={{
+                position: 'absolute',
+                right: -4,
+                bottom: -4,
+                width: 26,
+                height: 26,
+                borderRadius: '50%',
+                border: '1px solid var(--border-color)',
+                background: 'var(--bg-secondary)',
+                color: 'var(--text-primary)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '0.75rem',
+                cursor: 'pointer',
+                boxShadow: '0 2px 8px rgba(0,0,0,0.45)',
+              }}
+            >
+              📷
+            </button>
+          </div>
           <div>
             <h1 className="char-header__name">{character.name}</h1>
             <div className="char-header__badges">
@@ -1642,6 +1692,28 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
           onClose={() => setPendingRoll(null)}
           onRollSuccess={() => reload()}
           toast={toast}
+        />
+      )}
+
+      {/* Portrait Upload / Cropper Modal */}
+      {showPortraitModal && (
+        <PortraitModal
+          characterId={character.id}
+          characterName={character.name}
+          currentPortraitUrl={character.portrait_url}
+          onSaved={() => reload()}
+          onClose={() => setShowPortraitModal(false)}
+          toast={toast}
+        />
+      )}
+
+      {/* Full Character Art Lightbox */}
+      {showPortraitLightbox && character.portrait_url && (
+        <PortraitLightbox
+          characterName={character.name}
+          portraitUrl={character.portrait_url}
+          onEdit={() => setShowPortraitModal(true)}
+          onClose={() => setShowPortraitLightbox(false)}
         />
       )}
     </>

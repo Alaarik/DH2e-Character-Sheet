@@ -4,6 +4,7 @@ import { CharacterSummary, useCharacterList } from '../hooks/useCharacter';
 import EditModal from '../components/EditModal';
 import ChargenWizard from '../components/ChargenWizard';
 import TabBar from '../components/TabBar';
+import { getPortraitThumbUrl } from '../utils/portraitUtils';
 
 interface ToastAPI {
   success: (msg: string) => void;
@@ -383,7 +384,12 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
             >
               <div className="char-card__glow" />
               {char.portrait_url && (
-                <img src={char.portrait_url} alt={char.name} className="char-card__portrait" />
+                <img
+                  src={getPortraitThumbUrl(char.portrait_url) || char.portrait_url}
+                  alt={char.name}
+                  className="char-card__portrait"
+                  loading="lazy"
+                />
               )}
               <div className="char-card__name">{char.name}</div>
               {gmMode && (

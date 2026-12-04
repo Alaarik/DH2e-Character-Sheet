@@ -1,6 +1,7 @@
 node_modules/
 dist/
 data/*.db
+data/*.db-*
+data/uploads/
 .env
 oci_retry.sh
-data/*.db-*
