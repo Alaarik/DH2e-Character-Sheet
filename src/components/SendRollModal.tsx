@@ -12,6 +12,7 @@ export interface PendingRoll {
   weaponName?: string;
   weaponCategory?: 'Melee' | 'Ranged';
   weaponClass?: string;
+  weaponRof?: string;
   isSpray?: boolean;
   damageFormula?: string;
   loadedAmmoOptions?: { label: string; value: string; active: boolean }[];
@@ -166,10 +167,18 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
   const effectiveChannelId = overrideChannelId || defaultChannelId || '';
   const multipleGuilds = new Set(channels.map(c => c.guildId)).size > 1;
   const isSprayAttack = roll.type === 'attack' && Boolean(roll.isSpray);
+  const sprayActionList = (() => {
+    const list: string[] = [];
+    const rofParts = (roll.weaponRof || '').split('/').map(s => s.trim());
+    if (rofParts[1] && /^\d+$/.test(rofParts[1]) && parseInt(rofParts[1], 10) > 0) list.push('Semi-Auto');
+    if (rofParts[2] && /^\d+$/.test(rofParts[2]) && parseInt(rofParts[2], 10) > 0) list.push('Full Auto');
+    if ((roll.weaponClass || '').toLowerCase() === 'heavy') list.push(...SPRAY_ACTIONS);
+    return list;
+  })();
   const actionList = roll.weaponCategory === 'Melee'
     ? MELEE_ACTIONS
     : isSprayAttack
-      ? ((roll.weaponClass || '').toLowerCase() === 'heavy' ? SPRAY_ACTIONS : [])
+      ? sprayActionList
       : RANGED_ACTIONS;
 
   const formatChannelLabel = (ch: DiscordChannel) =>

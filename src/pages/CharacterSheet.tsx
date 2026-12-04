@@ -674,6 +674,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                           weaponName: w.display_name || w.name,
                           weaponCategory: isMelee ? 'Melee' : 'Ranged',
                           weaponClass: w.weapon_class || undefined,
+                          weaponRof: w.rof || undefined,
                           isSpray: isSprayWeapon,
                           targetNumber: attackStat?.total || 0,
                           damageFormula: w.damage || undefined,
