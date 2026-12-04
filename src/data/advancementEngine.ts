@@ -755,6 +755,8 @@ function meetsRequirementClause(
 /**
  * Evaluate a full prerequisite string (supporting commas, semicolons, `or`, `and`, parens,
  * characteristics, skills, talents, powers, traits, PR, Insanity, Corruption).
+ * Note: clauses appearing AFTER a semicolon (`;`) are strictly evaluated as Psychic Power prerequisites
+ * so e.g. `; Augury` requires the Augury power rather than the Augury skill.
  */
 export function meetsPrerequisites(
   char: CharacterFull,
@@ -775,19 +777,87 @@ export function meetsPrerequisites(
     }
   });
 
-  const parts = splitTopLevel(safeStr, 'comma_semi').map(p => {
-    let restored = p;
+  const restore = (s: string) => {
+    let out = s;
     for (const [ph, name] of Object.entries(placeholders)) {
-      restored = restored.split(ph).join(name);
+      out = out.split(ph).join(name);
     }
-    return restored.trim();
-  });
+    return out.trim();
+  };
 
-  for (const part of parts) {
-    if (!part || part.toLowerCase() === 'none' || part === '-') continue;
-    if (!meetsRequirementClause(char, part, catalog)) {
-      return { meets: false, reason: `Requires ${part}` };
+  // Split first on top-level semicolons: segment 0 = standard prereqs, segments 1+ = parent Power prereqs
+  const semiSegments: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of safeStr) {
+    if (ch === '(') depth++;
+    else if (ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ';' && depth === 0) {
+      semiSegments.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
     }
+  }
+  semiSegments.push(cur.trim());
+
+  // 1. Evaluate standard comma-separated prerequisites (before any ';')
+  const standardSegment = semiSegments[0] || '';
+  if (standardSegment) {
+    const parts = splitTopLevel(standardSegment, 'comma_semi').map(restore);
+    for (const part of parts) {
+      if (!part || part.toLowerCase() === 'none' || part === '-') continue;
+      if (!meetsRequirementClause(char, part, catalog)) {
+        return { meets: false, reason: `Requires ${part}` };
+      }
+    }
+  }
+
+  // 2. Evaluate parent Power prerequisites (after ';', e.g. "; Influence", "; Foreordain or Turning Point", "; Augury")
+  for (let sIdx = 1; sIdx < semiSegments.length; sIdx++) {
+    const powerSeg = semiSegments[sIdx];
+    if (!powerSeg) continue;
+    const powerClauses = splitTopLevel(powerSeg, 'comma_semi').map(restore);
+    for (const clause of powerClauses) {
+      if (!clause || clause.toLowerCase() === 'none' || clause === '-') continue;
+      const alts = splitTopLevel(clause, 'or');
+      const met = alts.some(alt => hasPowerMatch(char, alt));
+      if (!met) {
+        return { meets: false, reason: `Requires ${clause}` };
+      }
+    }
+  }
+
+  return { meets: true };
+}
+
+/**
+ * Check Discipline Root Power requirement for a Psychic Technique power.
+ * If a power belongs to a counted Psychic Technique (not Root/Minor) and its prerequisite string does not
+ * already specify a parent power after `;`, verify the character knows at least one Root power in that Discipline.
+ */
+export function checkPowerRootPrereq(
+  char: CharacterFull,
+  power: { discipline?: string | null; technique?: string | null; prerequisites?: string | null },
+  powerTemplates: { name: string; discipline: string; technique: string }[] = []
+): { meets: boolean; reason?: string } {
+  if (!isCountedTechniqueTree(power.technique)) return { meets: true };
+  if (power.prerequisites && power.prerequisites.includes(';')) return { meets: true };
+
+  const disc = (power.discipline || '').trim().toLowerCase();
+  if (!disc || disc === 'minor') return { meets: true };
+
+  const discRoots = powerTemplates.filter(
+    t => (t.discipline || '').trim().toLowerCase() === disc && (t.technique || '').trim().toLowerCase() === 'root'
+  );
+  if (discRoots.length === 0) return { meets: true };
+
+  const knowsAnyRoot = discRoots.some(r => hasPowerMatch(char, r.name));
+  if (!knowsAnyRoot) {
+    return {
+      meets: false,
+      reason: `Requires a ${power.discipline} Root Power (${discRoots.map(r => r.name).join(' / ')})`,
+    };
   }
   return { meets: true };
 }
@@ -851,9 +921,13 @@ export function removeCartItemWithCascade(
         }
       } else if (item.category === 'Power') {
         const check = meetsPrerequisites(runningChar, item.prerequisites, catalog);
+        const rootCheck = checkPowerRootPrereq(runningChar, item, catalog?.powerTemplates || []);
         if (!check.meets) {
           valid = false;
           reason = check.reason || 'Prerequisites no longer met';
+        } else if (!rootCheck.meets) {
+          valid = false;
+          reason = rootCheck.reason || 'Requires Discipline Root Power';
         } else if (isCountedTechniqueTree(item.technique)) {
           // Verify Psychic Technique tree cap (knownTrees.length < runningPR unless tree already known; Root/Minor don't count!)
           const knownTrees = getKnownTechniqueTrees(runningChar, catalog?.powerTemplates || []);

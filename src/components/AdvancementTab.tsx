@@ -15,6 +15,7 @@ import {
   SkillTierKey,
   applyCartToCharacter,
   buildCheckoutPayload,
+  checkPowerRootPrereq,
   getKnownTechniqueTrees,
   getMaxBasePsyRating,
   isCountedTechniqueTree,
@@ -381,14 +382,29 @@ export default function AdvancementTab({ character, update }: Props) {
     return true;
   }).map(t => {
     const check = meetsPrerequisites(previewCharacter, t.prerequisite, prereqCatalog);
+    const rootCheck = checkPowerRootPrereq(
+      previewCharacter,
+      { discipline: t.discipline, technique: t.technique, prerequisites: t.prerequisite },
+      powerTemplates
+    );
+    const meetsAll = check.meets && rootCheck.meets;
+    const reason = !check.meets ? check.reason : rootCheck.reason;
+
     const baseCheck = cart.length > 0 ? meetsPrerequisites(character, t.prerequisite, prereqCatalog) : check;
-    const viaCart = check.meets && !baseCheck.meets;
-    return { ...t, disabled: !check.meets, reason: check.reason, viaCart };
+    const baseRootCheck = cart.length > 0
+      ? checkPowerRootPrereq(character, { discipline: t.discipline, technique: t.technique, prerequisites: t.prerequisite }, powerTemplates)
+      : rootCheck;
+    const viaCart = meetsAll && !(baseCheck.meets && baseRootCheck.meets);
+    return { ...t, disabled: !meetsAll, reason, viaCart };
   });
 
-  const handleLearnPower = (templateName: string) => {
-    if (!templateName) return;
-    const tmpl = powerTemplates.find(t => t.name === templateName);
+  const handleLearnPower = (selectionKey: string) => {
+    if (!selectionKey) return;
+    const [disc, tech, ...nameParts] = selectionKey.split('|');
+    const targetName = nameParts.join('|');
+    const tmpl = powerTemplates.find(
+      t => t.name === targetName && (t.discipline || '') === disc && (t.technique || '') === tech
+    ) || powerTemplates.find(t => t.name === selectionKey);
     if (!tmpl) return;
 
     const cost = tmpl.xp_cost || 0;
@@ -867,20 +883,60 @@ export default function AdvancementTab({ character, update }: Props) {
             })}
 
             <div style={{ marginTop: 'var(--space-sm)' }}>
-              <select className="input" defaultValue="" onChange={(e) => {
-                handleLearnPower(e.target.value);
-                e.target.value = '';
-              }}>
-                <option value="" disabled>+ Learn New Power...</option>
-                {addablePowers.map(t => {
+              {(() => {
+                const isRoot = (p: typeof addablePowers[number]) => (p.technique || '').trim().toLowerCase() === 'root';
+                const isMinor = (p: typeof addablePowers[number]) =>
+                  (p.discipline || '').trim().toLowerCase() === 'minor' || (p.technique || '').trim().toLowerCase() === 'minor';
+                const availRoot = addablePowers.filter(p => !p.disabled && isRoot(p));
+                const availTech = addablePowers.filter(p => !p.disabled && !isRoot(p) && !isMinor(p));
+                const availMinor = addablePowers.filter(p => !p.disabled && isMinor(p));
+                const locked = addablePowers.filter(p => p.disabled);
+                const fmtOpt = (t: typeof addablePowers[number]) => {
                   const cost = t.xp_cost || 0;
-                  return (
-                    <option key={t.name} value={t.name} disabled={t.disabled}>
-                      {t.name} ({t.discipline}{t.technique && t.technique !== '-' ? ` - ${t.technique}` : ''}) {t.disabled ? `[${t.reason}]` : `- ${cost} xp${t.viaCart ? ' ✓ via Cart' : ''}`}
-                    </option>
-                  );
-                })}
-              </select>
+                  const techLabel = t.technique && t.technique !== '-' ? ` - ${t.technique}` : '';
+                  return `${t.name} (${t.discipline}${techLabel}) ${t.disabled ? `[${t.reason}]` : `- ${cost} xp${t.viaCart ? ' ✓ via Cart' : ''}`}`;
+                };
+                return (
+                  <select className="input" defaultValue="" onChange={(e) => {
+                    handleLearnPower(e.target.value);
+                    e.target.value = '';
+                  }}>
+                    <option value="" disabled>+ Learn New Power...</option>
+                    {availRoot.length > 0 && (
+                      <optgroup label="Available — Root Powers">
+                        {availRoot.map(t => {
+                          const val = `${t.discipline || ''}|${t.technique || ''}|${t.name}`;
+                          return <option key={val} value={val}>{fmtOpt(t)}</option>;
+                        })}
+                      </optgroup>
+                    )}
+                    {availTech.length > 0 && (
+                      <optgroup label="Available — Technique Powers">
+                        {availTech.map(t => {
+                          const val = `${t.discipline || ''}|${t.technique || ''}|${t.name}`;
+                          return <option key={val} value={val}>{fmtOpt(t)}</option>;
+                        })}
+                      </optgroup>
+                    )}
+                    {availMinor.length > 0 && (
+                      <optgroup label="Available — Minor Manifestations">
+                        {availMinor.map(t => {
+                          const val = `${t.discipline || ''}|${t.technique || ''}|${t.name}`;
+                          return <option key={val} value={val}>{fmtOpt(t)}</option>;
+                        })}
+                      </optgroup>
+                    )}
+                    {locked.length > 0 && (
+                      <optgroup label="Locked — Prerequisites Not Met">
+                        {locked.map(t => {
+                          const val = `${t.discipline || ''}|${t.technique || ''}|${t.name}`;
+                          return <option key={val} value={val} disabled>{fmtOpt(t)}</option>;
+                        })}
+                      </optgroup>
+                    )}
+                  </select>
+                );
+              })()}
             </div>
           </>
         )}
