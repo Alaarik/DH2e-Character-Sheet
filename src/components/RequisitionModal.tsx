@@ -1,0 +1,862 @@
+import { useState, useEffect, useMemo } from 'react';
+import EditModal from './EditModal';
+import { resolveOperativeFlair } from '../data/operativeFlair';
+import {
+  AVAILABILITY_LADDER,
+  CRAFTSMANSHIP_MODS,
+  CraftsmanshipTier,
+  QuantityBucket,
+  TradeInEntry,
+  normalizeAvailability,
+  getQuantityModifier,
+  getTradeInBonus,
+  calculateRequisition,
+} from '../data/requisitionRules';
+import {
+  PATTERN_FEATURE_TABLES,
+  getPatternTableForCategory,
+} from '../data/patternFeatures';
+
+interface CatalogItem {
+  name: string;
+  category: string;
+  availability: string;
+  weight?: string;
+}
+
+interface DiscordChannel {
+  id: string;
+  name: string;
+  guildId: string;
+  guildName: string;
+}
+
+interface Props {
+  character: any;
+  onClose: () => void;
+  toast?: {
+    success: (msg: string) => void;
+    error: (msg: string) => void;
+    info: (msg: string) => void;
+  };
+}
+
+const CATEGORIES = [
+  { value: 'RangedWeapon', label: 'Ranged Weapon' },
+  { value: 'MeleeWeapon', label: 'Melee Weapon' },
+  { value: 'Armor', label: 'Armor' },
+  { value: 'WeaponMod', label: 'Weapon Mod' },
+  { value: 'ArmorMod', label: 'Armor Mod' },
+  { value: 'Tools', label: 'Tools & Gear' },
+  { value: 'Consumable', label: 'Consumable' },
+  { value: 'Ammo', label: 'Special Ammo' },
+  { value: 'Custom', label: 'Custom Item' },
+];
+
+const CRAFTSMANSHIPS: CraftsmanshipTier[] = ['Poor', 'Common', 'Good', 'Best'];
+const QUANTITY_BUCKETS: QuantityBucket[] = ['1', '2-4', '5-10', '11-100', '100+'];
+
+export default function RequisitionModal({ character, onClose, toast }: Props) {
+  const [catalog, setCatalog] = useState<Record<string, CatalogItem[]>>({});
+  const [channels, setChannels] = useState<DiscordChannel[]>([]);
+  const [defaultChannelId, setDefaultChannelId] = useState<string>('');
+  const [channelId, setChannelId] = useState<string>('');
+  const [botOnline, setBotOnline] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sentInfo, setSentInfo] = useState<{ channelName: string; finalTarget: number; exceedsCap: boolean } | null>(null);
+
+  // Step 1: Item + Craftsmanship + Quantity
+  const [category, setCategory] = useState<string>('RangedWeapon');
+  const [itemSearch, setItemSearch] = useState<string>('');
+  const [itemName, setItemName] = useState<string>('');
+  const [itemWeight, setItemWeight] = useState<string>('');
+  const [availability, setAvailability] = useState<string>('Average');
+  const [craftsmanship, setCraftsmanship] = useState<CraftsmanshipTier>('Common');
+  const [quantityBucket, setQuantityBucket] = useState<QuantityBucket>('1');
+
+  // Step 2: Patterns
+  const [patternMode, setPatternMode] = useState<'none' | 'choose' | 'table11'>('none');
+  const [positiveFeatures, setPositiveFeatures] = useState<string[]>([]);
+  const [negativeFeatures, setNegativeFeatures] = useState<string[]>([]);
+
+  // Step 3: Talents, Trade-Ins, Commerce & Justification
+  const [useFellowship, setUseFellowship] = useState<boolean>(false);
+  const [applyShiftTalent, setApplyShiftTalent] = useState<boolean>(false);
+  const [tradeIns, setTradeIns] = useState<TradeInEntry[]>([]);
+  const [tradeName, setTradeName] = useState<string>('');
+  const [tradeAvail, setTradeAvail] = useState<string>('Common');
+  const [commerceMod, setCommerceMod] = useState<number>(0);
+  const [justification, setJustification] = useState<string>('');
+  const [fpPreRollBonus, setFpPreRollBonus] = useState<boolean>(false);
+
+  const flair = useMemo(
+    () => resolveOperativeFlair(character?.elite_advances, character?.traits),
+    [character?.elite_advances, character?.traits]
+  );
+
+  const felStat = useMemo(() => {
+    const ch = (character?.characteristics || []).find((c: any) => String(c.abbrev || '').toUpperCase() === 'FEL');
+    return ch ? Number(ch.total ?? ch.base_value ?? 0) : 0;
+  }, [character?.characteristics]);
+
+  const talentFlags = useMemo(() => {
+    const names = [
+      ...((character?.talents || []).map((t: any) => String(t.name || '').toLowerCase())),
+      ...((character?.traits || []).map((t: any) => String(typeof t === 'string' ? t : t?.name || '').toLowerCase())),
+    ];
+    const bg = String(character?.background || '').toLowerCase();
+    const role = String(character?.role || '').toLowerCase();
+    const hasContactNetwork = names.some(n => n.includes('contact network'));
+    let shiftLabel: string | null = null;
+    if (names.some(n => n.includes('into the black')) || bg.includes('peddler') || role.includes('peddler')) {
+      shiftLabel = 'Into the Black (Peddler: +1 Availability Step)';
+    } else if (names.some(n => n.includes('face of the bureaucracy')) || bg.includes('quartermaster') || role.includes('quartermaster')) {
+      shiftLabel = 'Face of the Bureaucracy (Quartermaster: +1 Availability Step)';
+    }
+    return { hasContactNetwork, shiftLabel };
+  }, [character]);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [catRes, chRes] = await Promise.all([
+          fetch('/api/requisition/catalog', { credentials: 'include' }),
+          fetch('/api/rolls/channels', { credentials: 'include' }),
+        ]);
+        if (!active) return;
+        if (catRes.ok) {
+          const catData = await catRes.json();
+          setCatalog(catData.catalog || {});
+        } else {
+          setBotOnline(false);
+        }
+        if (chRes.ok) {
+          const chData = await chRes.json();
+          const chList: DiscordChannel[] = Array.isArray(chData.channels) ? chData.channels : [];
+          setChannels(chList);
+          const defId = chData.defaultChannelId || '';
+          setDefaultChannelId(defId);
+          if (!defId && chList.length > 0) {
+            setChannelId(chList[0].id);
+          }
+          setBotOnline(Boolean(chData.botOnline));
+        }
+      } catch {
+        if (active) setBotOnline(false);
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, []);
+
+  const categoryItems = useMemo(() => {
+    const list = catalog[category] || [];
+    const q = itemSearch.trim().toLowerCase();
+    return list.filter(i => !q || i.name.toLowerCase().includes(q)).slice(0, 40);
+  }, [catalog, category, itemSearch]);
+
+  const patternTableType = getPatternTableForCategory(category);
+  const patternTable = PATTERN_FEATURE_TABLES[patternTableType];
+  const totalPatternCount = positiveFeatures.length + negativeFeatures.length;
+
+  // Reset pattern picks if category switches to a different pattern table type
+  useEffect(() => {
+    setPositiveFeatures([]);
+    setNegativeFeatures([]);
+  }, [patternTableType]);
+
+  const baseInf = Number(character?.influence || 0);
+  const baseStatValue = useFellowship && talentFlags.hasContactNetwork && felStat > 0 ? felStat : baseInf;
+  const baseStatLabel: 'Influence' | 'Fellowship' = useFellowship && talentFlags.hasContactNetwork && felStat > 0 ? 'Fellowship' : 'Influence';
+
+  const calc = useMemo(
+    () =>
+      calculateRequisition({
+        baseStatValue,
+        baseStatLabel,
+        operativeTier: flair.tier,
+        availabilityRaw: availability,
+        availabilityShiftSteps: applyShiftTalent && talentFlags.shiftLabel ? 1 : 0,
+        craftsmanship,
+        quantityBucket,
+        positiveFeatures: patternMode === 'choose' ? positiveFeatures : [],
+        negativeFeatures: patternMode === 'choose' ? negativeFeatures : [],
+        usedPatternTable11: patternMode === 'table11',
+        tradeIns,
+        commerceMod,
+        sacrificeCount: 0,
+        fpPreRollBonus,
+      }),
+    [
+      baseStatValue,
+      baseStatLabel,
+      flair.tier,
+      availability,
+      applyShiftTalent,
+      talentFlags.shiftLabel,
+      craftsmanship,
+      quantityBucket,
+      patternMode,
+      positiveFeatures,
+      negativeFeatures,
+      tradeIns,
+      commerceMod,
+      fpPreRollBonus,
+    ]
+  );
+
+  const effectiveChannelId = channelId || defaultChannelId;
+  const fmt = (n: number) => `${n >= 0 ? '+' : ''}${n}`;
+
+  const handleAddTradeIn = () => {
+    const clean = tradeName.trim();
+    if (!clean || tradeIns.length >= 10) return;
+    const avail = normalizeAvailability(tradeAvail);
+    const bonus = getTradeInBonus(avail.mod);
+    setTradeIns(prev => [...prev, {
+      name: `${clean} (${avail.name})`,
+      bonus,
+      availability: avail.name,
+      sourceType: 'manual',
+    }]);
+    setTradeName('');
+  };
+
+  // Build live list of the character's sheet items (Weapons, Armour, Inventory) with auto-resolved Availability
+  const ownedTradeables = useMemo(() => {
+    const allCatalog: CatalogItem[] = Object.values(catalog).flat();
+    const lookupAvail = (rawName: string): string => {
+      const clean = rawName
+        .replace(/\s*\((?:poor|common|good|best)(?:\s+craftsmanship)?\)\s*$/i, '')
+        .trim()
+        .toLowerCase();
+      const found = allCatalog.find(i => i.name.trim().toLowerCase() === clean);
+      return found?.availability || 'Average';
+    };
+
+    const items: {
+      key: string;
+      sourceType: 'weapon' | 'armor' | 'inventory';
+      sourceId: number;
+      name: string;
+      tag: string;
+      availability: string;
+      availMod: number;
+      bonus: number;
+      maxQty: number;
+    }[] = [];
+
+    for (const w of (character?.weapons || [])) {
+      if (!w?.id || !w?.name) continue;
+      const avail = normalizeAvailability(lookupAvail(w.name));
+      items.push({
+        key: `weapon:${w.id}`,
+        sourceType: 'weapon',
+        sourceId: Number(w.id),
+        name: String(w.display_name || w.name),
+        tag: 'Weapon',
+        availability: avail.name,
+        availMod: avail.mod,
+        bonus: getTradeInBonus(avail.mod),
+        maxQty: 1,
+      });
+    }
+    for (const a of (character?.armor || [])) {
+      if (!a?.id || !a?.name) continue;
+      const avail = normalizeAvailability(lookupAvail(a.name));
+      items.push({
+        key: `armor:${a.id}`,
+        sourceType: 'armor',
+        sourceId: Number(a.id),
+        name: String(a.name),
+        tag: 'Armour',
+        availability: avail.name,
+        availMod: avail.mod,
+        bonus: getTradeInBonus(avail.mod),
+        maxQty: 1,
+      });
+    }
+    for (const inv of (character?.inventory || [])) {
+      if (!inv?.id || !inv?.name) continue;
+      const avail = normalizeAvailability(lookupAvail(inv.name));
+      items.push({
+        key: `inventory:${inv.id}`,
+        sourceType: 'inventory',
+        sourceId: Number(inv.id),
+        name: String(inv.name),
+        tag: String(inv.category || 'Gear'),
+        availability: avail.name,
+        availMod: avail.mod,
+        bonus: getTradeInBonus(avail.mod),
+        maxQty: Math.max(1, Number(inv.quantity ?? 1) || 1),
+      });
+    }
+    return items;
+  }, [catalog, character?.weapons, character?.armor, character?.inventory]);
+
+  const handleAddOwnedTradeIn = (key: string) => {
+    if (!key || tradeIns.length >= 10) return;
+    const item = ownedTradeables.find(o => o.key === key);
+    if (!item) return;
+    const used = tradeIns.filter(t => t.sourceType === item.sourceType && t.sourceId === item.sourceId).length;
+    if (used >= item.maxQty) return;
+    setTradeIns(prev => [...prev, {
+      name: `${item.name} (${item.availability})`,
+      bonus: item.bonus,
+      availability: item.availability,
+      sourceType: item.sourceType,
+      sourceId: item.sourceId,
+    }]);
+  };
+
+  const handleSubmit = async () => {
+    if (!itemName.trim()) {
+      setError('Select or enter an Item Name first.');
+      return;
+    }
+    if (!effectiveChannelId) {
+      setError('Select a Discord channel first.');
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/requisition', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          characterId: character.id,
+          channelId: effectiveChannelId,
+          category,
+          itemName: itemName.trim(),
+          itemWeight: itemWeight || undefined,
+          availabilityRaw: availability,
+          craftsmanship,
+          quantityBucket,
+          useFellowship: useFellowship && talentFlags.hasContactNetwork,
+          applyAvailShiftTalent: applyShiftTalent && Boolean(talentFlags.shiftLabel),
+          positiveFeatures: patternMode === 'choose' ? positiveFeatures : [],
+          negativeFeatures: patternMode === 'choose' ? negativeFeatures : [],
+          rollPatternTable11: patternMode === 'table11',
+          tradeIns,
+          commerceMod,
+          specialJustificationText: justification.trim() || undefined,
+          fpPreRollBonus,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || 'Failed to send requisition to Discord.');
+        return;
+      }
+      setSentInfo({
+        channelName: data.channelName,
+        finalTarget: data.finalTarget,
+        exceedsCap: Boolean(data.exceedsCap),
+      });
+      toast?.success(`Posted Requisition for ${itemName} to #${data.channelName}!`);
+    } catch {
+      setError('Network error reaching server.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <EditModal title={`📜 Requisition Test — ${character.name}`} onClose={onClose}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '76vh', overflowY: 'auto', paddingRight: 4 }}>
+        {/* Live Preview Summary Card */}
+        <div
+          style={{
+            padding: '10px 12px',
+            borderRadius: 'var(--radius-md)',
+            background: 'var(--bg-secondary)',
+            border: `1px solid ${calc.exceedsCap || calc.quantityBlocked ? 'rgba(248, 113, 113, 0.55)' : 'var(--border-color)'}`,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                {flair.title} · {calc.operativeCap !== null ? `Cap ${calc.operativeCap}` : 'Unrestricted'}
+              </div>
+              <div style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-primary)', marginTop: 2 }}>
+                {itemName ? `${craftsmanship} ${itemName}${quantityBucket !== '1' ? ` ×${quantityBucket}` : ''}` : 'Select an item below…'}
+              </div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                Pre-GM Target ({baseStatLabel})
+              </div>
+              <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--theme-color)' }}>
+                {calc.finalTarget}{' '}
+                <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                  ({baseStatValue} {fmt(calc.totalModifier)})
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div style={{ marginTop: 6, fontSize: '0.75rem', display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            <span style={{ color: calc.exceedsCap ? '#f87171' : '#4ade80', fontWeight: 600 }}>
+              {calc.quantityBlocked
+                ? `🔒 Quantity ${quantityBucket} is N/A for ${calc.effectiveAvail.name} (GM Special Approval needed)`
+                : calc.exceedsCap
+                  ? `🔒 Pre-cap mod ${fmt(calc.preCapModifier)} exceeds ${flair.shortTitle} limit (${calc.operativeCap}) — GM Institutional / Special Req needed`
+                  : `✓ Pre-cap mod ${fmt(calc.preCapModifier)} within ${flair.shortTitle} limit`}
+            </span>
+          </div>
+          {calc.requiresDowntimeAction && (
+            <div style={{ fontSize: '0.72rem', color: '#fbbf24', marginTop: 3 }}>
+              ⏱️ Pre-trade modifier is –30 or worse: Negotiation may require 1 Downtime Action (GM discretion).
+            </div>
+          )}
+        </div>
+
+        {sentInfo && (
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 'var(--radius-md)',
+              background: 'rgba(74, 222, 128, 0.1)',
+              border: '1px solid rgba(74, 222, 128, 0.45)',
+              fontSize: '0.82rem',
+            }}
+          >
+            <strong style={{ color: '#4ade80' }}>✓ Sent to #{sentInfo.channelName}!</strong>
+            <div style={{ color: 'var(--text-secondary)', marginTop: 3 }}>
+              Next on the Discord panel: GM sets <strong>🏛️ Institutional Procurement &amp; Approves</strong> → you may click <strong>🩸 Sacrifice (+40)</strong> one at a time → click <strong>🎲 Roll Requisition</strong>.
+            </div>
+          </div>
+        )}
+
+        {/* Step 1: Category & Item */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <div>
+            <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
+              Category
+            </label>
+            <select
+              className="input"
+              value={category}
+              onChange={e => {
+                setCategory(e.target.value);
+                setItemSearch('');
+                if (e.target.value === 'Custom') {
+                  setItemWeight('');
+                }
+              }}
+            >
+              {CATEGORIES.map(c => (
+                <option key={c.value} value={c.value}>{c.label}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
+              Availability {applyShiftTalent && talentFlags.shiftLabel ? `→ ${calc.effectiveAvail.name}` : ''}
+            </label>
+            <select className="input" value={availability} onChange={e => setAvailability(e.target.value)}>
+              {AVAILABILITY_LADDER.map(a => (
+                <option key={a.name} value={a.name}>
+                  {a.name} ({fmt(a.mod)})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {category !== 'Custom' ? (
+          <div>
+            <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
+              Search Item ({(catalog[category] || []).length} in Armory)
+            </label>
+            <input
+              className="input"
+              placeholder={loading ? 'Loading catalog…' : 'Type to filter items, or enter custom item name…'}
+              value={itemSearch || itemName}
+              onChange={e => {
+                setItemSearch(e.target.value);
+                setItemName(e.target.value);
+              }}
+            />
+            {itemSearch.trim() && categoryItems.length > 0 && (
+              <div
+                style={{
+                  maxHeight: 150,
+                  overflowY: 'auto',
+                  border: '1px solid var(--border-color)',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-primary)',
+                  marginTop: 4,
+                }}
+              >
+                {categoryItems.map(it => (
+                  <button
+                    key={`${it.category}_${it.name}`}
+                    type="button"
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      padding: '6px 10px',
+                      background: 'transparent',
+                      border: 'none',
+                      borderBottom: '1px solid rgba(255,255,255,0.05)',
+                      color: 'var(--text-primary)',
+                      fontSize: '0.78rem',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                    onClick={() => {
+                      setItemName(it.name);
+                      setItemSearch('');
+                      setItemWeight(it.weight || '');
+                      const normAvail = AVAILABILITY_LADDER.find(
+                        a => a.name.toLowerCase() === it.availability.toLowerCase()
+                      );
+                      if (normAvail) setAvailability(normAvail.name);
+                    }}
+                  >
+                    <strong>{it.name}</strong>
+                    <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>{it.availability}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div>
+            <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
+              Custom Item Name
+            </label>
+            <input
+              className="input"
+              placeholder="e.g. Forged Administratum Seal"
+              value={itemName}
+              onChange={e => setItemName(e.target.value)}
+            />
+          </div>
+        )}
+
+        {/* Craftsmanship & Tiered Quantity */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div>
+            <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 4 }}>
+              Craftsmanship (2.5E)
+            </div>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {CRAFTSMANSHIPS.map(cr => (
+                <button
+                  key={cr}
+                  type="button"
+                  className={`btn btn--sm ${craftsmanship === cr ? 'btn--primary' : ''}`}
+                  onClick={() => setCraftsmanship(cr)}
+                >
+                  {cr} ({fmt(CRAFTSMANSHIP_MODS[cr])})
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 4 }}>
+              Quantity (Tiered by Avail)
+            </div>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {QUANTITY_BUCKETS.map(qb => {
+                const qr = getQuantityModifier(qb, calc.effectiveAvail.mod);
+                const label = qr.allowed ? `${qb} (${fmt(qr.mod || 0)})` : `${qb} (N/A)`;
+                return (
+                  <button
+                    key={qb}
+                    type="button"
+                    className={`btn btn--sm ${quantityBucket === qb ? 'btn--primary' : ''}`}
+                    style={!qr.allowed ? { opacity: 0.6 } : undefined}
+                    onClick={() => setQuantityBucket(qb)}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Step 2: Variant Pattern Features */}
+        <div
+          style={{
+            padding: '10px 12px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--bg-secondary)',
+            border: '1px solid var(--border-color)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+            <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--theme-color)' }}>
+              🔧 Variant Pattern Features ({patternTableType.toUpperCase()} · Max 4)
+            </span>
+            <div style={{ display: 'flex', gap: 4 }}>
+              <button
+                type="button"
+                className={`btn btn--sm ${patternMode === 'none' ? 'btn--primary' : ''}`}
+                onClick={() => setPatternMode('none')}
+              >
+                Standard (None)
+              </button>
+              <button
+                type="button"
+                className={`btn btn--sm ${patternMode === 'choose' ? 'btn--primary' : ''}`}
+                onClick={() => setPatternMode('choose')}
+              >
+                Choose Features
+              </button>
+              <button
+                type="button"
+                className={`btn btn--sm ${patternMode === 'table11' ? 'btn--primary' : ''}`}
+                onClick={() => setPatternMode('table11')}
+              >
+                🎲 Table 1–1 (+20)
+              </button>
+            </div>
+          </div>
+
+          {patternMode === 'table11' && (
+            <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+              The bot will roll <strong>1d20 on Table 1–1</strong> when posted, granting <strong>+20</strong> and rolling random Positive/Negative features from the <strong>{patternTableType}</strong> table!
+            </div>
+          )}
+
+          {patternMode === 'choose' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <select
+                  className="input"
+                  value=""
+                  disabled={totalPatternCount >= 4}
+                  onChange={e => {
+                    const val = e.target.value;
+                    if (val && totalPatternCount < 4 && !positiveFeatures.some(x => x.toLowerCase() === val.toLowerCase())) {
+                      setPositiveFeatures(prev => [...prev, val]);
+                    }
+                  }}
+                >
+                  <option value="">➕ Add Positive Feature (–20)…</option>
+                  {patternTable.positive.map(f => {
+                    const chosen = positiveFeatures.some(x => x.toLowerCase() === f.name.toLowerCase());
+                    return (
+                      <option key={f.name} value={f.name} disabled={chosen} title={f.effect}>
+                        {chosen ? '✓ ' : ''}{f.roll}. {f.name}
+                      </option>
+                    );
+                  })}
+                </select>
+                <select
+                  className="input"
+                  value=""
+                  disabled={totalPatternCount >= 4}
+                  onChange={e => {
+                    const val = e.target.value;
+                    if (val && totalPatternCount < 4 && !negativeFeatures.some(x => x.toLowerCase() === val.toLowerCase())) {
+                      setNegativeFeatures(prev => [...prev, val]);
+                    }
+                  }}
+                >
+                  <option value="">➖ Add Negative Feature (+20)…</option>
+                  {patternTable.negative.map(f => {
+                    const chosen = negativeFeatures.some(x => x.toLowerCase() === f.name.toLowerCase());
+                    return (
+                      <option key={f.name} value={f.name} disabled={chosen} title={f.effect}>
+                        {chosen ? '✓ ' : ''}{f.roll}. {f.name}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
+              {(positiveFeatures.length > 0 || negativeFeatures.length > 0) && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                  {positiveFeatures.map((f, idx) => (
+                    <button
+                      key={`p_${idx}_${f}`}
+                      type="button"
+                      className="combat-cond-chip"
+                      style={{ borderColor: 'rgba(74, 222, 128, 0.5)', background: 'rgba(74, 222, 128, 0.12)' }}
+                      onClick={() => setPositiveFeatures(prev => prev.filter((_, i) => i !== idx))}
+                    >
+                      ➕ {f} (–20) ×
+                    </button>
+                  ))}
+                  {negativeFeatures.map((f, idx) => (
+                    <button
+                      key={`n_${idx}_${f}`}
+                      type="button"
+                      className="combat-cond-chip"
+                      style={{ borderColor: 'rgba(248, 113, 113, 0.5)', background: 'rgba(248, 113, 113, 0.12)' }}
+                      onClick={() => setNegativeFeatures(prev => prev.filter((_, i) => i !== idx))}
+                    >
+                      ➖ {f} (+20) ×
+                    </button>
+                  ))}
+                </div>
+              )}
+              {calc.exceptionalPatternBonus > 0 && (
+                <div style={{ fontSize: '0.73rem', color: '#4ade80' }}>
+                  ✨ Exceptional Pattern active: +30 Requisition bonus applied for {craftsmanship} Craftsmanship!
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Talents & Pre-Roll Fate Point (+10) */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+          {talentFlags.hasContactNetwork && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', cursor: 'pointer' }}>
+              <input type="checkbox" checked={useFellowship} onChange={e => setUseFellowship(e.target.checked)} />
+              <span><strong>Contact Network:</strong> Use Fellowship ({felStat}) instead of Influence ({baseInf})</span>
+            </label>
+          )}
+          {talentFlags.shiftLabel && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', cursor: 'pointer' }}>
+              <input type="checkbox" checked={applyShiftTalent} onChange={e => setApplyShiftTalent(e.target.checked)} />
+              <span><strong>{talentFlags.shiftLabel}</strong></span>
+            </label>
+          )}
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', cursor: 'pointer' }}>
+            <input type="checkbox" checked={fpPreRollBonus} onChange={e => setFpPreRollBonus(e.target.checked)} />
+            <span>
+              <strong>⚡ Pre-Roll Fate Point (+10):</strong> Spend 1 FP on Roll for +10 mod{' '}
+              <span style={{ color: 'var(--text-muted)' }}>(disables Law of Averages; also toggleable on Discord panel)</span>
+            </span>
+          </label>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.7fr', gap: 8 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block' }}>
+              Trade-In Items (2.5E: Scarce+ = |Avail|/2, Avg+ = +5 · Removed on Success)
+            </label>
+            {ownedTradeables.length > 0 && (
+              <select
+                className="input"
+                value=""
+                disabled={tradeIns.length >= 10}
+                onChange={e => {
+                  if (e.target.value) handleAddOwnedTradeIn(e.target.value);
+                }}
+              >
+                <option value="">🎒 Pick an item from {character.name}'s Inventory…</option>
+                {ownedTradeables.map(o => {
+                  const used = tradeIns.filter(t => t.sourceType === o.sourceType && t.sourceId === o.sourceId).length;
+                  const rem = o.maxQty - used;
+                  const qtyLabel = o.maxQty > 1 ? ` (×${rem} left)` : '';
+                  return (
+                    <option key={o.key} value={o.key} disabled={rem <= 0}>
+                      [{o.tag}] {o.name}{qtyLabel} — {o.availability} (+{o.bonus}){rem <= 0 ? ' [offered]' : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            )}
+            <div style={{ display: 'flex', gap: 5 }}>
+              <input
+                className="input"
+                placeholder="Or custom item / service offered…"
+                value={tradeName}
+                onChange={e => setTradeName(e.target.value)}
+              />
+              <select className="input" style={{ width: 120 }} value={tradeAvail} onChange={e => setTradeAvail(e.target.value)}>
+                {AVAILABILITY_LADDER.map(a => (
+                  <option key={a.name} value={a.name}>
+                    {a.name} (+{getTradeInBonus(a.mod)})
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="btn btn--sm" disabled={tradeIns.length >= 10} onClick={handleAddTradeIn}>+ Add</button>
+            </div>
+            {tradeIns.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {tradeIns.map((ti, idx) => (
+                  <button
+                    key={`${ti.name}_${idx}`}
+                    type="button"
+                    className="combat-cond-chip"
+                    style={ti.sourceType && ti.sourceType !== 'manual' ? { borderColor: 'rgba(212, 175, 55, 0.6)', background: 'rgba(212, 175, 55, 0.12)' } : undefined}
+                    onClick={() => setTradeIns(prev => prev.filter((_, i) => i !== idx))}
+                  >
+                    {ti.sourceType && ti.sourceType !== 'manual' ? '🎒 ' : ''}{ti.name}: +{ti.bonus} ×
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
+              Commerce Mod (+/-)
+            </label>
+            <input
+              type="number"
+              className="input"
+              value={commerceMod}
+              onChange={e => setCommerceMod(parseInt(e.target.value, 10) || 0)}
+            />
+          </div>
+        </div>
+
+        {/* Special Requisition Justification */}
+        <div>
+          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: calc.exceedsCap ? '#f87171' : 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
+            {calc.exceedsCap ? '⚠️ Special Requisition Justification (required to waive Operative Cap)' : 'Justification / Notes (optional)'}
+          </label>
+          <input
+            className="input"
+            placeholder="Explain why Task Force Command should authorize this requisition…"
+            value={justification}
+            onChange={e => setJustification(e.target.value)}
+          />
+        </div>
+
+        {/* Discord Channel Selector */}
+        <div>
+          <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
+            Post to Discord Channel
+          </label>
+          <select className="input" value={channelId} onChange={e => setChannelId(e.target.value)}>
+            {defaultChannelId && (
+              <option value="">
+                Default Channel (#{channels.find(c => c.id === defaultChannelId)?.name || defaultChannelId})
+              </option>
+            )}
+            {channels.map(ch => (
+              <option key={ch.id} value={ch.id}>
+                #{ch.name} ({ch.guildName})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {error && (
+          <div style={{ fontSize: '0.8rem', color: '#f87171', fontWeight: 600 }}>❌ {error}</div>
+        )}
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+          <button type="button" className="btn" onClick={onClose}>Close</button>
+          <button
+            type="button"
+            className="btn btn--primary"
+            disabled={submitting || !botOnline || !itemName.trim()}
+            onClick={handleSubmit}
+          >
+            {submitting ? 'Sending…' : '📜 Send Requisition to Discord'}
+          </button>
+        </div>
+      </div>
+    </EditModal>
+  );
+}

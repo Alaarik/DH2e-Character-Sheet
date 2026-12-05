@@ -18,6 +18,7 @@ import botRoutes from './routes/bot.js';
 import adminRoutes from './routes/admin.js';
 import rollRoutes from './routes/rolls.js';
 import combatRoutes from './routes/combat.js';
+import requisitionRoutes from './routes/requisition.js';
 
 // Initialize
 dotenv.config();
@@ -59,6 +60,7 @@ app.use('/api/bot', botRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/rolls', rollRoutes);
 app.use('/api/combat', combatRoutes);
+app.use('/api/requisition', requisitionRoutes);
 
 // Static uploaded portraits — content-hashed filenames, immutable 1-year cache, strict content-type headers
 app.use('/uploads/portraits', express.static(PORTRAITS_DIR, {

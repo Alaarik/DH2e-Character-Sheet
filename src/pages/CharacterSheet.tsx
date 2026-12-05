@@ -13,6 +13,7 @@ import InventoryTab from '../components/InventoryTab';
 import AdvancementTab from '../components/AdvancementTab';
 import FeaturesTab from '../components/FeaturesTab';
 import SendRollModal, { PendingRoll } from '../components/SendRollModal';
+import RequisitionModal from '../components/RequisitionModal';
 import PortraitModal from '../components/PortraitModal';
 import PortraitLightbox from '../components/PortraitLightbox';
 import OperativeFlairBadge from '../components/OperativeFlairBadge';
@@ -75,6 +76,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
   const [editingInsanity, setEditingInsanity] = useState(false);
   const [insanityState, setInsanityState] = useState<{ base: number, tests: number[] }>({ base: 0, tests: [] });
   const [pendingRoll, setPendingRoll] = useState<PendingRoll | null>(null);
+  const [showRequisitionModal, setShowRequisitionModal] = useState(false);
   const [showPortraitModal, setShowPortraitModal] = useState(false);
   const [showPortraitLightbox, setShowPortraitLightbox] = useState(false);
 
@@ -629,8 +631,22 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
 
               <div className="resource-item" onClick={() => { setEditField('influence'); setEditValue(String(character.influence || 0)); }}>
                 <span className="resource-item__icon">⚔</span>
-                <div className="resource-item__info">
-                  <div className="resource-item__label">Influence</div>
+                <div className="resource-item__info" style={{ width: '100%' }}>
+                  <div className="resource-item__label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <span>Influence</span>
+                    <button
+                      type="button"
+                      className="btn btn--sm"
+                      style={{ padding: '1px 6px', fontSize: '0.68rem', lineHeight: 1.3 }}
+                      title="Start a 2.5E Requisition Test in Discord"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setShowRequisitionModal(true);
+                      }}
+                    >
+                      📜 Req
+                    </button>
+                  </div>
                   <div className="resource-item__value">{character.influence || 0}</div>
                 </div>
               </div>
@@ -802,7 +818,18 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
         )}
 
         {activeTab === 'inventory' && (
-          <InventoryTab character={character} update={update} setEditingWeapon={setEditingWeapon} />
+          <>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                onClick={() => setShowRequisitionModal(true)}
+              >
+                📜 Requisition Item (Discord)
+              </button>
+            </div>
+            <InventoryTab character={character} update={update} setEditingWeapon={setEditingWeapon} />
+          </>
         )}
 
         {activeTab === 'advancement' && (
@@ -1708,6 +1735,18 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
           roll={pendingRoll}
           onClose={() => setPendingRoll(null)}
           onRollSuccess={() => reload()}
+          toast={toast}
+        />
+      )}
+
+      {/* 2.5E Requisition Modal */}
+      {showRequisitionModal && (
+        <RequisitionModal
+          character={character}
+          onClose={() => {
+            setShowRequisitionModal(false);
+            reload();
+          }}
           toast={toast}
         />
       )}

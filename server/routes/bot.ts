@@ -75,7 +75,7 @@ function loadFullCharacter(charId: number, character: Record<string, unknown>) {
   `).all(charId);
 
   const inventory = db.prepare(`
-    SELECT id, name, quality FROM inventory_items WHERE character_id = ? ORDER BY name
+    SELECT id, name, quantity, category, quality FROM inventory_items WHERE character_id = ? ORDER BY name
   `).all(charId);
 
   const armor = (db.prepare(`
@@ -233,6 +233,97 @@ router.patch('/users/:discordId/characters/:name/ammo', (req: Request, res: Resp
   db.prepare(`UPDATE weapons SET current_ammo = ? WHERE id = ?`).run(value, weapon.id);
   db.prepare(`UPDATE characters SET updated_at = datetime('now') WHERE id = ?`).run(character.id);
   res.json({ ok: true, weaponId: weapon.id, current_ammo: value });
+});
+
+/**
+ * POST /api/bot/users/:discordId/characters/:name/inventory
+ * Append an acquired item directly into a character's inventory_items table (HTTP bridge mode).
+ */
+router.post('/users/:discordId/characters/:name/inventory', (req: Request, res: Response) => {
+  const { discordId, name } = req.params;
+  const body = req.body || {};
+  const itemName = String(body.name || '').trim().substring(0, 150);
+  if (!itemName) {
+    res.status(400).json({ error: 'Item name is required' });
+    return;
+  }
+
+  const character = db.prepare(`
+    SELECT id FROM characters
+    WHERE discord_user_id = ? AND LOWER(name) = LOWER(?)
+  `).get(discordId, name) as { id: number } | undefined;
+
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const quantity = Math.max(1, Math.trunc(Number(body.quantity ?? 1) || 1));
+  const result = db.prepare(`
+    INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    character.id,
+    itemName,
+    String(body.description || '').trim() || null,
+    quantity,
+    body.weight ? String(body.weight).trim() : null,
+    body.category ? String(body.category).trim() : 'Gear',
+    body.quality ? String(body.quality).trim() : 'Common'
+  );
+  db.prepare(`UPDATE characters SET updated_at = datetime('now') WHERE id = ?`).run(character.id);
+  res.json({ ok: true, id: result.lastInsertRowid });
+});
+
+/**
+ * DELETE /api/bot/users/:discordId/characters/:name/trade-item
+ * Remove (or decrement quantity by 1) a sheet item traded away on a successful Requisition.
+ */
+router.delete('/users/:discordId/characters/:name/trade-item', (req: Request, res: Response) => {
+  const { discordId, name } = req.params;
+  const body = req.body || {};
+  const sourceType = String(body.sourceType || '').trim();
+  const sourceId = parseInt(String(body.sourceId), 10);
+
+  if (!['inventory', 'weapon', 'armor'].includes(sourceType) || !Number.isFinite(sourceId) || sourceId <= 0) {
+    res.status(400).json({ error: 'Valid sourceType (inventory|weapon|armor) and numeric sourceId are required' });
+    return;
+  }
+
+  const character = db.prepare(`
+    SELECT id FROM characters
+    WHERE discord_user_id = ? AND LOWER(name) = LOWER(?)
+  `).get(discordId, name) as { id: number } | undefined;
+
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  let removed = false;
+  if (sourceType === 'inventory') {
+    const row = db.prepare(`SELECT id, quantity FROM inventory_items WHERE id = ? AND character_id = ?`).get(sourceId, character.id) as { id: number; quantity?: number } | undefined;
+    if (row) {
+      const qty = Number(row.quantity ?? 1);
+      if (qty > 1) {
+        db.prepare(`UPDATE inventory_items SET quantity = ? WHERE id = ? AND character_id = ?`).run(qty - 1, row.id, character.id);
+      } else {
+        db.prepare(`DELETE FROM inventory_items WHERE id = ? AND character_id = ?`).run(row.id, character.id);
+      }
+      removed = true;
+    }
+  } else if (sourceType === 'weapon') {
+    const info = db.prepare(`DELETE FROM weapons WHERE id = ? AND character_id = ?`).run(sourceId, character.id);
+    removed = info.changes > 0;
+  } else if (sourceType === 'armor') {
+    const info = db.prepare(`DELETE FROM character_armor WHERE id = ? AND character_id = ?`).run(sourceId, character.id);
+    removed = info.changes > 0;
+  }
+
+  if (removed) {
+    db.prepare(`UPDATE characters SET updated_at = datetime('now') WHERE id = ?`).run(character.id);
+  }
+  res.json({ ok: removed, removed });
 });
 
 export default router;
