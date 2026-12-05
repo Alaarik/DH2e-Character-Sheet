@@ -6,6 +6,7 @@ import Login from './pages/Login';
 import CharacterList from './pages/CharacterList';
 import CharacterSheet from './pages/CharacterSheet';
 import NotesPage from './pages/NotesPage';
+import CombatConsole from './pages/CombatConsole';
 import DiceRoller from './components/DiceRoller';
 import CharacterJournalPicker from './components/CharacterJournalPicker';
 import ToastContainer from './components/ToastContainer';
@@ -13,7 +14,8 @@ import ToastContainer from './components/ToastContainer';
 type View =
   | { page: 'list' }
   | { page: 'sheet'; characterId: number; characterName: string }
-  | { page: 'notes'; characterId: number; characterName: string };
+  | { page: 'notes'; characterId: number; characterName: string }
+  | { page: 'combat' };
 
 export default function App() {
   const { user, loading, login } = useAuth();
@@ -72,10 +74,13 @@ export default function App() {
     return <Login onLogin={login} />;
   }
 
+  const isGmOrAdmin = user.role === 'gm' || user.role === 'admin';
+
   // ── Button state helpers ─────────────────────────────────────────────────────────
   const btnII_active  = showDice;
   const btnIII_active = view.page === 'notes';
   const btnIV_active  = view.page !== 'list';
+  const btnV_active   = view.page === 'combat';
 
   // ── Label visibility ──
   // Hide all labels when Character Creator is open
@@ -83,6 +88,7 @@ export default function App() {
   const btnII_labelClass = btnII_active ? 'dataslate-left-btn-row--label-on' : '';
   const btnIII_labelClass = btnIII_active ? 'dataslate-left-btn-row--label-on' : '';
   const btnIV_labelClass  = btnIV_active ? 'dataslate-left-btn-row--label-on' : '';
+  const btnV_labelClass   = btnV_active ? 'dataslate-left-btn-row--label-on' : 'dataslate-left-btn-row--label-on';
 
   return (
     <div className="dataslate-wrapper">
@@ -165,6 +171,23 @@ export default function App() {
               </div>
             </div>
 
+            {/* V — GM Combat Console (GM / Admin only) */}
+            {isGmOrAdmin && (
+              <div className={`dataslate-left-btn-row ${btnV_labelClass}`}>
+                <div
+                  className={`dataslate-left-btn dataslate-left-btn--interactive${btnV_active ? ' dataslate-left-btn--active' : ''}`}
+                  onClick={() => setView(v => (v.page === 'combat' ? { page: 'list' } : { page: 'combat' }))}
+                  title="GM Combat Console"
+                >
+                  V
+                </div>
+                <div className="dataslate-btn-label">
+                  <div className="dataslate-btn-label__line" />
+                  <span className="dataslate-btn-label__text">GM Combat</span>
+                </div>
+              </div>
+            )}
+
           </div>
         </div>
 
@@ -208,6 +231,15 @@ export default function App() {
               >
                 📓 Notes
               </button>
+              {isGmOrAdmin && (
+                <button
+                  className={`mobile-top-btn ${view.page === 'combat' ? 'mobile-top-btn--active' : ''}`}
+                  onClick={() => setView(v => (v.page === 'combat' ? { page: 'list' } : { page: 'combat' }))}
+                  title="GM Combat Console"
+                >
+                  ⚔️ Combat
+                </button>
+              )}
             </div>
           </div>
 
@@ -230,6 +262,8 @@ export default function App() {
                   characterId={view.characterId}
                   characterName={view.characterName}
                 />
+              ) : view.page === 'combat' && isGmOrAdmin ? (
+                <CombatConsole toast={toast} />
               ) : (
                 <CharacterList
                   user={user}

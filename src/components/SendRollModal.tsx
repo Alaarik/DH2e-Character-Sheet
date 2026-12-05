@@ -40,6 +40,16 @@ interface DiscordChannel {
   guildName: string;
 }
 
+interface ActiveCombatTarget {
+  id: string;
+  name: string;
+  isNpc: boolean;
+  isAlly: boolean;
+  hidden?: boolean;
+  group?: string;
+  conditions: string[];
+}
+
 interface ActiveCombatInfo {
   channelId: string;
   channelName: string;
@@ -51,6 +61,7 @@ interface ActiveCombatInfo {
   gmUserId: string;
   gmUsername: string;
   combatantCount: number;
+  combatants?: ActiveCombatTarget[];
 }
 
 interface BotCommandSummary {
@@ -114,6 +125,7 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
   const [range, setRange] = useState<string>('');
   const [selectedActions, setSelectedActions] = useState<string[]>([]);
   const [selectedMods, setSelectedMods] = useState<string[]>([]);
+  const [selectedTarget, setSelectedTarget] = useState<string>('');
   const defaultActiveAmmo = roll.loadedAmmoOptions?.find(a => a.active)?.value || 'Standard';
   const [selectedAmmo, setSelectedAmmo] = useState<string>(defaultActiveAmmo);
   const [focus, setFocus] = useState<'fettered' | 'unfettered' | 'push'>(roll.defaultFocus || 'unfettered');
@@ -132,7 +144,7 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
         const requests: Promise<Response>[] = [
           fetch('/api/rolls/channels', { credentials: 'include' }),
         ];
-        if (roll.type === 'init') {
+        if (roll.type === 'init' || roll.type === 'attack') {
           requests.push(fetch('/api/rolls/combats', { credentials: 'include' }));
         }
         const responses = await Promise.all(requests);
@@ -143,13 +155,13 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
         setDefaultChannelId(data.defaultChannelId || null);
         setBotOnline(Boolean(data.botOnline));
 
-        if (roll.type === 'init' && responses[1]?.ok) {
+        if ((roll.type === 'init' || roll.type === 'attack') && responses[1]?.ok) {
           const cData = await responses[1].json();
           if (!active) return;
           const activeList: ActiveCombatInfo[] = Array.isArray(cData.combats) ? cData.combats : [];
           setCombats(activeList);
           // Auto-select the first active combat so rolling Initiative joins it immediately
-          if (activeList.length > 0) {
+          if (roll.type === 'init' && activeList.length > 0) {
             setOverrideChannelId(activeList[0].channelId);
           }
         }
@@ -165,6 +177,7 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
 
   const defaultChannelObj = channels.find(c => c.id === defaultChannelId) || null;
   const effectiveChannelId = overrideChannelId || defaultChannelId || '';
+  useEffect(() => { setSelectedTarget(''); }, [effectiveChannelId]);
   const multipleGuilds = new Set(channels.map(c => c.guildId)).size > 1;
   const isSprayAttack = roll.type === 'attack' && Boolean(roll.isSpray);
   const sprayActionList = (() => {
@@ -221,6 +234,7 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
                 : undefined,
           mod: roll.type === 'attack' && selectedMods.length > 0 ? selectedMods.join(', ') : undefined,
           ammo: roll.type === 'attack' && roll.weaponCategory === 'Ranged' && selectedAmmo ? selectedAmmo : undefined,
+          target: roll.type === 'attack' && selectedTarget ? selectedTarget : undefined,
           bonus: roll.type === 'init' && initBonusOverride.trim() !== '' ? parseInt(initBonusOverride, 10) : undefined,
           combatFormation: roll.type === 'init' ? combatFormation : undefined,
           label: roll.type !== 'attack' && roll.type !== 'power' && customLabel.trim() ? customLabel.trim() : undefined,
@@ -410,6 +424,32 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
               />
               Called Shot (-20)
             </label>
+          </div>
+        )}
+
+        {/* Attack-only: Active Combat Target Picker (enables 1-click 2.5E Damage Confirmation button in Discord!) */}
+        {roll.type === 'attack' && selectedCombat && (selectedCombat.combatants?.length ?? 0) > 0 && (
+          <div>
+            <label htmlFor="attack-target-select" style={{ fontSize: '0.75rem', color: '#f87171', fontWeight: 600, display: 'block', marginBottom: 4 }}>
+              🎯 Combat Target — {selectedCombat.title} (Round {selectedCombat.round})
+            </label>
+            <select
+              id="attack-target-select"
+              className="input"
+              value={selectedTarget}
+              onChange={e => setSelectedTarget(e.target.value)}
+            >
+              <option value="">— No target (can still pick target in Discord after rolling) —</option>
+              {(selectedCombat.combatants || []).map(t => {
+                const tag = !t.isNpc ? 'PC' : t.isAlly ? 'Ally' : (t.hidden ? 'Hidden NPC' : 'NPC');
+                const conds = t.conditions?.length ? ` · ${t.conditions.join(', ')}` : '';
+                return (
+                  <option key={t.id} value={t.id}>
+                    {t.hidden ? '🕵️ ' : ''}{t.name} ({tag}){t.group ? ` [${t.group}]` : ''}{conds}
+                  </option>
+                );
+              })}
+            </select>
           </div>
         )}
 
