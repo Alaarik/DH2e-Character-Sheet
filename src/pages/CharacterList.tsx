@@ -4,6 +4,8 @@ import { CharacterSummary, useCharacterList } from '../hooks/useCharacter';
 import EditModal from '../components/EditModal';
 import ChargenWizard from '../components/ChargenWizard';
 import TabBar from '../components/TabBar';
+import OperativeFlairBadge from '../components/OperativeFlairBadge';
+import { resolveOperativeFlair } from '../data/operativeFlair';
 import { getPortraitThumbUrl } from '../utils/portraitUtils';
 
 interface ToastAPI {
@@ -375,10 +377,12 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
         </div>
       ) : (
         <div className="char-card-grid">
-          {filteredCharacters.map((char: CharacterSummary) => (
+          {filteredCharacters.map((char: CharacterSummary) => {
+            const flair = resolveOperativeFlair(char.elite_advances);
+            return (
             <div
               key={char.id}
-              className="glass-card char-card"
+              className={`glass-card char-card ${flair.className}`}
               onClick={() => onSelectCharacter(char.id, char.name)}
               id={`char-card-${char.id}`}
             >
@@ -392,6 +396,9 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
                 />
               )}
               <div className="char-card__name">{char.name}</div>
+              <div style={{ marginTop: 4, display: 'flex', justifyContent: 'center' }}>
+                <OperativeFlairBadge flair={flair} compact />
+              </div>
               {gmMode && (
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2, display: 'flex', flexDirection: 'column', gap: 3, alignItems: 'center' }}>
                   <span>Player: <strong>{char.owner_username || char.discord_user_id}</strong></span>
@@ -412,7 +419,8 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
                 {char.psy_rating && ` · ☸ PR ${char.psy_rating}`}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

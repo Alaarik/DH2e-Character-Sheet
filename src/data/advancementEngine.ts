@@ -68,6 +68,18 @@ export type CartItem =
       cost: number;
       isFree: boolean;
       freeReason: string;
+    }
+  | {
+      id: number;
+      category: 'Elite Advance';
+      eliteAdvanceName: string;
+      requiresEliteAdvance?: string | null;
+      fateBonus?: number;
+      name: string;
+      level: string;
+      cost: number;
+      isFree: boolean;
+      freeReason: string;
     };
 
 export interface PrereqCatalog {
@@ -232,7 +244,10 @@ export function applyCartToCharacter(baseCharacter: CharacterFull, cart: CartIte
   const skills = (baseCharacter.skills || []).map(s => ({ ...s }));
   const talents = (baseCharacter.talents || []).map(t => ({ ...t }));
   const powers = (baseCharacter.powers || []).map(p => ({ ...p }));
+  const elite_advances = [...(baseCharacter.elite_advances || [])];
   let psy_rating = baseCharacter.psy_rating ?? null;
+  let fate_points_max = baseCharacter.fate_points_max ?? 0;
+  let fate_points_current = baseCharacter.fate_points_current ?? 0;
 
   for (const item of cart) {
     if (item.category === 'Characteristic') {
@@ -304,6 +319,14 @@ export function applyCartToCharacter(baseCharacter: CharacterFull, cart: CartIte
       });
     } else if (item.category === 'Psy Rating') {
       psy_rating = item.targetPR;
+    } else if (item.category === 'Elite Advance') {
+      if (!elite_advances.some(e => e.toLowerCase() === item.eliteAdvanceName.toLowerCase())) {
+        elite_advances.push(item.eliteAdvanceName);
+      }
+      if (item.fateBonus && item.fateBonus > 0) {
+        fate_points_max += item.fateBonus;
+        fate_points_current += item.fateBonus;
+      }
     }
   }
 
@@ -326,7 +349,10 @@ export function applyCartToCharacter(baseCharacter: CharacterFull, cart: CartIte
     skills,
     talents,
     powers,
+    elite_advances,
     psy_rating,
+    fate_points_max,
+    fate_points_current,
   };
 }
 
@@ -358,12 +384,19 @@ export function buildCheckoutPayload(
   const hasTalent = cart.some(c => c.category === 'Talent');
   const hasPower = cart.some(c => c.category === 'Power');
   const hasPR = cart.some(c => c.category === 'Psy Rating');
+  const hasEA = cart.some(c => c.category === 'Elite Advance');
+  const hasFateBonus = cart.some(c => c.category === 'Elite Advance' && (c.fateBonus || 0) > 0);
 
   if (hasChar) payload.characteristics = finalChar.characteristics;
   if (hasSkill) payload.skills = finalChar.skills;
   if (hasTalent) payload.talents = finalChar.talents;
   if (hasPower) payload.powers = finalChar.powers;
   if (hasPR) payload.psy_rating = finalChar.psy_rating;
+  if (hasEA) payload.elite_advances = finalChar.elite_advances;
+  if (hasFateBonus) {
+    payload.fate_points_max = finalChar.fate_points_max;
+    payload.fate_points_current = finalChar.fate_points_current;
+  }
 
   return payload;
 }
@@ -644,10 +677,8 @@ function meetsAtomicRequirement(
   const eaSuffixMatch = req.match(/^(.+?)\s+elite\s+advance$/i);
   if (eaSuffixMatch) {
     const eaName = eaSuffixMatch[1].trim().toLowerCase();
-    // If character has elite_advances tracked, check it; otherwise allow if it's a campaign EA like Auric-Class
     const eas = (char.elite_advances || []).map(e => e.toLowerCase());
-    if (eas.includes(eaName)) return true;
-    return eaName.includes('auric') || eaName.includes('exemplar') || eaName.includes('veteran');
+    return eas.some(e => e === eaName || e.startsWith(`${eaName} (`) || e.includes(eaName));
   }
 
   // Direct matches against Powers, Talents, Skills, Traits/EAs
@@ -936,6 +967,15 @@ export function removeCartItemWithCascade(
           if (!knownLower.has(item.technique.trim().toLowerCase()) && knownLower.size >= curPR) {
             valid = false;
             reason = `Requires Psy Rating ${knownLower.size + 1} to unlock a new Psychic Technique (${item.technique})`;
+          }
+        }
+      } else if (item.category === 'Elite Advance') {
+        if (item.requiresEliteAdvance) {
+          const reqLower = item.requiresEliteAdvance.toLowerCase();
+          const hasReq = (runningChar.elite_advances || []).some(e => e.toLowerCase().includes(reqLower));
+          if (!hasReq) {
+            valid = false;
+            reason = `Requires ${item.requiresEliteAdvance}`;
           }
         }
       }

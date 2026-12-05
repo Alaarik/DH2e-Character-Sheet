@@ -52,6 +52,7 @@ export interface CharacterSummary {
   fate_points_current: number | null;
   fate_points_max: number | null;
   influence: number | null;
+  elite_advances?: string[];
 }
 
 export interface Characteristic {

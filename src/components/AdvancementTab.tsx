@@ -54,6 +54,14 @@ export interface PowerTemplate {
   special: string;
 }
 
+export interface EliteAdvanceTemplate {
+  name: string;
+  cost: number;
+  creationOnly: boolean;
+  requirements: string;
+  otherChanges?: string;
+}
+
 interface Props {
   character: CharacterFull;
   update: (updates: Record<string, unknown>) => Promise<void>;
@@ -77,12 +85,13 @@ export default function AdvancementTab({ character, update }: Props) {
   const [addingAptitude, setAddingAptitude] = useState(false);
   const [talentTemplates, setTalentTemplates] = useState<TalentTemplate[]>([]);
   const [powerTemplates, setPowerTemplates] = useState<PowerTemplate[]>([]);
+  const [eliteAdvanceTemplates, setEliteAdvanceTemplates] = useState<EliteAdvanceTemplate[]>([]);
   const [addingTalent, setAddingTalent] = useState(false);
   const [talentSearch, setTalentSearch] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState<TalentTemplate | null>(null);
   const [selectedSpec, setSelectedSpec] = useState('');
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
-    chars: true, skills: false, talents: false, powers: false, ledger: false
+    chars: true, skills: false, talents: false, powers: false, elite: false, ledger: false
   });
   const [confirmPurchase, setConfirmPurchase] = useState<PendingCartDraft | null>(null);
   const [isFree, setIsFree] = useState(false);
@@ -143,6 +152,15 @@ export default function AdvancementTab({ character, update }: Props) {
     fetch('/api/powers/templates', { credentials: 'include' })
       .then(r => r.ok ? r.json() : [])
       .then(data => setPowerTemplates(Array.isArray(data) ? data : []))
+      .catch(() => {});
+
+    fetch('/api/chargen/data', { credentials: 'include' })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        if (data && Array.isArray(data.eliteAdvances)) {
+          setEliteAdvanceTemplates(data.eliteAdvances.filter((ea: EliteAdvanceTemplate) => !ea.creationOnly));
+        }
+      })
       .catch(() => {});
   }, []);
 
@@ -222,6 +240,15 @@ export default function AdvancementTab({ character, update }: Props) {
       updates.powers = (character.powers || []).filter(p => p.name !== purchase.name);
     } else if (purchase.category === 'Psy Rating') {
       updates.psy_rating = Math.max(0, (character.psy_rating || 0) - 1);
+    } else if (purchase.category === 'Elite Advance') {
+      updates.elite_advances = (character.elite_advances || []).filter(
+        e => e.toLowerCase() !== purchase.name.toLowerCase()
+      );
+      if (/^(auric|exemplar)[\s-]*class\s+operative/i.test(purchase.name)) {
+        const nextMax = Math.max(0, (character.fate_points_max || 0) - 1);
+        updates.fate_points_max = nextMax;
+        updates.fate_points_current = Math.min(nextMax, Math.max(0, (character.fate_points_current || 0) - 1));
+      }
     }
 
     await update(updates);
@@ -939,6 +966,100 @@ export default function AdvancementTab({ character, update }: Props) {
               })()}
             </div>
           </>
+        )}
+      </div>
+
+      {/* Elite Advances (Auric-Class, Exemplar-Class, Psyker, Sister, Veteran, etc.) */}
+      <div style={{ marginBottom: 'var(--space-md)' }}>
+        <div className="skill-category" style={{ cursor: 'pointer' }} onClick={() => toggle('elite')}>
+          {expandedSections.elite ? '▼' : '▶'} Elite Advances ({(previewCharacter.elite_advances || []).length})
+        </div>
+        {expandedSections.elite && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px' }}>
+            {(eliteAdvanceTemplates.length > 0 ? eliteAdvanceTemplates : [
+              { name: 'Auric-Class Operative', cost: 0, creationOnly: false, requirements: 'Accomplished Penance; WS/BS 35; Stats 30; Influence 30; Athletics & Dodge/Parry +0' },
+              { name: 'Exemplar-Class Operative (Martial Competency)', cost: 300, creationOnly: false, requirements: 'Auric-Class Operative; WS/BS 50; Influence 60; Martial skills' },
+              { name: 'Exemplar-Class Operative (Investigative Competency)', cost: 300, creationOnly: false, requirements: 'Auric-Class Operative; INT/PER/FEL 50; Influence 60; Investigative skills' },
+            ]).map(ea => {
+              const eaLower = ea.name.toLowerCase();
+              const owned = (previewCharacter.elite_advances || []).some(e => e.toLowerCase() === eaLower);
+              const inCart = cart.some(c => c.category === 'Elite Advance' && c.eliteAdvanceName.toLowerCase() === eaLower);
+              const needsAuric = /exemplar[\s-]*class\s+operative|rogue\s+trader\s+house\s+von\s+vitriol/i.test(ea.name);
+              const hasAuric = (previewCharacter.elite_advances || []).some(e => /auric[\s-]*class\s+operative/i.test(e));
+              const blockedByAuric = needsAuric && !hasAuric;
+              const isOperativePromo = /^(auric|exemplar)[\s-]*class\s+operative/i.test(ea.name);
+              const fateBonus = isOperativePromo ? 1 : 0;
+              const flairNote = /exemplar/i.test(ea.name)
+                ? 'Unlocks Exemplar-Class Flair · +1 Fate Point'
+                : /auric/i.test(ea.name)
+                  ? 'Unlocks Auric-Class Flair · +1 Fate Point'
+                  : null;
+
+              return (
+                <div
+                  key={ea.name}
+                  className="glass-card"
+                  style={{
+                    padding: '10px 12px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '10px',
+                    opacity: blockedByAuric ? 0.6 : 1,
+                    borderLeft: isOperativePromo
+                      ? `3px solid ${/exemplar/i.test(ea.name) ? '#dc2626' : '#fbbf24'}`
+                      : undefined,
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
+                      {ea.name}
+                    </div>
+                    {flairNote && (
+                      <div style={{ fontSize: '0.72rem', color: /exemplar/i.test(ea.name) ? '#fca5a5' : '#fcd34d', marginTop: 2 }}>
+                        ✦ {flairNote}
+                      </div>
+                    )}
+                    {ea.requirements && (
+                      <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                        Req: {ea.requirements}
+                      </div>
+                    )}
+                    {blockedByAuric && (
+                      <div style={{ fontSize: '0.7rem', color: '#f87171', marginTop: 2 }}>
+                        Requires Auric-Class Operative first
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ flexShrink: 0 }}>
+                    {owned ? (
+                      <span className="badge" style={{ fontSize: '0.7rem' }}>
+                        {inCart ? 'In Cart' : '✓ Applied'}
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn--primary"
+                        disabled={blockedByAuric}
+                        style={{ fontSize: '0.76rem', padding: '4px 10px' }}
+                        onClick={() => setConfirmPurchase({
+                          category: 'Elite Advance',
+                          eliteAdvanceName: ea.name,
+                          requiresEliteAdvance: needsAuric ? 'Auric-Class Operative' : null,
+                          fateBonus,
+                          name: ea.name,
+                          level: 'Elite Advance',
+                          cost: ea.cost,
+                        })}
+                      >
+                        {ea.cost === 0 ? 'Apply (0 xp)' : `Buy (${ea.cost} xp)`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
 

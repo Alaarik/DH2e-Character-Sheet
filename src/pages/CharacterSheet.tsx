@@ -15,6 +15,8 @@ import FeaturesTab from '../components/FeaturesTab';
 import SendRollModal, { PendingRoll } from '../components/SendRollModal';
 import PortraitModal from '../components/PortraitModal';
 import PortraitLightbox from '../components/PortraitLightbox';
+import OperativeFlairBadge from '../components/OperativeFlairBadge';
+import { resolveOperativeFlair } from '../data/operativeFlair';
 import { getPortraitThumbUrl } from '../utils/portraitUtils';
 import { computeInitiativeSummary, computeFatigueSummary } from '../data/derivedStats';
 
@@ -339,8 +341,11 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
           </div>
         )}
 
-        {/* Character Header */}
-        <div className="char-header">
+        {/* Character Header (styled with live Reprobate / Auric / Exemplar Operative Flair) */}
+        {(() => {
+          const operativeFlair = resolveOperativeFlair(character.elite_advances, character.traits);
+          return (
+        <div className={`char-header char-header--flair ${operativeFlair.className}`}>
           <div style={{ position: 'relative', flexShrink: 0 }}>
             {character.portrait_url ? (
               <img
@@ -403,9 +408,12 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
               📷
             </button>
           </div>
-          <div>
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div style={{ marginBottom: 4 }}>
+              <OperativeFlairBadge flair={operativeFlair} showClearance />
+            </div>
             <h1 className="char-header__name">{character.name}</h1>
-            <div className="char-header__badges">
+            <div className="char-header__badges" style={{ flexWrap: 'wrap' }}>
               {character.psy_rating && character.psy_rating > 0 && (
                 <span className="badge">☸ PR {character.psy_rating}</span>
               )}
@@ -427,6 +435,8 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
             </div>
           </div>
         </div>
+          );
+        })()}
 
         {/* Tab Content */}
         {activeTab === 'stats' && (

@@ -1,4 +1,6 @@
 import { useCharacterList } from '../hooks/useCharacter';
+import OperativeFlairBadge from './OperativeFlairBadge';
+import { resolveOperativeFlair } from '../data/operativeFlair';
 import { getPortraitThumbUrl } from '../utils/portraitUtils';
 
 interface Props {
@@ -30,7 +32,9 @@ export default function CharacterJournalPicker({ onSelect, onClose }: Props) {
           <div className="journal-picker__state">NO OPERATIVES ON RECORD</div>
         ) : (
           <div className="journal-picker__list">
-            {characters.map(char => (
+            {characters.map(char => {
+              const flair = resolveOperativeFlair(char.elite_advances);
+              return (
               <button
                 key={char.id}
                 className="journal-picker__item"
@@ -44,10 +48,14 @@ export default function CharacterJournalPicker({ onSelect, onClose }: Props) {
                     loading="lazy"
                   />
                 )}
-                <span className="journal-picker__item-name">{char.name}</span>
+                <span className="journal-picker__item-name" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}>
+                  <span>{char.name}</span>
+                  <OperativeFlairBadge flair={flair} compact />
+                </span>
                 <span className="journal-picker__item-arrow">→</span>
               </button>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

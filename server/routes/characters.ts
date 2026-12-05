@@ -27,7 +27,7 @@ router.get('/', (req: Request, res: Response) => {
     const characters = (db.prepare(`
       SELECT c.id, c.name, c.discord_user_id, u.username AS owner_username,
              c.portrait_url, c.theme_color, c.psy_rating, c.wounds,
-             c.fate_points_current, c.fate_points_max, c.influence, c.chargen_log
+             c.fate_points_current, c.fate_points_max, c.influence, c.elite_advances, c.chargen_log
       FROM characters c
       LEFT JOIN users u ON u.discord_id = c.discord_user_id
       ORDER BY COALESCE(u.username, c.discord_user_id), c.name
@@ -39,22 +39,38 @@ router.get('/', (req: Request, res: Response) => {
           chargen_has_manual = !!parsed.hasManualEntry;
         } catch {}
       }
+      let elite_advances: string[] = [];
+      if (typeof c.elite_advances === 'string') {
+        try {
+          const parsed = JSON.parse(c.elite_advances);
+          if (Array.isArray(parsed)) elite_advances = parsed;
+        } catch {}
+      }
       const { chargen_log: _omit, ...rest } = c;
-      return { ...rest, chargen_has_manual };
+      return { ...rest, elite_advances, chargen_has_manual };
     });
     res.json(characters);
     return;
   }
 
-  const characters = db.prepare(`
+  const characters = (db.prepare(`
     SELECT c.id, c.name, c.discord_user_id, u.username AS owner_username,
            c.portrait_url, c.theme_color, c.psy_rating, c.wounds,
-           c.fate_points_current, c.fate_points_max, c.influence
+           c.fate_points_current, c.fate_points_max, c.influence, c.elite_advances
     FROM characters c
     LEFT JOIN users u ON u.discord_id = c.discord_user_id
     WHERE c.discord_user_id = ?
     ORDER BY c.name
-  `).all(userId);
+  `).all(userId) as any[]).map(c => {
+    let elite_advances: string[] = [];
+    if (typeof c.elite_advances === 'string') {
+      try {
+        const parsed = JSON.parse(c.elite_advances);
+        if (Array.isArray(parsed)) elite_advances = parsed;
+      } catch {}
+    }
+    return { ...c, elite_advances };
+  });
   res.json(characters);
 });
 
