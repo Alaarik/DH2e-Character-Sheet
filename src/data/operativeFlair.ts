@@ -33,7 +33,8 @@ export function resolveOperativeFlair(
     .filter(Boolean);
 
   // Highest rank takes precedence: Exemplar > Auric > Reprobate
-  const exemplarEntry = entries.find(e => /exemplar[\s-]*class\s+operative/i.test(e));
+  // Anchored so companion talents or free-text mentions (e.g. "Auric-Class Operative Companion") never false-match
+  const exemplarEntry = entries.find(e => /^exemplar[\s-]*class\s+operative(?:\s*\(|$)/i.test(e));
   if (exemplarEntry) {
     const competency: 'Martial' | 'Investigative' | null = /martial/i.test(exemplarEntry)
       ? 'Martial'
@@ -54,7 +55,7 @@ export function resolveOperativeFlair(
     };
   }
 
-  const auricEntry = entries.find(e => /auric[\s-]*class\s+operative/i.test(e));
+  const auricEntry = entries.find(e => /^auric[\s-]*class\s+operative(?:\s*\(|$)/i.test(e));
   if (auricEntry) {
     return {
       tier: 'auric',

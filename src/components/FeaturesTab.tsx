@@ -43,12 +43,14 @@ export default function FeaturesTab({ character, update }: Props) {
   const handleAddEliteAdvance = async (eaName: string) => {
     if (!eaName) return;
     if (currentEliteAdvances.some(e => e.toLowerCase() === eaName.toLowerCase())) return;
-    const next = [...currentEliteAdvances, eaName];
+    const isExemplar = /^exemplar[\s-]*class\s+operative(?:\s*\(|$)/i.test(eaName);
+    // Exemplar competencies are mutually exclusive: switching replaces any prior Exemplar entry
+    let next = isExemplar
+      ? currentEliteAdvances.filter(e => !/^exemplar[\s-]*class\s+operative(?:\s*\(|$)/i.test(e))
+      : [...currentEliteAdvances];
+    next.push(eaName);
     // Applying Exemplar automatically implies Auric if not already recorded
-    if (
-      /exemplar[\s-]*class\s+operative/i.test(eaName) &&
-      !next.some(e => /auric[\s-]*class\s+operative/i.test(e))
-    ) {
+    if (isExemplar && !next.some(e => /^auric[\s-]*class\s+operative(?:\s*\(|$)/i.test(e))) {
       next.unshift('Auric-Class Operative');
     }
     await update({ elite_advances: next });
@@ -57,8 +59,8 @@ export default function FeaturesTab({ character, update }: Props) {
   const handleRemoveEliteAdvance = async (eaName: string) => {
     let next = currentEliteAdvances.filter(e => e.toLowerCase() !== eaName.toLowerCase());
     // Removing Auric also strips Exemplar if present so rank progression stays consistent
-    if (/auric[\s-]*class\s+operative/i.test(eaName)) {
-      next = next.filter(e => !/exemplar[\s-]*class\s+operative/i.test(e));
+    if (/^auric[\s-]*class\s+operative(?:\s*\(|$)/i.test(eaName)) {
+      next = next.filter(e => !/^exemplar[\s-]*class\s+operative(?:\s*\(|$)/i.test(e));
     }
     await update({ elite_advances: next });
   };

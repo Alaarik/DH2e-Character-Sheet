@@ -241,10 +241,17 @@ export default function AdvancementTab({ character, update }: Props) {
     } else if (purchase.category === 'Psy Rating') {
       updates.psy_rating = Math.max(0, (character.psy_rating || 0) - 1);
     } else if (purchase.category === 'Elite Advance') {
+      if (
+        /^auric[\s-]*class\s+operative(?:\s*\(|$)/i.test(purchase.name) &&
+        (character.elite_advances || []).some(e => /^exemplar[\s-]*class\s+operative(?:\s*\(|$)/i.test(e))
+      ) {
+        window.alert('Please refund Exemplar-Class Operative first before refunding Auric-Class Operative.');
+        return;
+      }
       updates.elite_advances = (character.elite_advances || []).filter(
         e => e.toLowerCase() !== purchase.name.toLowerCase()
       );
-      if (/^(auric|exemplar)[\s-]*class\s+operative/i.test(purchase.name)) {
+      if (/^(auric|exemplar)[\s-]*class\s+operative(?:\s*\(|$)/i.test(purchase.name)) {
         const nextMax = Math.max(0, (character.fate_points_max || 0) - 1);
         updates.fate_points_max = nextMax;
         updates.fate_points_current = Math.min(nextMax, Math.max(0, (character.fate_points_current || 0) - 1));
@@ -984,14 +991,18 @@ export default function AdvancementTab({ character, update }: Props) {
               const eaLower = ea.name.toLowerCase();
               const owned = (previewCharacter.elite_advances || []).some(e => e.toLowerCase() === eaLower);
               const inCart = cart.some(c => c.category === 'Elite Advance' && c.eliteAdvanceName.toLowerCase() === eaLower);
-              const needsAuric = /exemplar[\s-]*class\s+operative|rogue\s+trader\s+house\s+von\s+vitriol/i.test(ea.name);
-              const hasAuric = (previewCharacter.elite_advances || []).some(e => /auric[\s-]*class\s+operative/i.test(e));
+              const isExemplarRow = /^exemplar[\s-]*class\s+operative(?:\s*\(|$)/i.test(ea.name);
+              const hasAnyExemplar = (previewCharacter.elite_advances || []).some(e => /^exemplar[\s-]*class\s+operative(?:\s*\(|$)/i.test(e));
+              const blockedByOtherExemplar = isExemplarRow && hasAnyExemplar && !owned;
+              const needsAuric = /^exemplar[\s-]*class\s+operative|rogue\s+trader\s+house\s+von\s+vitriol/i.test(ea.name);
+              const hasAuric = (previewCharacter.elite_advances || []).some(e => /^auric[\s-]*class\s+operative(?:\s*\(|$)/i.test(e));
               const blockedByAuric = needsAuric && !hasAuric;
-              const isOperativePromo = /^(auric|exemplar)[\s-]*class\s+operative/i.test(ea.name);
+              const isBlocked = blockedByAuric || blockedByOtherExemplar;
+              const isOperativePromo = /^(auric|exemplar)[\s-]*class\s+operative(?:\s*\(|$)/i.test(ea.name);
               const fateBonus = isOperativePromo ? 1 : 0;
-              const flairNote = /exemplar/i.test(ea.name)
+              const flairNote = /^exemplar[\s-]*class\s+operative/i.test(ea.name)
                 ? 'Unlocks Exemplar-Class Flair · +1 Fate Point'
-                : /auric/i.test(ea.name)
+                : /^auric[\s-]*class\s+operative/i.test(ea.name)
                   ? 'Unlocks Auric-Class Flair · +1 Fate Point'
                   : null;
 
@@ -1005,9 +1016,9 @@ export default function AdvancementTab({ character, update }: Props) {
                     justifyContent: 'space-between',
                     alignItems: 'center',
                     gap: '10px',
-                    opacity: blockedByAuric ? 0.6 : 1,
+                    opacity: isBlocked ? 0.6 : 1,
                     borderLeft: isOperativePromo
-                      ? `3px solid ${/exemplar/i.test(ea.name) ? '#dc2626' : '#fbbf24'}`
+                      ? `3px solid ${/^exemplar/i.test(ea.name) ? '#dc2626' : '#fbbf24'}`
                       : undefined,
                   }}
                 >
@@ -1016,7 +1027,7 @@ export default function AdvancementTab({ character, update }: Props) {
                       {ea.name}
                     </div>
                     {flairNote && (
-                      <div style={{ fontSize: '0.72rem', color: /exemplar/i.test(ea.name) ? '#fca5a5' : '#fcd34d', marginTop: 2 }}>
+                      <div style={{ fontSize: '0.72rem', color: /^exemplar/i.test(ea.name) ? '#fca5a5' : '#fcd34d', marginTop: 2 }}>
                         ✦ {flairNote}
                       </div>
                     )}
@@ -1030,6 +1041,11 @@ export default function AdvancementTab({ character, update }: Props) {
                         Requires Auric-Class Operative first
                       </div>
                     )}
+                    {blockedByOtherExemplar && (
+                      <div style={{ fontSize: '0.7rem', color: '#f87171', marginTop: 2 }}>
+                        Already an Exemplar-Class Operative (only one Competency allowed)
+                      </div>
+                    )}
                   </div>
                   <div style={{ flexShrink: 0 }}>
                     {owned ? (
@@ -1040,7 +1056,7 @@ export default function AdvancementTab({ character, update }: Props) {
                       <button
                         type="button"
                         className="btn btn--primary"
-                        disabled={blockedByAuric}
+                        disabled={isBlocked}
                         style={{ fontSize: '0.76rem', padding: '4px 10px' }}
                         onClick={() => setConfirmPurchase({
                           category: 'Elite Advance',
