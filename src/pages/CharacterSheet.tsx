@@ -262,7 +262,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
     }
   };
 
-  if (loading || !character) {
+  if (!character || character.id !== characterId) {
     return (
       <div className="page">
         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 'var(--space-md)' }}>

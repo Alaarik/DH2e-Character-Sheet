@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 export interface ChargenResourceLog {
   method: 'rolled' | 'manual' | 'default';
@@ -243,21 +243,31 @@ export interface CharacterFull {
 export function useCharacterList(scope: 'own' | 'all' = 'own') {
   const [characters, setCharacters] = useState<CharacterSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const hasLoadedRef = useRef(false);
+  const latestListReqRef = useRef(0);
 
-  const refresh = useCallback(async () => {
-    setLoading(true);
+  const refresh = useCallback(async (silent?: boolean | unknown) => {
+    const reqSeq = ++latestListReqRef.current;
+    const isSilent = typeof silent === 'boolean' ? silent : hasLoadedRef.current;
+    if (!isSilent) setLoading(true);
     try {
       const url = scope === 'all' ? '/api/characters?scope=all' : '/api/characters';
       const res = await fetch(url, { credentials: 'include' });
       const data = await res.json();
-      setCharacters(Array.isArray(data) ? data : []);
+      if (reqSeq === latestListReqRef.current) {
+        setCharacters(Array.isArray(data) ? data : []);
+        hasLoadedRef.current = true;
+      }
     } catch (err) {
       console.error('Failed to load characters:', err);
     }
-    setLoading(false);
+    if (reqSeq === latestListReqRef.current) setLoading(false);
   }, [scope]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    hasLoadedRef.current = false;
+    refresh(false);
+  }, [refresh]);
 
   return { characters, loading, refresh };
 }
@@ -265,23 +275,27 @@ export function useCharacterList(scope: 'own' | 'all' = 'own') {
 export function useCharacter(id: number | null) {
   const [character, setCharacter] = useState<CharacterFull | null>(null);
   const [loading, setLoading] = useState(false);
+  const latestReqRef = useRef(0);
 
   const load = useCallback(async (charId: number, silent = false) => {
+    const reqSeq = ++latestReqRef.current;
     if (!silent) setLoading(true);
     try {
       const res = await fetch(`/api/characters/${charId}`, { credentials: 'include' });
       if (res.ok) {
         const data = await res.json();
-        setCharacter(data);
+        if (reqSeq === latestReqRef.current) {
+          setCharacter(data);
+        }
       }
     } catch (err) {
       console.error('Failed to load character:', err);
     }
-    if (!silent) setLoading(false);
+    if (reqSeq === latestReqRef.current) setLoading(false);
   }, []);
 
   useEffect(() => {
-    if (id !== null) load(id);
+    if (id !== null) load(id, false);
   }, [id, load]);
 
   // Pick up changes made from Discord (Fate Points, fatigue, ammo) when the user returns to the tab
@@ -308,13 +322,17 @@ export function useCharacter(id: number | null) {
         body: JSON.stringify(updates),
       });
       if (res.ok) {
-        // Reload full data
-        await load(character.id);
+        // Silently sync full data in-place without flashing skeletons or unmounting the sheet
+        await load(character.id, true);
       }
     } catch (err) {
       console.error('Failed to update character:', err);
     }
   }, [character, load]);
 
-  return { character, loading, update, reload: () => character && load(character.id) };
+  const reload = useCallback(async () => {
+    if (id !== null) await load(id, true);
+  }, [id, load]);
+
+  return { character, loading, update, reload };
 }
