@@ -68,11 +68,13 @@ export function isGmOrAdmin(role?: UserRole): boolean {
   return role === 'gm' || role === 'admin';
 }
 
+export const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
 export function generateToken(user: Omit<AuthUser, 'role'> & { role?: UserRole }): string {
   return jwt.sign(
     { discord_id: user.discord_id, username: user.username, avatar_url: user.avatar_url },
     JWT_SECRET,
-    { expiresIn: '7d' }
+    { expiresIn: '30d' }
   );
 }
 

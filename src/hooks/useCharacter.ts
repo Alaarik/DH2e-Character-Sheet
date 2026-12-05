@@ -49,6 +49,7 @@ export interface CharacterSummary {
   psy_rating: number | null;
   wounds: number | null;
   wounds_max?: number | null;
+  sound_const_wounds?: number | null;
   fate_points_current: number | null;
   fate_points_max: number | null;
   influence: number | null;
@@ -206,6 +207,7 @@ export interface CharacterFull {
   armour_monger_maintained?: number | boolean | null;
   wounds: number | null;
   wounds_max?: number | null;
+  sound_const_wounds?: number | null;
   fate_points_current: number | null;
   fate_points_max: number | null;
   fatigue: number;

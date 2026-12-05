@@ -70,7 +70,7 @@ interface Props {
 type DistributiveOmit<T, K extends keyof any> = T extends any ? Omit<T, K> : never;
 type PendingCartDraft = DistributiveOmit<CartItem, 'id' | 'isFree' | 'freeReason'>;
 
-const STACKABLE_TALENT_RE = /^(sound constitution|infused knowledge|jaded|undisciplined psyker|armour-monger)/i;
+const STACKABLE_TALENT_RE = /^(infused knowledge|jaded|undisciplined psyker|armour-monger)/i;
 
 export default function AdvancementTab({ character, update }: Props) {
   const [cart, setCart] = useState<CartItem[]>([]);

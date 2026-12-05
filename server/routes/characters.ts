@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import db from '../db.js';
+import db, { syncSoundConstitutionWounds } from '../db.js';
 import { authMiddleware, isGmOrAdmin } from '../middleware/auth.js';
 import { importFromGoogleSheet } from '../import.js';
 import { normalizeCharacterTraits } from '../traitUtils.js';
@@ -347,6 +347,8 @@ router.post('/', (req: Request, res: Response) => {
       }
     }
 
+    syncSoundConstitutionWounds(Number(charId));
+
     res.status(201).json({ id: charId, name });
   } catch (err: any) {
     if (err.message?.includes('UNIQUE constraint')) {
@@ -584,6 +586,9 @@ router.put('/:id', (req: Request, res: Response) => {
         insertXp.run(charId, xp.category, xp.name, xp.advance_level, xp.xp_cost || 0);
       }
     }
+
+    // Dynamically recalculate 2.5E Sound Constitution (+TB Wounds) whenever talents or Toughness change
+    syncSoundConstitutionWounds(Number(charId));
   });
 
   saveTransaction();

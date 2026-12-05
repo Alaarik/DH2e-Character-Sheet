@@ -487,6 +487,11 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                       <div style={{ fontSize: '0.65rem', color: healthBadge.color, fontWeight: 700, marginTop: '2px' }}>
                         {healthBadge.label}
                       </div>
+                      {(character.sound_const_wounds ?? 0) > 0 && (
+                        <div style={{ fontSize: '0.6rem', color: 'var(--text-secondary)', marginTop: '1px' }}>
+                          incl. +{character.sound_const_wounds} Sound Const.
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
@@ -977,6 +982,11 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                 type="number"
               />
             </label>
+            {(character.sound_const_wounds ?? 0) > 0 && (
+              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                Includes <strong>+{character.sound_const_wounds}</strong> from <strong>Sound Constitution</strong> (auto-recalculates whenever Toughness Bonus changes).
+              </div>
+            )}
           </div>
           <div className="modal-sheet__actions">
             <button className="btn" onClick={() => setEditingWounds(null)}>Cancel</button>

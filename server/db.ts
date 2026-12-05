@@ -289,6 +289,9 @@ try {
   db.exec(`UPDATE characters SET wounds_max = wounds WHERE wounds_max IS NULL AND wounds IS NOT NULL`);
 } catch {}
 try {
+  db.exec(`ALTER TABLE characters ADD COLUMN sound_const_wounds INTEGER DEFAULT 0`);
+} catch {}
+try {
   // Migrate character_armor to remove UNIQUE constraint and location CHECK
   // SQLite doesn't support DROP CONSTRAINT, so we must recreate the table
   // We check if it still has the UNIQUE index. If so, we migrate.
@@ -337,4 +340,67 @@ try {
   }
 } catch (e) {
   console.error('Failed to normalize character traits/features', e);
+}
+
+/**
+ * Passion's 2.5E Sound Constitution (dh25.txt:677-680):
+ * Grants Wounds equal to Toughness Bonus (TB, including Unnatural Toughness),
+ * dynamically recalculated whenever Sound Constitution is gained/lost or TB changes.
+ */
+export function syncSoundConstitutionWounds(charId: number): { applied: number; delta: number } {
+  const char = db.prepare(
+    `SELECT wounds, wounds_max, sound_const_wounds FROM characters WHERE id = ?`
+  ).get(charId) as { wounds: number | null; wounds_max: number | null; sound_const_wounds: number | null } | undefined;
+  if (!char) return { applied: 0, delta: 0 };
+  if (char.wounds === null && char.wounds_max === null) return { applied: 0, delta: 0 };
+
+  const hasTalent = Boolean(
+    db.prepare(
+      `SELECT 1 FROM talents WHERE character_id = ? AND (LOWER(TRIM(name)) = 'sound constitution' OR LOWER(TRIM(name)) LIKE 'sound constitution (%') LIMIT 1`
+    ).get(charId)
+  );
+
+  const tRow = db.prepare(
+    `SELECT total, unnatural FROM characteristics WHERE character_id = ? AND UPPER(abbrev) = 'T' LIMIT 1`
+  ).get(charId) as { total: number | null; unnatural: number | null } | undefined;
+
+  const tb = tRow
+    ? Math.max(0, Math.floor(Math.max(0, Number(tRow.total) || 0) / 10) + (Number(tRow.unnatural) || 0))
+    : 0;
+
+  const targetBonus = hasTalent ? tb : 0;
+  const prevBonus = Number(char.sound_const_wounds ?? 0) || 0;
+  const delta = targetBonus - prevBonus;
+
+  if (delta !== 0) {
+    const baseMax = char.wounds_max !== null && char.wounds_max !== undefined
+      ? Number(char.wounds_max)
+      : Number(char.wounds ?? 0);
+    const baseCur = Number(char.wounds ?? baseMax);
+    const nextMax = Math.max(0, baseMax + delta);
+    let nextCur = baseCur + delta;
+    if (delta < 0 && baseCur <= baseMax && nextCur > nextMax) {
+      nextCur = nextMax;
+    }
+    db.prepare(
+      `UPDATE characters SET wounds = ?, wounds_max = ?, sound_const_wounds = ?, updated_at = datetime('now') WHERE id = ?`
+    ).run(nextCur, nextMax, targetBonus, charId);
+  }
+
+  return { applied: targetBonus, delta };
+}
+
+// Idempotent startup sync: apply 2.5E Sound Constitution (+TB Wounds) to any existing characters who already have it
+try {
+  const scChars = db.prepare(`
+    SELECT DISTINCT c.id
+    FROM characters c
+    LEFT JOIN talents t ON t.character_id = c.id AND (LOWER(TRIM(t.name)) = 'sound constitution' OR LOWER(TRIM(t.name)) LIKE 'sound constitution (%')
+    WHERE t.id IS NOT NULL OR COALESCE(c.sound_const_wounds, 0) != 0
+  `).all() as { id: number }[];
+  for (const row of scChars) {
+    syncSoundConstitutionWounds(row.id);
+  }
+} catch (e) {
+  console.error('Failed to sync Sound Constitution wounds on startup', e);
 }
