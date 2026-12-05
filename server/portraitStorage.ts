@@ -122,22 +122,51 @@ export function savePortraitPair(
   return `/uploads/portraits/${baseName}.${fullExt}`;
 }
 
-const LOCAL_PORTRAIT_RE = /^\/uploads\/portraits\/(char_\d+_[a-f0-9]{12})\.(webp|jpg|png)$/;
+const LOCAL_PORTRAIT_RE = /^\/uploads\/portraits\/(char_(\d+)_[a-f0-9]{12})\.(webp|jpg|png)$/;
 
 export function isLocalPortraitUrl(url: string | null | undefined): boolean {
   return Boolean(url && LOCAL_PORTRAIT_RE.test(url.trim()));
 }
 
 /**
- * Safely delete a locally uploaded portrait and its matching `_thumb` file.
- * Ignores external URLs and rejects any path traversal attempts via strict regex matching.
+ * Validate a portrait_url submitted via character create/update routes:
+ * - null / '' -> null
+ * - local /uploads/portraits/char_<id>_<hash>.<ext> -> only allowed if <id> matches charId (prevents cross-character IDOR)
+ * - external URL -> must be valid http:// or https:// (blocks javascript:, data:, etc.)
  */
-export function deletePortraitFiles(portraitUrl: string | null | undefined): void {
+export function sanitizePortraitUrlForCharacter(raw: unknown, charId?: number): string | null {
+  if (raw === null || raw === '') return null;
+  if (typeof raw !== 'string') {
+    throw new Error('Invalid portrait_url value.');
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const localMatch = trimmed.match(LOCAL_PORTRAIT_RE);
+  if (localMatch) {
+    const ownerCharId = parseInt(localMatch[2], 10);
+    if (charId !== undefined && ownerCharId !== charId) {
+      throw new Error('Cannot reference another character\'s uploaded portrait.');
+    }
+    return trimmed;
+  }
+
+  return validateExternalPortraitUrl(trimmed);
+}
+
+/**
+ * Safely delete a locally uploaded portrait and its matching `_thumb` file.
+ * Ignores external URLs, rejects path traversal via strict regex, and optionally enforces charId ownership.
+ */
+export function deletePortraitFiles(portraitUrl: string | null | undefined, expectedCharId?: number): void {
   if (!portraitUrl) return;
   const match = portraitUrl.trim().match(LOCAL_PORTRAIT_RE);
   if (!match) return;
 
-  const [, baseName, ext] = match;
+  const [, baseName, ownerIdStr, ext] = match;
+  if (expectedCharId !== undefined && parseInt(ownerIdStr, 10) !== expectedCharId) {
+    return;
+  }
   const fullPath = path.join(PORTRAITS_DIR, `${baseName}.${ext}`);
   const thumbPath = path.join(PORTRAITS_DIR, `${baseName}_thumb.${ext}`);
 

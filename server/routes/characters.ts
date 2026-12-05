@@ -8,6 +8,7 @@ import {
   deletePortraitFiles,
   MAX_FULL_BYTES,
   MAX_THUMB_BYTES,
+  sanitizePortraitUrlForCharacter,
   savePortraitPair,
   validateExternalPortraitUrl,
 } from '../portraitStorage.js';
@@ -215,6 +216,16 @@ router.post('/', (req: Request, res: Response) => {
     return;
   }
 
+  let safePortraitUrl: string | null = null;
+  if (portrait_url !== undefined && portrait_url !== null && portrait_url !== '') {
+    try {
+      safePortraitUrl = validateExternalPortraitUrl(portrait_url);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Invalid portrait_url' });
+      return;
+    }
+  }
+
   try {
     const initWounds = wounds ?? null;
     const initWoundsMax = wounds_max ?? initWounds;
@@ -222,7 +233,7 @@ router.post('/', (req: Request, res: Response) => {
       INSERT INTO characters (discord_user_id, name, portrait_url, theme_color, total_xp, aptitudes, fate_points_current, fate_points_max, wounds, wounds_max, psy_rating, traits, elite_advances, influence, insanity_points, corruption, chargen_log)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      userId, name, portrait_url || null, theme_color || '#8b5cf6',
+      userId, name, safePortraitUrl, theme_color || '#8b5cf6',
       total_xp || 0,
       JSON.stringify(aptitudes || []),
       fate_points_max || 0,
@@ -359,12 +370,22 @@ router.put('/:id', (req: Request, res: Response) => {
     inventory, talents, xp_purchases, traits, elite_advances, cybernetics
   } = req.body;
 
+  let sanitizedPortraitUrl: string | null | undefined = undefined;
+  if (portrait_url !== undefined) {
+    try {
+      sanitizedPortraitUrl = sanitizePortraitUrlForCharacter(portrait_url, existing.id);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Invalid portrait_url' });
+      return;
+    }
+  }
+
   // Update character base fields
   const updates: string[] = [];
   const values: any[] = [];
 
   const fields: Record<string, any> = {
-    name, portrait_url, theme_color, psy_rating, psyker_type, psy_focus, main_discipline,
+    name, portrait_url: sanitizedPortraitUrl, theme_color, psy_rating, psyker_type, psy_focus, main_discipline,
     psychic_potential,
     armour_monger_maintained: armour_monger_maintained === true || armour_monger_maintained === 1 ? 1 : (armour_monger_maintained === false || armour_monger_maintained === 0 ? 0 : undefined),
     wounds, wounds_max, fate_points_current, fate_points_max, fatigue, corruption, insanity_points, influence,
@@ -552,8 +573,8 @@ router.put('/:id', (req: Request, res: Response) => {
   saveTransaction();
 
   // If portrait_url changed away from a previously uploaded local file, clean up the replaced files
-  if (portrait_url !== undefined && existing.portrait_url && existing.portrait_url !== portrait_url) {
-    deletePortraitFiles(existing.portrait_url);
+  if (sanitizedPortraitUrl !== undefined && existing.portrait_url && existing.portrait_url !== sanitizedPortraitUrl) {
+    deletePortraitFiles(existing.portrait_url, existing.id);
   }
 
   res.json({ ok: true });
@@ -604,7 +625,7 @@ router.post('/:id/portrait', (req: Request, res: Response) => {
 
     // Delete replaced local portrait files (if different from the newly written hash)
     if (existing.portrait_url && existing.portrait_url !== nextPortraitUrl) {
-      deletePortraitFiles(existing.portrait_url);
+      deletePortraitFiles(existing.portrait_url, charId);
     }
 
     res.json({ ok: true, portrait_url: nextPortraitUrl });
@@ -636,7 +657,7 @@ router.delete('/:id/portrait', (req: Request, res: Response) => {
 
   db.prepare(`UPDATE characters SET portrait_url = NULL, updated_at = datetime('now') WHERE id = ?`).run(charId);
   if (existing.portrait_url) {
-    deletePortraitFiles(existing.portrait_url);
+    deletePortraitFiles(existing.portrait_url, charId);
   }
   res.json({ ok: true, portrait_url: null });
 });
@@ -682,9 +703,9 @@ router.delete('/:id', (req: Request, res: Response) => {
   const charId = req.params.id as string;
 
   const existing = (isAdmin
-    ? db.prepare(`SELECT portrait_url FROM characters WHERE id = ?`).get(charId)
-    : db.prepare(`SELECT portrait_url FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, userId)) as
-    | { portrait_url: string | null }
+    ? db.prepare(`SELECT id, portrait_url FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id, portrait_url FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, userId)) as
+    | { id: number; portrait_url: string | null }
     | undefined;
 
   const result = isAdmin
@@ -695,7 +716,7 @@ router.delete('/:id', (req: Request, res: Response) => {
     return;
   }
   if (existing?.portrait_url) {
-    deletePortraitFiles(existing.portrait_url);
+    deletePortraitFiles(existing.portrait_url, existing.id);
   }
   res.json({ ok: true });
 });

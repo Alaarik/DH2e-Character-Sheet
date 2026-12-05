@@ -350,6 +350,13 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                 style={{ cursor: 'pointer' }}
                 title="Click to view full character art"
                 onClick={() => setShowPortraitLightbox(true)}
+                onError={(e) => {
+                  const el = e.currentTarget;
+                  if (character.portrait_url && el.dataset.fallbackApplied !== '1') {
+                    el.dataset.fallbackApplied = '1';
+                    el.src = character.portrait_url;
+                  }
+                }}
               />
             ) : (
               <button

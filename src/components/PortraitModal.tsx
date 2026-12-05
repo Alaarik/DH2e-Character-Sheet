@@ -41,6 +41,14 @@ export default function PortraitModal({
   const [dropActive, setDropActive] = useState<boolean>(false);
   const dragStartRef = useRef<{ ptrX: number; ptrY: number; offX: number; offY: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [externalUrl, setExternalUrl] = useState<string>(
     currentPortraitUrl && /^https?:\/\//i.test(currentPortraitUrl) ? currentPortraitUrl : ''
@@ -87,6 +95,10 @@ export default function PortraitModal({
     const objUrl = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
+      if (!mountedRef.current) {
+        URL.revokeObjectURL(objUrl);
+        return;
+      }
       if (img.naturalWidth < 16 || img.naturalHeight < 16) {
         URL.revokeObjectURL(objUrl);
         setError('Image is too small (minimum 16×16 pixels).');

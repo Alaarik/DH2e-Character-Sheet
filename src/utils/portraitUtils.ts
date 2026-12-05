@@ -92,31 +92,41 @@ function encodeCanvasUnderLimit(
 
 /**
  * Render the uncropped full character art scaled to fit within 1024x1024.
+ * If an unusually noisy image still exceeds the byte target at lower quality, steps max dimension down (1024 -> 800 -> 640).
  */
 export function renderFullArt(
   img: HTMLImageElement,
   mime: 'image/webp' | 'image/jpeg'
 ): { dataUrl: string; bytes: number; width: number; height: number } {
-  const scale = Math.min(1, FULL_MAX_DIMENSION / Math.max(img.naturalWidth, img.naturalHeight));
-  const width = Math.max(1, Math.round(img.naturalWidth * scale));
-  const height = Math.max(1, Math.round(img.naturalHeight * scale));
+  const maxDims = [FULL_MAX_DIMENSION, 800, 640];
+  let best = { dataUrl: '', bytes: Infinity, width: 1, height: 1 };
 
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas 2D context unavailable.');
+  for (const maxDim of maxDims) {
+    const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+    const width = Math.max(1, Math.round(img.naturalWidth * scale));
+    const height = Math.max(1, Math.round(img.naturalHeight * scale));
 
-  if (mime === 'image/jpeg') {
-    ctx.fillStyle = '#111116';
-    ctx.fillRect(0, 0, width, height);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable.');
+
+    if (mime === 'image/jpeg') {
+      ctx.fillStyle = '#111116';
+      ctx.fillRect(0, 0, width, height);
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const encoded = encodeCanvasUnderLimit(canvas, mime, TARGET_MAX_FULL_BYTES, 0.84);
+    best = { ...encoded, width, height };
+    if (encoded.bytes <= TARGET_MAX_FULL_BYTES) {
+      return best;
+    }
   }
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, width, height);
-
-  const encoded = encodeCanvasUnderLimit(canvas, mime, TARGET_MAX_FULL_BYTES, 0.84);
-  return { ...encoded, width, height };
+  return best;
 }
 
 /**
