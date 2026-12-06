@@ -461,7 +461,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
           >
             <strong style={{ color: '#4ade80' }}>✓ Sent to #{sentInfo.channelName}!</strong>
             <div style={{ color: 'var(--text-secondary)', marginTop: 3 }}>
-              Next on the Discord panel: GM sets <strong>🏛️ Institutional Procurement &amp; Approves</strong> → you may click <strong>🩸 Sacrifice (+40)</strong> one at a time → click <strong>🎲 Roll Requisition</strong>.
+              Next on the Discord panel: GM reviews &amp; <strong>🏛️ Approves</strong> (adding Institutional Procurement / GM mods if applicable) → you may click <strong>🩸 Sacrifice (+40)</strong> one at a time → click <strong>🎲 Roll Requisition</strong>.
             </div>
           </div>
         )}

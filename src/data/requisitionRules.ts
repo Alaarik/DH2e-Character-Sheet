@@ -35,25 +35,27 @@ export const CRAFTSMANSHIP_MODS: Record<CraftsmanshipTier, number> = {
 };
 
 export const INSTITUTIONAL_PRESENCE_OPTIONS = [
-    { id: 'none', label: 'None (No Org Backing)', mod: null as number | null },
-    { id: 'minimal', label: 'Minimal (–10) — Lone liaison / minor safe house', mod: -10 },
-    { id: 'limited', label: 'Limited (+0) — Small office / modest warehouse', mod: 0 },
-    { id: 'local', label: 'Local (+10) — Precinct / garrison / voidship / guildhall', mod: 10 },
-    { id: 'major', label: 'Major (+20) — Planetary HQ / forge enclave / hive network', mod: 20 },
-    { id: 'dominant', label: 'Dominant (+30) — Sector command / forge world / capital', mod: 30 },
+    { id: 'none', label: 'None / Clear Presence', mod: null as number | null },
+    { id: 'minimal', label: 'Minimal (–10) — Lone liaison / minor safe house', mod: -10 as number | null },
+    { id: 'limited', label: 'Limited (+0) — Small office / modest warehouse', mod: 0 as number | null },
+    { id: 'local', label: 'Local (+10) — Precinct / garrison / voidship / guildhall', mod: 10 as number | null },
+    { id: 'major', label: 'Major (+20) — Planetary HQ / forge enclave / hive network', mod: 20 as number | null },
+    { id: 'dominant', label: 'Dominant (+30) — Sector command / forge world / capital', mod: 30 as number | null },
 ] as const;
 
 export const SUPPLY_CONDITIONS_OPTIONS = [
-    { id: 'collapsing', label: 'Collapsing (–30) — Routes severed / facilities destroyed', mod: -30 },
-    { id: 'strained', label: 'Strained (–20) — Severe shortages / blockade', mod: -20 },
-    { id: 'disrupted', label: 'Disrupted (–10) — Intermittent deliveries / raids', mod: -10 },
-    { id: 'stable', label: 'Stable (+0) — Functioning at expected level', mod: 0 },
-    { id: 'favorable', label: 'Favorable (+10) — Secure routes / recent resupply', mod: 10 },
-    { id: 'abundant', label: 'Abundant (+20) — Immense stockpiles / distribution centre', mod: 20 },
-    { id: 'saturated', label: 'Saturated (+30) — Principal production source / huge reserves', mod: 30 },
+    { id: 'none', label: 'None / Clear Supply Conditions', mod: null as number | null },
+    { id: 'collapsing', label: 'Collapsing (–30) — Routes severed / facilities destroyed', mod: -30 as number | null },
+    { id: 'strained', label: 'Strained (–20) — Severe shortages / blockade', mod: -20 as number | null },
+    { id: 'disrupted', label: 'Disrupted (–10) — Intermittent deliveries / raids', mod: -10 as number | null },
+    { id: 'stable', label: 'Stable (+0) — Functioning at expected level', mod: 0 as number | null },
+    { id: 'favorable', label: 'Favorable (+10) — Secure routes / recent resupply', mod: 10 as number | null },
+    { id: 'abundant', label: 'Abundant (+20) — Immense stockpiles / distribution centre', mod: 20 as number | null },
+    { id: 'saturated', label: 'Saturated (+30) — Principal production source / huge reserves', mod: 30 as number | null },
 ] as const;
 
 export const ORG_REMIT_OPTIONS = [
+    { id: 'none', label: 'None / Clear Organisational Remit', mod: null as number | null },
     { id: 'standard', label: 'Standard Issue (+20) — Routinely manufactures/issues item', mod: 20 as number | null },
     { id: 'routine', label: 'Routine Issue (+10) — Commonly stocks/acquires item', mod: 10 as number | null },
     { id: 'supported', label: 'Supported Issue (+0) — Within normal activities, not local stock', mod: 0 as number | null },
@@ -177,7 +179,8 @@ export function getTradeInBonus(availRaw: string | number): number {
 
 /**
  * Passion's 2.5E Institutional Procurement modifier (dh25.txt:1472-1544).
- * Presence + Supply + Remit, clamped to [-30, +30]. Unsupported = disabled (0).
+ * Only sums factors explicitly selected by the GM (Presence / Supply / Remit), clamped to [-30, +30].
+ * Unsupported = disabled (0). Leaving all unset returns active: false (0).
  */
 export function calculateInstitutionalProcurement(input: {
     presence?: string;
@@ -185,30 +188,50 @@ export function calculateInstitutionalProcurement(input: {
     remit?: string;
     proscribedMod?: number;
 }): { active: boolean; rawSum: number; clampedMod: number; label: string; unsupported?: boolean } {
-    const pres = INSTITUTIONAL_PRESENCE_OPTIONS.find(p => p.id === (input.presence || 'none'));
-    if (!pres || pres.mod === null) {
-        return { active: false, rawSum: 0, clampedMod: 0, label: 'None' };
-    }
-    const rem = ORG_REMIT_OPTIONS.find(r => r.id === (input.remit || 'supported'));
+    const presId = input.presence && input.presence !== 'none' ? input.presence : '';
+    const supId = input.supply && input.supply !== 'none' ? input.supply : '';
+    const remId = input.remit && input.remit !== 'none' ? input.remit : '';
+
+    const rem = remId ? ORG_REMIT_OPTIONS.find(r => r.id === remId) : undefined;
     if (rem?.id === 'unsupported') {
         return { active: false, rawSum: 0, clampedMod: 0, label: 'Unsupported / External (N/A)', unsupported: true };
     }
-    const sup = SUPPLY_CONDITIONS_OPTIONS.find(s => s.id === (input.supply || 'stable')) || SUPPLY_CONDITIONS_OPTIONS[3];
-    const remMod = rem?.id === 'proscribed'
-        ? (Number.isFinite(Number(input.proscribedMod)) ? Math.trunc(Number(input.proscribedMod)) : 0)
-        : (rem?.mod ?? 0);
 
-    const rawSum = pres.mod + sup.mod + remMod;
+    const pres = presId ? INSTITUTIONAL_PRESENCE_OPTIONS.find(p => p.id === presId && p.mod !== null) : undefined;
+    const sup = supId ? SUPPLY_CONDITIONS_OPTIONS.find(s => s.id === supId && s.mod !== null) : undefined;
+    const activeRem = rem && rem.id !== 'none' ? rem : undefined;
+
+    if (!pres && !sup && !activeRem) {
+        return { active: false, rawSum: 0, clampedMod: 0, label: 'None' };
+    }
+
+    const fmt = (n: number) => `${n >= 0 ? '+' : ''}${n}`;
+    let rawSum = 0;
+    const parts: string[] = [];
+
+    if (pres && pres.mod !== null) {
+        rawSum += pres.mod;
+        parts.push(`${pres.label.split(' ')[0]} ${fmt(pres.mod)}`);
+    }
+    if (sup && sup.mod !== null) {
+        rawSum += sup.mod;
+        parts.push(`${sup.label.split(' ')[0]} ${fmt(sup.mod)}`);
+    }
+    if (activeRem) {
+        const remMod = activeRem.id === 'proscribed'
+            ? (Number.isFinite(Number(input.proscribedMod)) ? Math.trunc(Number(input.proscribedMod)) : 0)
+            : (activeRem.mod ?? 0);
+        rawSum += remMod;
+        parts.push(`${activeRem.label.split(' (')[0]} ${fmt(remMod)}`);
+    }
+
     const clampedMod = Math.max(-30, Math.min(30, rawSum));
-    const clampTag = clampedMod !== rawSum ? ` (clamped from ${rawSum >= 0 ? '+' : ''}${rawSum})` : '';
-    const presName = pres.label.split(' ')[0];
-    const supName = sup.label.split(' ')[0];
-    const remName = (rem?.label || 'Supported').split(' (')[0];
+    const clampTag = clampedMod !== rawSum ? ` (clamped from ${fmt(rawSum)})` : '';
     return {
         active: true,
         rawSum,
         clampedMod,
-        label: `${presName} ${pres.mod >= 0 ? '+' : ''}${pres.mod}, ${supName} ${sup.mod >= 0 ? '+' : ''}${sup.mod}, ${remName} ${remMod >= 0 ? '+' : ''}${remMod}${clampTag}`,
+        label: `${parts.join(', ')}${clampTag}`,
     };
 }
 
