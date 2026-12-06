@@ -215,7 +215,8 @@ export interface RequisitionCalcInput {
     baseStatLabel: 'Influence' | 'Fellowship';
     operativeTier: OperativeTier;
     availabilityRaw: string | number;
-    availabilityShiftSteps?: number; // +1 for Peddler (Into the Black) or Quartermaster (Face of the Bureaucracy)
+    availabilityShiftSteps?: number; // Sum of steps from sheet-owned Availability-shifting abilities
+    availabilityShiftLabels?: string[]; // Names of active Availability-shifting abilities
     craftsmanship: CraftsmanshipTier;
     quantityBucket: QuantityBucket;
     positiveFeatures: string[];
@@ -300,7 +301,10 @@ export function calculateRequisition(input: RequisitionCalcInput): RequisitionCa
     const fmt = (n: number) => `${n >= 0 ? '+' : ''}${n}`;
     const breakdownLines: string[] = [];
     if (shift !== 0) {
-        breakdownLines.push(`Availability: **${effectiveAvail.name} (${fmt(effectiveAvail.mod)})** *(shifted from ${baseAvail.name})*`);
+        const via = (input.availabilityShiftLabels && input.availabilityShiftLabels.length > 0)
+            ? ` via ${input.availabilityShiftLabels.join(' + ')}`
+            : '';
+        breakdownLines.push(`Availability: **${effectiveAvail.name} (${fmt(effectiveAvail.mod)})** *(shifted ${fmt(shift)} from ${baseAvail.name}${via})*`);
     } else {
         breakdownLines.push(`Availability: **${effectiveAvail.name} (${fmt(effectiveAvail.mod)})**`);
     }
@@ -423,4 +427,98 @@ export function rollSacrificeInfluenceLoss(
         }
     }
     return { total, rolls };
+}
+
+export interface AvailabilityAbilityDef {
+    id: string;
+    name: string;
+    source: string;
+    steps: number; // +1 or +2 Availability steps
+    scopeNote: string;
+}
+
+export const AVAILABILITY_ABILITIES: AvailabilityAbilityDef[] = [
+    {
+        id: 'master_of_paperwork',
+        name: 'Master of Paperwork',
+        source: 'Adeptus Administratum',
+        steps: 1,
+        scopeNote: 'all items',
+    },
+    {
+        id: 'replace_the_weak_flesh',
+        name: 'Replace the Weak Flesh',
+        source: 'Adeptus Mechanicus',
+        steps: 2,
+        scopeNote: 'cybernetics',
+    },
+    {
+        id: 'quest_for_the_profane',
+        name: 'Quest for the Profane',
+        source: 'Dark Mechanicum',
+        steps: 2,
+        scopeNote: 'combat cybernetics, maletech & Dark Mechanicum gear (GM discretion)',
+    },
+    {
+        id: 'legionnaire_omnissiah',
+        name: 'Legionnaire of the Omnissiah',
+        source: 'Legiones Skitarii',
+        steps: 2,
+        scopeNote: 'combat cybernetics, AdMech weapons/armour & warfare gear (GM discretion)',
+    },
+    {
+        id: 'legionnaire_true_mechanicum',
+        name: 'Legionnaire of the True Mechanicum',
+        source: 'Traitor Legiones Skitarii',
+        steps: 2,
+        scopeNote: 'combat cybernetics, Dark Mechanicum gear & warfare gear (GM discretion)',
+    },
+    {
+        id: 'into_the_black',
+        name: 'Into the Black',
+        source: 'Peddler',
+        steps: 1,
+        scopeNote: 'all items in/accessing a market or trade hub',
+    },
+    {
+        id: 'face_of_the_bureaucracy',
+        name: 'Face of the Bureaucracy',
+        source: 'Quartermaster',
+        steps: 1,
+        scopeNote: 'all items for an org you belong to or have authority over',
+    },
+];
+
+/**
+ * Detect which Availability-shifting abilities and Contact Network a character actually
+ * possesses on their sheet (talents, traits/features, background, role).
+ */
+export function detectSheetRequisitionAbilities(input: {
+    talentAndTraitNames: string[];
+    background?: string;
+    role?: string;
+}): { hasContactNetwork: boolean; availAbilities: AvailabilityAbilityDef[] } {
+    const entries = input.talentAndTraitNames.map(s => String(s || '').trim().toLowerCase()).filter(Boolean);
+    const bg = String(input.background || '').trim().toLowerCase();
+    const role = String(input.role || '').trim().toLowerCase();
+    const hasEntry = (needle: string) => entries.some(e => e.includes(needle));
+
+    const hasContactNetwork = hasEntry('contact network');
+    const availAbilities: AvailabilityAbilityDef[] = [];
+    const addIf = (id: string, cond: boolean) => {
+        if (!cond) return;
+        const def = AVAILABILITY_ABILITIES.find(a => a.id === id);
+        if (def && !availAbilities.some(a => a.id === id)) availAbilities.push(def);
+    };
+
+    addIf('master_of_paperwork', hasEntry('master of paperwork') || bg.includes('adeptus administratum'));
+    addIf('replace_the_weak_flesh', hasEntry('replace the weak flesh') || bg.includes('adeptus mechanicus'));
+    addIf('quest_for_the_profane', hasEntry('quest for the profane') || bg.includes('dark mechanicum'));
+    const isTraitorSkitarii = hasEntry('legionnaire of the true mechanicum') || bg.includes('traitor legiones skitarii');
+    addIf('legionnaire_true_mechanicum', isTraitorSkitarii);
+    addIf('legionnaire_omnissiah', hasEntry('legionnaire of the omnissiah') || (bg.includes('legiones skitarii') && !isTraitorSkitarii));
+    addIf('into_the_black', hasEntry('into the black') || bg.includes('peddler') || role.includes('peddler'));
+    addIf('face_of_the_bureaucracy', hasEntry('face of the bureaucracy') || bg.includes('quartermaster') || role.includes('quartermaster'));
+
+    return { hasContactNetwork, availAbilities };
 }

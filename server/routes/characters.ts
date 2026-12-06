@@ -199,13 +199,21 @@ router.get('/:id', (req: Request, res: Response) => {
     SELECT * FROM xp_purchases WHERE character_id = ? ORDER BY created_at DESC
   `).all(charId);
 
-  if (canAccessAll && typeof character.chargen_log === 'string') {
+  let parsedChargenLog: any = null;
+  if (typeof character.chargen_log === 'string') {
     try {
-      character.chargen_log = JSON.parse(character.chargen_log);
+      parsedChargenLog = JSON.parse(character.chargen_log);
     } catch {
-      character.chargen_log = null;
+      parsedChargenLog = null;
     }
-  } else if (!canAccessAll) {
+  }
+  if (parsedChargenLog) {
+    if (!character.background && parsedChargenLog.background) character.background = parsedChargenLog.background;
+    if (!character.role && parsedChargenLog.role) character.role = parsedChargenLog.role;
+  }
+  if (canAccessAll) {
+    character.chargen_log = parsedChargenLog;
+  } else {
     delete character.chargen_log;
   }
 

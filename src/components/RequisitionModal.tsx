@@ -11,6 +11,7 @@ import {
   getQuantityModifier,
   getTradeInBonus,
   calculateRequisition,
+  detectSheetRequisitionAbilities,
 } from '../data/requisitionRules';
 import {
   PATTERN_FEATURE_TABLES,
@@ -80,10 +81,12 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
   const [patternMode, setPatternMode] = useState<'none' | 'choose' | 'table11'>('none');
   const [positiveFeatures, setPositiveFeatures] = useState<string[]>([]);
   const [negativeFeatures, setNegativeFeatures] = useState<string[]>([]);
+  const [randomPositiveCount, setRandomPositiveCount] = useState<number>(0);
+  const [randomNegativeCount, setRandomNegativeCount] = useState<number>(0);
 
   // Step 3: Talents, Trade-Ins, Commerce & Justification
   const [useFellowship, setUseFellowship] = useState<boolean>(false);
-  const [applyShiftTalent, setApplyShiftTalent] = useState<boolean>(false);
+  const [selectedAvailIds, setSelectedAvailIds] = useState<string[]>([]);
   const [tradeIns, setTradeIns] = useState<TradeInEntry[]>([]);
   const [tradeName, setTradeName] = useState<string>('');
   const [tradeAvail, setTradeAvail] = useState<string>('Common');
@@ -101,22 +104,24 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
     return ch ? Number(ch.total ?? ch.base_value ?? 0) : 0;
   }, [character?.characteristics]);
 
-  const talentFlags = useMemo(() => {
+  const sheetAbilities = useMemo(() => {
     const names = [
-      ...((character?.talents || []).map((t: any) => String(t.name || '').toLowerCase())),
-      ...((character?.traits || []).map((t: any) => String(typeof t === 'string' ? t : t?.name || '').toLowerCase())),
+      ...((character?.talents || []).map((t: any) => String(t.name || ''))),
+      ...((character?.traits || []).map((t: any) => String(typeof t === 'string' ? t : t?.name || ''))),
     ];
-    const bg = String(character?.background || '').toLowerCase();
-    const role = String(character?.role || '').toLowerCase();
-    const hasContactNetwork = names.some(n => n.includes('contact network'));
-    let shiftLabel: string | null = null;
-    if (names.some(n => n.includes('into the black')) || bg.includes('peddler') || role.includes('peddler')) {
-      shiftLabel = 'Into the Black (Peddler: +1 Availability Step)';
-    } else if (names.some(n => n.includes('face of the bureaucracy')) || bg.includes('quartermaster') || role.includes('quartermaster')) {
-      shiftLabel = 'Face of the Bureaucracy (Quartermaster: +1 Availability Step)';
-    }
-    return { hasContactNetwork, shiftLabel };
+    return detectSheetRequisitionAbilities({
+      talentAndTraitNames: names,
+      background: character?.background,
+      role: character?.role,
+    });
   }, [character]);
+
+  const activeAvailAbilities = useMemo(
+    () => sheetAbilities.availAbilities.filter(a => selectedAvailIds.includes(a.id)),
+    [sheetAbilities.availAbilities, selectedAvailIds]
+  );
+  const totalAvailShiftSteps = activeAvailAbilities.reduce((sum, a) => sum + a.steps, 0);
+  const activeAvailLabels = activeAvailAbilities.map(a => `${a.name} (+${a.steps})`);
 
   useEffect(() => {
     let active = true;
@@ -159,19 +164,34 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
     return list.filter(i => !q || i.name.toLowerCase().includes(q)).slice(0, 40);
   }, [catalog, category, itemSearch]);
 
+  // Match the selected item against the authoritative Armory catalog when category !== 'Custom'
+  const matchedCatalogItem = useMemo(() => {
+    if (category === 'Custom' || !itemName.trim()) return null;
+    const list = catalog[category] || [];
+    const q = itemName.trim().toLowerCase();
+    return list.find(i => i.name.trim().toLowerCase() === q) || null;
+  }, [catalog, category, itemName]);
+
+  // Availability is ALWAYS pulled directly from the catalog item (only manually chosen for Custom items)
+  const resolvedBaseAvailability = category === 'Custom'
+    ? availability
+    : (matchedCatalogItem?.availability || 'Average');
+
   const patternTableType = getPatternTableForCategory(category);
   const patternTable = PATTERN_FEATURE_TABLES[patternTableType];
-  const totalPatternCount = positiveFeatures.length + negativeFeatures.length;
+  const totalPatternCount = positiveFeatures.length + negativeFeatures.length + randomPositiveCount + randomNegativeCount;
 
   // Reset pattern picks if category switches to a different pattern table type
   useEffect(() => {
     setPositiveFeatures([]);
     setNegativeFeatures([]);
+    setRandomPositiveCount(0);
+    setRandomNegativeCount(0);
   }, [patternTableType]);
 
   const baseInf = Number(character?.influence || 0);
-  const baseStatValue = useFellowship && talentFlags.hasContactNetwork && felStat > 0 ? felStat : baseInf;
-  const baseStatLabel: 'Influence' | 'Fellowship' = useFellowship && talentFlags.hasContactNetwork && felStat > 0 ? 'Fellowship' : 'Influence';
+  const baseStatValue = useFellowship && sheetAbilities.hasContactNetwork && felStat > 0 ? felStat : baseInf;
+  const baseStatLabel: 'Influence' | 'Fellowship' = useFellowship && sheetAbilities.hasContactNetwork && felStat > 0 ? 'Fellowship' : 'Influence';
 
   const calc = useMemo(
     () =>
@@ -179,12 +199,15 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
         baseStatValue,
         baseStatLabel,
         operativeTier: flair.tier,
-        availabilityRaw: availability,
-        availabilityShiftSteps: applyShiftTalent && talentFlags.shiftLabel ? 1 : 0,
+        availabilityRaw: resolvedBaseAvailability,
+        availabilityShiftSteps: totalAvailShiftSteps,
+        availabilityShiftLabels: activeAvailLabels,
         craftsmanship,
         quantityBucket,
         positiveFeatures: patternMode === 'choose' ? positiveFeatures : [],
         negativeFeatures: patternMode === 'choose' ? negativeFeatures : [],
+        positiveCountOverride: patternMode === 'choose' ? (positiveFeatures.length + randomPositiveCount) : undefined,
+        negativeCountOverride: patternMode === 'choose' ? (negativeFeatures.length + randomNegativeCount) : undefined,
         usedPatternTable11: patternMode === 'table11',
         tradeIns,
         commerceMod,
@@ -195,14 +218,16 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
       baseStatValue,
       baseStatLabel,
       flair.tier,
-      availability,
-      applyShiftTalent,
-      talentFlags.shiftLabel,
+      resolvedBaseAvailability,
+      totalAvailShiftSteps,
+      activeAvailLabels,
       craftsmanship,
       quantityBucket,
       patternMode,
       positiveFeatures,
       negativeFeatures,
+      randomPositiveCount,
+      randomNegativeCount,
       tradeIns,
       commerceMod,
       fpPreRollBonus,
@@ -318,6 +343,10 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
       setError('Select or enter an Item Name first.');
       return;
     }
+    if (category !== 'Custom' && !matchedCatalogItem) {
+      setError('Pick an item from the Armory list (so Availability is pulled automatically), or switch Category to Custom Item.');
+      return;
+    }
     if (!effectiveChannelId) {
       setError('Select a Discord channel first.');
       return;
@@ -333,15 +362,17 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
           characterId: character.id,
           channelId: effectiveChannelId,
           category,
-          itemName: itemName.trim(),
-          itemWeight: itemWeight || undefined,
-          availabilityRaw: availability,
+          itemName: matchedCatalogItem ? matchedCatalogItem.name : itemName.trim(),
+          itemWeight: matchedCatalogItem?.weight || itemWeight || undefined,
+          availabilityRaw: resolvedBaseAvailability,
           craftsmanship,
           quantityBucket,
-          useFellowship: useFellowship && talentFlags.hasContactNetwork,
-          applyAvailShiftTalent: applyShiftTalent && Boolean(talentFlags.shiftLabel),
+          useFellowship: useFellowship && sheetAbilities.hasContactNetwork,
+          selectedAvailAbilityIds: activeAvailAbilities.map(a => a.id),
           positiveFeatures: patternMode === 'choose' ? positiveFeatures : [],
           negativeFeatures: patternMode === 'choose' ? negativeFeatures : [],
+          randomPositiveCount: patternMode === 'choose' ? randomPositiveCount : 0,
+          randomNegativeCount: patternMode === 'choose' ? randomNegativeCount : 0,
           rollPatternTable11: patternMode === 'table11',
           tradeIns,
           commerceMod,
@@ -446,9 +477,9 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
               onChange={e => {
                 setCategory(e.target.value);
                 setItemSearch('');
-                if (e.target.value === 'Custom') {
-                  setItemWeight('');
-                }
+                setItemName('');
+                setItemWeight('');
+                setAvailability('Average');
               }}
             >
               {CATEGORIES.map(c => (
@@ -458,15 +489,45 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
           </div>
           <div>
             <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
-              Availability {applyShiftTalent && talentFlags.shiftLabel ? `→ ${calc.effectiveAvail.name}` : ''}
+              Availability {category !== 'Custom' ? '(from item)' : '(custom)'}
             </label>
-            <select className="input" value={availability} onChange={e => setAvailability(e.target.value)}>
-              {AVAILABILITY_LADDER.map(a => (
-                <option key={a.name} value={a.name}>
-                  {a.name} ({fmt(a.mod)})
-                </option>
-              ))}
-            </select>
+            {category === 'Custom' ? (
+              <select className="input" value={availability} onChange={e => setAvailability(e.target.value)}>
+                {AVAILABILITY_LADDER.map(a => (
+                  <option key={a.name} value={a.name}>
+                    {a.name} ({fmt(a.mod)})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div
+                className="input"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  opacity: matchedCatalogItem ? 1 : 0.65,
+                  background: 'rgba(255,255,255,0.03)',
+                  cursor: 'default',
+                  fontSize: '0.8rem',
+                }}
+              >
+                {matchedCatalogItem ? (
+                  <>
+                    <strong>
+                      {calc.effectiveAvail.name} ({fmt(calc.effectiveAvail.mod)})
+                    </strong>
+                    {totalAvailShiftSteps > 0 && (
+                      <span style={{ fontSize: '0.7rem', color: '#4ade80' }}>
+                        +{totalAvailShiftSteps} from {calc.baseAvail.name}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span style={{ color: 'var(--text-muted)' }}>Select an item below…</span>
+                )}
+              </div>
+            )}
           </div>
         </div>
 
@@ -477,7 +538,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
             </label>
             <input
               className="input"
-              placeholder={loading ? 'Loading catalog…' : 'Type to filter items, or enter custom item name…'}
+              placeholder={loading ? 'Loading catalog…' : 'Type to filter Armory items and select one…'}
               value={itemSearch || itemName}
               onChange={e => {
                 setItemSearch(e.target.value);
@@ -598,7 +659,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
             <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--theme-color)' }}>
-              🔧 Variant Pattern Features ({patternTableType.toUpperCase()} · Max 4)
+              🔧 Variant Pattern Features ({patternTableType.toUpperCase()} · {patternMode === 'choose' ? `${totalPatternCount}/4` : 'Max 4'})
             </span>
             <div style={{ display: 'flex', gap: 4 }}>
               <button
@@ -613,7 +674,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
                 className={`btn btn--sm ${patternMode === 'choose' ? 'btn--primary' : ''}`}
                 onClick={() => setPatternMode('choose')}
               >
-                Choose Features
+                Choose / Roll
               </button>
               <button
                 type="button"
@@ -645,7 +706,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
                     }
                   }}
                 >
-                  <option value="">➕ Add Positive Feature (–20)…</option>
+                  <option value="">➕ Choose Positive Feature (–20)…</option>
                   {patternTable.positive.map(f => {
                     const chosen = positiveFeatures.some(x => x.toLowerCase() === f.name.toLowerCase());
                     return (
@@ -666,7 +727,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
                     }
                   }}
                 >
-                  <option value="">➖ Add Negative Feature (+20)…</option>
+                  <option value="">➖ Choose Negative Feature (+20)…</option>
                   {patternTable.negative.map(f => {
                     const chosen = negativeFeatures.some(x => x.toLowerCase() === f.name.toLowerCase());
                     return (
@@ -678,7 +739,30 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
                 </select>
               </div>
 
-              {(positiveFeatures.length > 0 || negativeFeatures.length > 0) && (
+              {/* Repeatable Random-Rolled Positive / Negative Feature slots (rolled by bot on send, duplicates rerolled) */}
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  disabled={totalPatternCount >= 4}
+                  onClick={() => setRandomPositiveCount(c => (totalPatternCount < 4 ? c + 1 : c))}
+                >
+                  🎲 + Random Positive (–20)
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  disabled={totalPatternCount >= 4}
+                  onClick={() => setRandomNegativeCount(c => (totalPatternCount < 4 ? c + 1 : c))}
+                >
+                  🎲 + Random Negative (+20)
+                </button>
+                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                  2.5E limit: max 4 total (any Pos/Neg split) · random slots roll on send (duplicates rerolled)
+                </span>
+              </div>
+
+              {totalPatternCount > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                   {positiveFeatures.map((f, idx) => (
                     <button
@@ -689,6 +773,17 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
                       onClick={() => setPositiveFeatures(prev => prev.filter((_, i) => i !== idx))}
                     >
                       ➕ {f} (–20) ×
+                    </button>
+                  ))}
+                  {Array.from({ length: randomPositiveCount }).map((_, idx) => (
+                    <button
+                      key={`rp_${idx}`}
+                      type="button"
+                      className="combat-cond-chip"
+                      style={{ borderColor: 'rgba(74, 222, 128, 0.5)', borderStyle: 'dashed', background: 'rgba(74, 222, 128, 0.08)' }}
+                      onClick={() => setRandomPositiveCount(c => Math.max(0, c - 1))}
+                    >
+                      🎲 Random Positive (–20) ×
                     </button>
                   ))}
                   {negativeFeatures.map((f, idx) => (
@@ -702,6 +797,17 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
                       ➖ {f} (+20) ×
                     </button>
                   ))}
+                  {Array.from({ length: randomNegativeCount }).map((_, idx) => (
+                    <button
+                      key={`rn_${idx}`}
+                      type="button"
+                      className="combat-cond-chip"
+                      style={{ borderColor: 'rgba(248, 113, 113, 0.5)', borderStyle: 'dashed', background: 'rgba(248, 113, 113, 0.08)' }}
+                      onClick={() => setRandomNegativeCount(c => Math.max(0, c - 1))}
+                    >
+                      🎲 Random Negative (+20) ×
+                    </button>
+                  ))}
                 </div>
               )}
               {calc.exceptionalPatternBonus > 0 && (
@@ -713,20 +819,36 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
           )}
         </div>
 
-        {/* Talents & Pre-Roll Fate Point (+10) */}
+        {/* Sheet-Gated Talents / Abilities & Pre-Roll Fate Point (+10) */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          {talentFlags.hasContactNetwork && (
+          {sheetAbilities.hasContactNetwork && (
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', cursor: 'pointer' }}>
               <input type="checkbox" checked={useFellowship} onChange={e => setUseFellowship(e.target.checked)} />
               <span><strong>Contact Network:</strong> Use Fellowship ({felStat}) instead of Influence ({baseInf})</span>
             </label>
           )}
-          {talentFlags.shiftLabel && (
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', cursor: 'pointer' }}>
-              <input type="checkbox" checked={applyShiftTalent} onChange={e => setApplyShiftTalent(e.target.checked)} />
-              <span><strong>{talentFlags.shiftLabel}</strong></span>
-            </label>
-          )}
+          {sheetAbilities.availAbilities.map(ab => {
+            const checked = selectedAvailIds.includes(ab.id);
+            return (
+              <label key={ab.id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={e => {
+                    if (e.target.checked) {
+                      setSelectedAvailIds(prev => (prev.includes(ab.id) ? prev : [...prev, ab.id]));
+                    } else {
+                      setSelectedAvailIds(prev => prev.filter(x => x !== ab.id));
+                    }
+                  }}
+                />
+                <span>
+                  <strong>{ab.name} ({ab.source}):</strong> +{ab.steps} Availability {ab.steps === 1 ? 'Step' : 'Steps'}{' '}
+                  <span style={{ color: 'var(--text-muted)' }}>({ab.scopeNote})</span>
+                </span>
+              </label>
+            );
+          })}
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.78rem', cursor: 'pointer' }}>
             <input type="checkbox" checked={fpPreRollBonus} onChange={e => setFpPreRollBonus(e.target.checked)} />
             <span>

@@ -85,8 +85,15 @@ function loadFullCharacter(charId: number, character: Record<string, unknown>) {
     mods: safeJsonParse(a.mods, []),
   }));
 
+  let parsedLog: any = null;
+  if (typeof character.chargen_log === 'string') {
+    try { parsedLog = JSON.parse(character.chargen_log); } catch {}
+  }
+
   return {
     ...character,
+    background: character.background || parsedLog?.background || undefined,
+    role: character.role || parsedLog?.role || undefined,
     aptitudes: safeJsonParse(character.aptitudes, []),
     traits: safeJsonParse(character.traits, []),
     elite_advances: safeJsonParse(character.elite_advances, []),
