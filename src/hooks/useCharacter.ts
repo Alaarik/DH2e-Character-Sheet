@@ -214,6 +214,10 @@ export interface CharacterFull {
   corruption: number;
   insanity_points: number;
   influence: number;
+  req_slips_reprobate?: number;
+  req_slips_auric?: number;
+  req_slips_exemplar?: number;
+  slip_log?: any[];
   current_focus: 'Fettered' | 'Unfettered' | 'Push';
   current_push_amount: number;
   heretic_pips: number;

@@ -170,6 +170,20 @@ db.exec(`
     created_at TEXT DEFAULT (datetime('now'))
   );
 
+  CREATE TABLE IF NOT EXISTS requisition_slip_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    slip_class TEXT NOT NULL CHECK(slip_class IN ('reprobate', 'auric', 'exemplar')),
+    delta INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    mission_name TEXT,
+    item_name TEXT,
+    outcome TEXT,
+    note TEXT,
+    req_id TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
   CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -290,6 +304,15 @@ try {
 } catch {}
 try {
   db.exec(`ALTER TABLE characters ADD COLUMN sound_const_wounds INTEGER DEFAULT 0`);
+} catch {}
+try {
+  db.exec(`ALTER TABLE characters ADD COLUMN req_slips_reprobate INTEGER DEFAULT 0`);
+} catch {}
+try {
+  db.exec(`ALTER TABLE characters ADD COLUMN req_slips_auric INTEGER DEFAULT 0`);
+} catch {}
+try {
+  db.exec(`ALTER TABLE characters ADD COLUMN req_slips_exemplar INTEGER DEFAULT 0`);
 } catch {}
 try {
   // Migrate character_armor to remove UNIQUE constraint and location CHECK

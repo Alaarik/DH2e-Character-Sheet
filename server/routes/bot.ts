@@ -333,4 +333,124 @@ router.delete('/users/:discordId/characters/:name/trade-item', (req: Request, re
   res.json({ ok: removed, removed });
 });
 
+const BOT_SLIP_COL: Record<string, string> = {
+  reprobate: 'req_slips_reprobate',
+  auric: 'req_slips_auric',
+  exemplar: 'req_slips_exemplar',
+};
+
+/**
+ * POST /api/bot/users/:discordId/characters/:name/slips/consume
+ * Atomically expend 1 Requisition Slip of the chosen class and log the Requisition test.
+ */
+router.post('/users/:discordId/characters/:name/slips/consume', (req: Request, res: Response) => {
+  const { discordId, name } = req.params;
+  const body = req.body || {};
+  const slipClass = String(body.slipClass || '').trim().toLowerCase();
+  const col = BOT_SLIP_COL[slipClass];
+  if (!col) {
+    res.status(400).json({ error: 'Valid slipClass (reprobate|auric|exemplar) is required' });
+    return;
+  }
+
+  let character = db.prepare(`
+    SELECT id FROM characters
+    WHERE discord_user_id = ? AND LOWER(name) = LOWER(?)
+  `).get(discordId, name) as { id: number } | undefined;
+  if (!character) {
+    const callerRole = resolveUserRole(String(discordId));
+    if (callerRole === 'gm' || callerRole === 'admin') {
+      character = db.prepare(`SELECT id FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1`).get(name) as { id: number } | undefined;
+    }
+  }
+
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const itemName = String(body.itemName || 'Requisition').trim().substring(0, 140);
+  const outcome = String(body.outcome || '').trim().substring(0, 140) || null;
+  const note = String(body.note || '').trim().substring(0, 240) || null;
+  const reqId = String(body.reqId || '').trim().substring(0, 80) || null;
+
+  try {
+    const tx = db.transaction(() => {
+      const row = db.prepare(`SELECT req_slips_reprobate, req_slips_auric, req_slips_exemplar FROM characters WHERE id = ?`).get(character!.id) as any;
+      const current = Number(row?.[col] ?? 0) || 0;
+      if (reqId) {
+        const existing = db.prepare(`SELECT id FROM requisition_slip_log WHERE character_id = ? AND req_id = ? LIMIT 1`).get(character!.id, reqId) as { id: number } | undefined;
+        if (existing) {
+          return {
+            remaining: current,
+            logId: existing.id,
+            alreadyConsumed: true,
+            slips: {
+              reprobate: Number(row?.req_slips_reprobate ?? 0) || 0,
+              auric: Number(row?.req_slips_auric ?? 0) || 0,
+              exemplar: Number(row?.req_slips_exemplar ?? 0) || 0,
+            },
+          };
+        }
+      }
+      if (current <= 0) {
+        throw new Error(`No ${slipClass}-class Requisition Slips remaining.`);
+      }
+      const next = current - 1;
+      db.prepare(`UPDATE characters SET ${col} = ?, updated_at = datetime('now') WHERE id = ?`).run(next, character!.id);
+      const ins = db.prepare(`
+        INSERT INTO requisition_slip_log (character_id, slip_class, delta, action, item_name, outcome, note, req_id)
+        VALUES (?, ?, -1, 'requisition', ?, ?, ?, ?)
+      `).run(character!.id, slipClass, itemName, outcome, note, reqId);
+      const updated = db.prepare(`SELECT req_slips_reprobate, req_slips_auric, req_slips_exemplar FROM characters WHERE id = ?`).get(character!.id) as any;
+      return {
+        remaining: next,
+        logId: Number(ins.lastInsertRowid),
+        slips: {
+          reprobate: Number(updated.req_slips_reprobate ?? 0) || 0,
+          auric: Number(updated.req_slips_auric ?? 0) || 0,
+          exemplar: Number(updated.req_slips_exemplar ?? 0) || 0,
+        },
+      };
+    });
+    res.json({ ok: true, ...tx() });
+  } catch (err: any) {
+    res.status(400).json({ ok: false, error: err?.message || 'Could not consume Requisition Slip' });
+  }
+});
+
+/**
+ * PATCH /api/bot/users/:discordId/characters/:name/slips/log/:reqId
+ * Update the logged outcome when a Fate Point reroll or +1 DoS changes the Requisition test result.
+ */
+router.patch('/users/:discordId/characters/:name/slips/log/:reqId', (req: Request, res: Response) => {
+  const { discordId, name, reqId } = req.params;
+  const outcome = String(req.body?.outcome || '').trim().substring(0, 140);
+  if (!reqId || !outcome) {
+    res.status(400).json({ error: 'reqId and outcome are required' });
+    return;
+  }
+
+  let character = db.prepare(`
+    SELECT id FROM characters
+    WHERE discord_user_id = ? AND LOWER(name) = LOWER(?)
+  `).get(discordId, name) as { id: number } | undefined;
+  if (!character) {
+    const callerRole = resolveUserRole(String(discordId));
+    if (callerRole === 'gm' || callerRole === 'admin') {
+      character = db.prepare(`SELECT id FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1`).get(name) as { id: number } | undefined;
+    }
+  }
+
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const info = db.prepare(`
+    UPDATE requisition_slip_log SET outcome = ? WHERE character_id = ? AND req_id = ?
+  `).run(outcome, character.id, reqId);
+  res.json({ ok: info.changes > 0, updated: info.changes });
+});
+
 export default router;

@@ -7,6 +7,52 @@
 export type CraftsmanshipTier = 'Poor' | 'Common' | 'Good' | 'Best';
 export type QuantityBucket = '1' | '2-4' | '5-10' | '11-100' | '100+';
 export type OperativeTier = 'reprobate' | 'auric' | 'exemplar';
+export type SlipClass = OperativeTier;
+
+export interface SlipWallet {
+    reprobate: number;
+    auric: number;
+    exemplar: number;
+}
+
+export const SLIP_CLASSES: readonly SlipClass[] = ['reprobate', 'auric', 'exemplar'] as const;
+
+export const SLIP_CLASS_META: Record<SlipClass, { label: string; shortLabel: string; cap: number | null; missionLabel: string }> = {
+    reprobate: { label: 'Reprobate-Class Slip', shortLabel: 'Reprobate', cap: -20, missionLabel: 'Reprobate Missions' },
+    auric: { label: 'Auric-Class Slip', shortLabel: 'Auric', cap: -40, missionLabel: 'Important Missions' },
+    exemplar: { label: 'Exemplar-Class Slip', shortLabel: 'Exemplar', cap: null, missionLabel: 'Critical Missions' },
+};
+
+export function normalizeSlipClass(raw: unknown): SlipClass | null {
+    const s = String(raw || '').trim().toLowerCase();
+    if (s === 'reprobate' || s === 'auric' || s === 'exemplar') return s;
+    return null;
+}
+
+export function getTotalSlips(slips?: Partial<SlipWallet> | null): number {
+    if (!slips) return 0;
+    return Math.max(0, Number(slips.reprobate) || 0)
+        + Math.max(0, Number(slips.auric) || 0)
+        + Math.max(0, Number(slips.exemplar) || 0);
+}
+
+/**
+ * Pick the lowest owned Slip Class whose cap accommodates `preCapModifier`,
+ * falling back to the highest owned Slip Class if none covers it (so the user
+ * is notified of the cap breach), or null if the wallet is empty.
+ */
+export function getRecommendedSlipClass(slips: SlipWallet, preCapModifier: number): SlipClass | null {
+    for (const cls of SLIP_CLASSES) {
+        if ((slips[cls] || 0) <= 0) continue;
+        const cap = SLIP_CLASS_META[cls].cap;
+        if (cap === null || preCapModifier >= cap) return cls;
+    }
+    for (let i = SLIP_CLASSES.length - 1; i >= 0; i--) {
+        const cls = SLIP_CLASSES[i];
+        if ((slips[cls] || 0) > 0) return cls;
+    }
+    return null;
+}
 
 export interface AvailabilityDef {
     name: string;
@@ -247,6 +293,7 @@ export interface RequisitionCalcInput {
     baseStatValue: number;
     baseStatLabel: 'Influence' | 'Fellowship';
     operativeTier: OperativeTier;
+    slipClass?: SlipClass;          // G-1289 Requisition Slip class governing the cap (defaults to operativeTier)
     availabilityRaw: string | number;
     availabilityShiftSteps?: number; // Sum of steps from sheet-owned Availability-shifting abilities
     availabilityShiftLabels?: string[]; // Names of active Availability-shifting abilities
@@ -282,7 +329,8 @@ export interface RequisitionCalcResult {
     patternMod: number;
     exceptionalPatternBonus: number;
     institutionalResult: ReturnType<typeof calculateInstitutionalProcurement>;
-    preCapModifier: number;         // Checked against Operative-Class cap (before Trade-Ins, Commerce, Sacrifice, FP)
+    preCapModifier: number;         // Checked against Requisition Slip cap (before Trade-Ins, Commerce, Sacrifice, FP)
+    slipClass: SlipClass;           // Slip class governing cap
     operativeCap: number | null;    // -20 Reprobate, -40 Auric, null Exemplar
     exceedsCap: boolean;
     quantityBlocked: boolean;
@@ -318,7 +366,8 @@ export function calculateRequisition(input: RequisitionCalcInput): RequisitionCa
     const qtyMod = quantityResult.mod ?? 0;
     const preCapModifier = effectiveAvail.mod + craftMod + qtyMod + patternMod + institutionalResult.clampedMod + gmMiscMod + specialJustificationMod;
 
-    const operativeCap = OPERATIVE_CAP_LIMITS[input.operativeTier];
+    const slipClass: SlipClass = input.slipClass || input.operativeTier;
+    const operativeCap = OPERATIVE_CAP_LIMITS[slipClass];
     const exceedsCap = operativeCap !== null && preCapModifier < operativeCap && !input.specialReqApproved;
     const quantityBlocked = !quantityResult.allowed && !input.specialReqApproved;
 
@@ -392,6 +441,7 @@ export function calculateRequisition(input: RequisitionCalcInput): RequisitionCa
         exceptionalPatternBonus,
         institutionalResult,
         preCapModifier,
+        slipClass,
         operativeCap,
         exceedsCap,
         quantityBlocked,

@@ -14,6 +14,7 @@ import AdvancementTab from '../components/AdvancementTab';
 import FeaturesTab from '../components/FeaturesTab';
 import SendRollModal, { PendingRoll } from '../components/SendRollModal';
 import RequisitionModal from '../components/RequisitionModal';
+import RequisitionSlipsModal from '../components/RequisitionSlipsModal';
 import PortraitModal from '../components/PortraitModal';
 import PortraitLightbox from '../components/PortraitLightbox';
 import OperativeFlairBadge from '../components/OperativeFlairBadge';
@@ -77,6 +78,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
   const [insanityState, setInsanityState] = useState<{ base: number, tests: number[] }>({ base: 0, tests: [] });
   const [pendingRoll, setPendingRoll] = useState<PendingRoll | null>(null);
   const [showRequisitionModal, setShowRequisitionModal] = useState(false);
+  const [showSlipsModal, setShowSlipsModal] = useState(false);
   const [showPortraitModal, setShowPortraitModal] = useState(false);
   const [showPortraitLightbox, setShowPortraitLightbox] = useState(false);
 
@@ -655,6 +657,27 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                   <div className="resource-item__value">{character.influence || 0}</div>
                 </div>
               </div>
+
+              {(() => {
+                const rSlips = Number(character.req_slips_reprobate ?? 0) || 0;
+                const aSlips = Number(character.req_slips_auric ?? 0) || 0;
+                const eSlips = Number(character.req_slips_exemplar ?? 0) || 0;
+                const totSlips = rSlips + aSlips + eSlips;
+                return (
+                  <div className="resource-item" onClick={() => setShowSlipsModal(true)}>
+                    <span className="resource-item__icon">🎫</span>
+                    <div className="resource-item__info" style={{ width: '100%' }}>
+                      <div className="resource-item__label">Req Slips</div>
+                      <div className="resource-item__value" style={{ color: totSlips > 0 ? undefined : '#f87171' }}>
+                        {totSlips}
+                      </div>
+                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: 1 }}>
+                        R:{rSlips} · A:{aSlips} · E:{eSlips}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}
@@ -824,7 +847,14 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
 
         {activeTab === 'inventory' && (
           <>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={() => setShowSlipsModal(true)}
+              >
+                🎫 Slips ({(Number(character.req_slips_reprobate ?? 0) || 0) + (Number(character.req_slips_auric ?? 0) || 0) + (Number(character.req_slips_exemplar ?? 0) || 0)})
+              </button>
               <button
                 type="button"
                 className="btn btn--primary btn--sm"
@@ -1757,6 +1787,18 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
             setShowRequisitionModal(false);
             reload();
           }}
+          onOpenSlipTracker={() => setShowSlipsModal(true)}
+          toast={toast}
+        />
+      )}
+
+      {/* 2.5E Requisition Slip Tracker Modal */}
+      {showSlipsModal && (
+        <RequisitionSlipsModal
+          character={character}
+          onClose={() => setShowSlipsModal(false)}
+          onChanged={() => reload()}
+          onOpenRequisition={() => setShowRequisitionModal(true)}
           toast={toast}
         />
       )}

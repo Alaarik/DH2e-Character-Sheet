@@ -199,6 +199,10 @@ router.get('/:id', (req: Request, res: Response) => {
     SELECT * FROM xp_purchases WHERE character_id = ? ORDER BY created_at DESC
   `).all(charId);
 
+  const slip_log = db.prepare(`
+    SELECT * FROM requisition_slip_log WHERE character_id = ? ORDER BY id DESC LIMIT 100
+  `).all(charId);
+
   let parsedChargenLog: any = null;
   if (typeof character.chargen_log === 'string') {
     try {
@@ -219,6 +223,9 @@ router.get('/:id', (req: Request, res: Response) => {
 
   res.json({
     ...character,
+    req_slips_reprobate: Number(character.req_slips_reprobate ?? 0) || 0,
+    req_slips_auric: Number(character.req_slips_auric ?? 0) || 0,
+    req_slips_exemplar: Number(character.req_slips_exemplar ?? 0) || 0,
     characteristics,
     skills,
     weapons,
@@ -227,6 +234,7 @@ router.get('/:id', (req: Request, res: Response) => {
     inventory,
     talents,
     xp_purchases,
+    slip_log,
   });
 });
 

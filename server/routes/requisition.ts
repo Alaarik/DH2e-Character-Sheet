@@ -139,6 +139,124 @@ router.get('/catalog', async (_req: Request, res: Response) => {
   res.status(503).json({ error: 'Could not load Armory catalog from Discord bot', catalog: {}, botOnline: false });
 });
 
+const SLIP_COLUMN_MAP = {
+  reprobate: 'req_slips_reprobate',
+  auric: 'req_slips_auric',
+  exemplar: 'req_slips_exemplar',
+} as const;
+type SlipClassKey = keyof typeof SLIP_COLUMN_MAP;
+
+function normalizeSlipClassKey(raw: unknown): SlipClassKey | null {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'reprobate' || s === 'auric' || s === 'exemplar') return s;
+  return null;
+}
+
+// GET /api/requisition/slips/:characterId — Get current Requisition Slips & chronological log
+router.get('/slips/:characterId', (req: Request, res: Response) => {
+  const user = req.user!;
+  const charId = parseInt(String(req.params.characterId), 10);
+  if (!Number.isFinite(charId)) {
+    res.status(400).json({ error: 'Invalid characterId' });
+    return;
+  }
+  const canAccessAll = isGmOrAdmin(user.role);
+  const character = (canAccessAll
+    ? db.prepare(`SELECT id, req_slips_reprobate, req_slips_auric, req_slips_exemplar FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id, req_slips_reprobate, req_slips_auric, req_slips_exemplar FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, user.discord_id)) as
+    | { id: number; req_slips_reprobate?: number; req_slips_auric?: number; req_slips_exemplar?: number }
+    | undefined;
+
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const slip_log = db.prepare(`
+    SELECT * FROM requisition_slip_log WHERE character_id = ? ORDER BY id DESC LIMIT 100
+  `).all(character.id);
+
+  res.json({
+    slips: {
+      reprobate: Number(character.req_slips_reprobate ?? 0) || 0,
+      auric: Number(character.req_slips_auric ?? 0) || 0,
+      exemplar: Number(character.req_slips_exemplar ?? 0) || 0,
+    },
+    slip_log,
+  });
+});
+
+// POST /api/requisition/slips/:characterId — Record mission slips gained or manual/transfer adjustments
+router.post('/slips/:characterId', (req: Request, res: Response) => {
+  const user = req.user!;
+  const charId = parseInt(String(req.params.characterId), 10);
+  if (!Number.isFinite(charId)) {
+    res.status(400).json({ error: 'Invalid characterId' });
+    return;
+  }
+  const canAccessAll = isGmOrAdmin(user.role);
+  const character = (canAccessAll
+    ? db.prepare(`SELECT id, req_slips_reprobate, req_slips_auric, req_slips_exemplar FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id, req_slips_reprobate, req_slips_auric, req_slips_exemplar FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, user.discord_id)) as
+    | { id: number; req_slips_reprobate?: number; req_slips_auric?: number; req_slips_exemplar?: number }
+    | undefined;
+
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const body = req.body || {};
+  const slipClass = normalizeSlipClassKey(body.slipClass);
+  if (!slipClass) {
+    res.status(400).json({ error: 'slipClass must be reprobate, auric, or exemplar' });
+    return;
+  }
+  const delta = Math.trunc(Number(body.delta));
+  if (!Number.isFinite(delta) || delta === 0 || Math.abs(delta) > 50) {
+    res.status(400).json({ error: 'delta must be a non-zero integer between -50 and +50' });
+    return;
+  }
+
+  const rawAction = String(body.action || 'mission').trim().toLowerCase();
+  const action = ['mission', 'adjust', 'transfer'].includes(rawAction) ? rawAction : 'adjust';
+  const missionName = String(body.missionName || '').trim().substring(0, 120) || null;
+  const note = String(body.note || '').trim().substring(0, 240) || null;
+  const col = SLIP_COLUMN_MAP[slipClass];
+
+  try {
+    const tx = db.transaction(() => {
+      const fresh = db.prepare(`SELECT req_slips_reprobate, req_slips_auric, req_slips_exemplar FROM characters WHERE id = ?`).get(character.id) as any;
+      const current = Number(fresh?.[col] ?? 0) || 0;
+      const next = current + delta;
+      if (next < 0) {
+        throw new Error(`Cannot reduce ${slipClass} slips below 0 (currently ${current}).`);
+      }
+      db.prepare(`UPDATE characters SET ${col} = ?, updated_at = datetime('now') WHERE id = ?`).run(next, character.id);
+      const ins = db.prepare(`
+        INSERT INTO requisition_slip_log (character_id, slip_class, delta, action, mission_name, note)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(character.id, slipClass, delta, action, missionName, note);
+
+      const updated = db.prepare(`SELECT req_slips_reprobate, req_slips_auric, req_slips_exemplar FROM characters WHERE id = ?`).get(character.id) as any;
+      const slip_log = db.prepare(`SELECT * FROM requisition_slip_log WHERE character_id = ? ORDER BY id DESC LIMIT 100`).all(character.id);
+      const logEntry = db.prepare(`SELECT * FROM requisition_slip_log WHERE id = ?`).get(Number(ins.lastInsertRowid));
+      return {
+        slips: {
+          reprobate: Number(updated.req_slips_reprobate ?? 0) || 0,
+          auric: Number(updated.req_slips_auric ?? 0) || 0,
+          exemplar: Number(updated.req_slips_exemplar ?? 0) || 0,
+        },
+        logEntry,
+        slip_log,
+      };
+    });
+    res.json({ ok: true, ...tx() });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Failed to update slips' });
+  }
+});
+
 // POST /api/requisition — Create and post a live 2.5E Requisition Panel to Discord
 router.post('/', async (req: Request, res: Response) => {
   const user = req.user!;
@@ -153,13 +271,29 @@ router.post('/', async (req: Request, res: Response) => {
   const charId = parseInt(String(body.characterId), 10);
   const canAccessAll = isGmOrAdmin(user.role);
   const character = (canAccessAll
-    ? db.prepare(`SELECT id, name, discord_user_id FROM characters WHERE id = ?`).get(charId)
-    : db.prepare(`SELECT id, name, discord_user_id FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, user.discord_id)) as
-    | { id: number; name: string; discord_user_id: string }
+    ? db.prepare(`SELECT id, name, discord_user_id, req_slips_reprobate, req_slips_auric, req_slips_exemplar FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id, name, discord_user_id, req_slips_reprobate, req_slips_auric, req_slips_exemplar FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, user.discord_id)) as
+    | { id: number; name: string; discord_user_id: string; req_slips_reprobate?: number; req_slips_auric?: number; req_slips_exemplar?: number }
     | undefined;
 
   if (!character) {
     res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const slips = {
+    reprobate: Number(character.req_slips_reprobate ?? 0) || 0,
+    auric: Number(character.req_slips_auric ?? 0) || 0,
+    exemplar: Number(character.req_slips_exemplar ?? 0) || 0,
+  };
+  const requestedSlipClass = normalizeSlipClassKey(body.slipClass);
+  const totalSlips = slips.reprobate + slips.auric + slips.exemplar;
+  if (totalSlips <= 0) {
+    res.status(400).json({ error: 'No Requisition Slips remaining. Log your mission slips in the 🎫 Slip Tracker before making a Requisition test.' });
+    return;
+  }
+  if (requestedSlipClass && slips[requestedSlipClass] <= 0) {
+    res.status(400).json({ error: `No ${requestedSlipClass}-class Requisition Slips remaining on this sheet.` });
     return;
   }
 
@@ -180,6 +314,7 @@ router.post('/', async (req: Request, res: Response) => {
         craftsmanship: body.craftsmanship || 'Common',
         quantityBucket: body.quantityBucket || '1',
         quantityCount: body.quantityCount !== undefined ? Number(body.quantityCount) : undefined,
+        slipClass: requestedSlipClass || undefined,
         overrideInfluence: canAccessAll && body.overrideInfluence !== undefined && body.overrideInfluence !== '' ? Number(body.overrideInfluence) : null,
         useFellowship: Boolean(body.useFellowship),
         applyAvailShiftTalent: Boolean(body.applyAvailShiftTalent),

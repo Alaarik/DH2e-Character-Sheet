@@ -4,12 +4,18 @@ import { resolveOperativeFlair } from '../data/operativeFlair';
 import {
   AVAILABILITY_LADDER,
   CRAFTSMANSHIP_MODS,
+  SLIP_CLASSES,
+  SLIP_CLASS_META,
   CraftsmanshipTier,
   QuantityBucket,
+  SlipClass,
+  SlipWallet,
   TradeInEntry,
   normalizeAvailability,
   getQuantityModifier,
   getTradeInBonus,
+  getTotalSlips,
+  getRecommendedSlipClass,
   calculateRequisition,
   detectSheetRequisitionAbilities,
 } from '../data/requisitionRules';
@@ -35,6 +41,7 @@ interface DiscordChannel {
 interface Props {
   character: any;
   onClose: () => void;
+  onOpenSlipTracker?: () => void;
   toast?: {
     success: (msg: string) => void;
     error: (msg: string) => void;
@@ -57,7 +64,7 @@ const CATEGORIES = [
 const CRAFTSMANSHIPS: CraftsmanshipTier[] = ['Poor', 'Common', 'Good', 'Best'];
 const QUANTITY_BUCKETS: QuantityBucket[] = ['1', '2-4', '5-10', '11-100', '100+'];
 
-export default function RequisitionModal({ character, onClose, toast }: Props) {
+export default function RequisitionModal({ character, onClose, onOpenSlipTracker, toast }: Props) {
   const [catalog, setCatalog] = useState<Record<string, CatalogItem[]>>({});
   const [channels, setChannels] = useState<DiscordChannel[]>([]);
   const [defaultChannelId, setDefaultChannelId] = useState<string>('');
@@ -67,6 +74,12 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sentInfo, setSentInfo] = useState<{ channelName: string; finalTarget: number; exceedsCap: boolean } | null>(null);
+  const [slips, setSlips] = useState<SlipWallet>({
+    reprobate: Number(character?.req_slips_reprobate ?? 0) || 0,
+    auric: Number(character?.req_slips_auric ?? 0) || 0,
+    exemplar: Number(character?.req_slips_exemplar ?? 0) || 0,
+  });
+  const [selectedSlipClass, setSelectedSlipClass] = useState<SlipClass | ''>('');
 
   // Step 1: Item + Craftsmanship + Quantity
   const [category, setCategory] = useState<string>('RangedWeapon');
@@ -128,9 +141,10 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
     let active = true;
     (async () => {
       try {
-        const [catRes, chRes] = await Promise.all([
+        const [catRes, chRes, slipRes] = await Promise.all([
           fetch('/api/requisition/catalog', { credentials: 'include' }),
           fetch('/api/rolls/channels', { credentials: 'include' }),
+          fetch(`/api/requisition/slips/${character.id}`, { credentials: 'include' }),
         ]);
         if (!active) return;
         if (catRes.ok) {
@@ -150,6 +164,10 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
           }
           setBotOnline(Boolean(chData.botOnline));
         }
+        if (slipRes.ok) {
+          const slipData = await slipRes.json();
+          if (slipData?.slips) setSlips(slipData.slips);
+        }
       } catch {
         if (active) setBotOnline(false);
       } finally {
@@ -157,7 +175,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
       }
     })();
     return () => { active = false; };
-  }, []);
+  }, [character.id]);
 
   const categoryItems = useMemo(() => {
     const list = catalog[category] || [];
@@ -190,6 +208,15 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
     setRandomNegativeCount(0);
   }, [patternTableType]);
 
+  const totalSlips = getTotalSlips(slips);
+  const effectiveSlipClass: SlipClass = useMemo(() => {
+    if (selectedSlipClass && (slips[selectedSlipClass] || 0) > 0) return selectedSlipClass;
+    const firstOwned = SLIP_CLASSES.find(c => (slips[c] || 0) > 0);
+    return firstOwned || flair.tier;
+  }, [selectedSlipClass, slips, flair.tier]);
+
+  const activeSlipMeta = SLIP_CLASS_META[effectiveSlipClass];
+
   const baseInf = Number(character?.influence || 0);
   const baseStatValue = useFellowship && sheetAbilities.hasContactNetwork && felStat > 0 ? felStat : baseInf;
   const baseStatLabel: 'Influence' | 'Fellowship' = useFellowship && sheetAbilities.hasContactNetwork && felStat > 0 ? 'Fellowship' : 'Influence';
@@ -200,6 +227,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
         baseStatValue,
         baseStatLabel,
         operativeTier: flair.tier,
+        slipClass: effectiveSlipClass,
         availabilityRaw: resolvedBaseAvailability,
         availabilityShiftSteps: totalAvailShiftSteps,
         availabilityShiftLabels: activeAvailLabels,
@@ -219,6 +247,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
       baseStatValue,
       baseStatLabel,
       flair.tier,
+      effectiveSlipClass,
       resolvedBaseAvailability,
       totalAvailShiftSteps,
       activeAvailLabels,
@@ -234,6 +263,15 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
       fpPreRollBonus,
     ]
   );
+
+  // If current slip class cap is exceeded, check whether the character owns a higher-class slip that covers this mod
+  const suggestedUpgradeSlip = useMemo(() => {
+    if (!calc.exceedsCap || totalSlips <= 0) return null;
+    const rec = getRecommendedSlipClass(slips, calc.preCapModifier);
+    if (!rec || rec === effectiveSlipClass) return null;
+    const recCap = SLIP_CLASS_META[rec].cap;
+    return (recCap === null || calc.preCapModifier >= recCap) ? rec : null;
+  }, [calc.exceedsCap, calc.preCapModifier, totalSlips, slips, effectiveSlipClass]);
 
   const effectiveChannelId = channelId || defaultChannelId;
   const fmt = (n: number) => `${n >= 0 ? '+' : ''}${n}`;
@@ -340,6 +378,10 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
   };
 
   const handleSubmit = async () => {
+    if (totalSlips <= 0 || (slips[effectiveSlipClass] || 0) <= 0) {
+      setError('No Requisition Slips available! Log your mission slips in the 🎫 Slip Tracker before making a Requisition test.');
+      return;
+    }
     if (!itemName.trim()) {
       setError('Select or enter an Item Name first.');
       return;
@@ -362,6 +404,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
         body: JSON.stringify({
           characterId: character.id,
           channelId: effectiveChannelId,
+          slipClass: effectiveSlipClass,
           category,
           itemName: matchedCatalogItem ? matchedCatalogItem.name : itemName.trim(),
           itemWeight: matchedCatalogItem?.weight || itemWeight || undefined,
@@ -402,6 +445,79 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
   return (
     <EditModal title={`📜 Requisition Test — ${character.name}`} onClose={onClose}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '76vh', overflowY: 'auto', paddingRight: 4 }}>
+        {/* Requisition Slip Gate & Selector */}
+        {totalSlips <= 0 ? (
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 'var(--radius-md)',
+              background: 'rgba(248, 113, 113, 0.12)',
+              border: '1px solid rgba(248, 113, 113, 0.55)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 10,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ fontSize: '0.8rem', color: '#fca5a5' }}>
+              <strong>🚫 No Requisition Slips Remaining (0)</strong>
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                Enter the slips you gained from your last mission before making a Requisition test.
+              </div>
+            </div>
+            {onOpenSlipTracker && (
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                onClick={() => {
+                  onClose();
+                  onOpenSlipTracker();
+                }}
+              >
+                🎫 Open Slip Tracker
+              </button>
+            )}
+          </div>
+        ) : (
+          <div
+            style={{
+              padding: '8px 12px',
+              borderRadius: 'var(--radius-md)',
+              background: 'var(--bg-secondary)',
+              border: '1px solid var(--border-color)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
+          >
+            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)' }}>
+              🎫 Requisition Slip to Spend:
+            </span>
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+              {SLIP_CLASSES.map(cls => {
+                const meta = SLIP_CLASS_META[cls];
+                const cnt = slips[cls] || 0;
+                const active = effectiveSlipClass === cls;
+                return (
+                  <button
+                    key={cls}
+                    type="button"
+                    className={`btn btn--sm ${active ? 'btn--primary' : ''}`}
+                    disabled={cnt <= 0}
+                    style={cnt <= 0 ? { opacity: 0.4 } : undefined}
+                    onClick={() => setSelectedSlipClass(cls)}
+                  >
+                    {meta.shortLabel} ({cnt}) · {meta.cap !== null ? `Cap ${meta.cap}` : 'No Cap'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Live Preview Summary Card */}
         <div
           style={{
@@ -414,7 +530,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <div>
               <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                {flair.title} · {calc.operativeCap !== null ? `Cap ${calc.operativeCap}` : 'Unrestricted'}
+                {activeSlipMeta.label} · {calc.operativeCap !== null ? `Cap ${calc.operativeCap}` : 'Unrestricted'}
               </div>
               <div style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-primary)', marginTop: 2 }}>
                 {itemName ? `${craftsmanship} ${itemName}${quantityBucket !== '1' ? ` ×${quantityBucket}` : ''}` : 'Select an item below…'}
@@ -433,14 +549,24 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
             </div>
           </div>
 
-          <div style={{ marginTop: 6, fontSize: '0.75rem', display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            <span style={{ color: calc.exceedsCap ? '#f87171' : '#4ade80', fontWeight: 600 }}>
+          <div style={{ marginTop: 6, fontSize: '0.75rem', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+            <span style={{ color: calc.exceedsCap || calc.quantityBlocked ? '#f87171' : '#4ade80', fontWeight: 600 }}>
               {calc.quantityBlocked
                 ? `🔒 Quantity ${quantityBucket} is N/A for ${calc.effectiveAvail.name} (GM Special Approval needed)`
                 : calc.exceedsCap
-                  ? `🔒 Pre-cap mod ${fmt(calc.preCapModifier)} exceeds ${flair.shortTitle} limit (${calc.operativeCap}) — GM Institutional / Special Req needed`
-                  : `✓ Pre-cap mod ${fmt(calc.preCapModifier)} within ${flair.shortTitle} limit`}
+                  ? `⚠️ Slip Cap Exceeded: Pre-trade mod (${fmt(calc.preCapModifier)}) exceeds ${activeSlipMeta.label} limit (${calc.operativeCap}) — ${suggestedUpgradeSlip ? 'use a higher-class slip or request GM Special Requisition' : 'requires GM Special Requisition approval & justification'}`
+                  : `✓ Pre-cap mod ${fmt(calc.preCapModifier)} within ${activeSlipMeta.label} limit`}
             </span>
+            {suggestedUpgradeSlip && (
+              <button
+                type="button"
+                className="btn btn--sm"
+                style={{ borderColor: '#f59e0b', color: '#fbbf24' }}
+                onClick={() => setSelectedSlipClass(suggestedUpgradeSlip)}
+              >
+                Switch to {SLIP_CLASS_META[suggestedUpgradeSlip].shortLabel} Slip ({SLIP_CLASS_META[suggestedUpgradeSlip].cap !== null ? `Cap ${SLIP_CLASS_META[suggestedUpgradeSlip].cap}` : 'Unrestricted'})
+              </button>
+            )}
           </div>
           {calc.requiresDowntimeAction && (
             <div style={{ fontSize: '0.72rem', color: '#fbbf24', marginTop: 3 }}>
@@ -461,7 +587,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
           >
             <strong style={{ color: '#4ade80' }}>✓ Sent to #{sentInfo.channelName}!</strong>
             <div style={{ color: 'var(--text-secondary)', marginTop: 3 }}>
-              Next on the Discord panel: GM reviews &amp; <strong>🏛️ Approves</strong> (adding Institutional Procurement / GM mods if applicable) → you may click <strong>🩸 Sacrifice (+40)</strong> one at a time → click <strong>🎲 Roll Requisition</strong>.
+              Reserved <strong>1× {activeSlipMeta.label}</strong> (expended &amp; logged on Roll). Next on the Discord panel: GM reviews &amp; <strong>🏛️ Approves</strong> (adding Institutional Procurement / GM mods if applicable) → you may click <strong>🩸 Sacrifice (+40)</strong> one at a time → click <strong>🎲 Roll Requisition</strong>.
             </div>
           </div>
         )}
@@ -1037,10 +1163,10 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
           <button
             type="button"
             className="btn btn--primary"
-            disabled={submitting || !botOnline || !itemName.trim()}
+            disabled={submitting || !botOnline || !itemName.trim() || totalSlips <= 0}
             onClick={handleSubmit}
           >
-            {submitting ? 'Sending…' : '📜 Send Requisition to Discord'}
+            {submitting ? 'Sending…' : totalSlips <= 0 ? '🚫 No Slips Remaining' : '📜 Send Requisition to Discord'}
           </button>
         </div>
       </div>
