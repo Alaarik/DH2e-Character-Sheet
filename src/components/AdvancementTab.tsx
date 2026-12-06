@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { CharacterFull } from '../hooks/useCharacter';
 import EditModal from './EditModal';
 import { BASE_SKILLS } from './SkillList';
@@ -22,6 +22,13 @@ import {
   meetsPrerequisites,
   removeCartItemWithCascade,
 } from '../data/advancementEngine';
+import {
+  AURIC_RANGED_CHOICES,
+  buildAuricKitItems,
+  getAuricMeleeOptions,
+  isAuricEliteAdvanceName,
+  isCharacterPsyker,
+} from '../data/eliteAdvanceKits';
 
 interface TalentTemplate {
   name: string;
@@ -97,16 +104,65 @@ export default function AdvancementTab({ character, update }: Props) {
   const [isFree, setIsFree] = useState(false);
   const [freeReason, setFreeReason] = useState('');
 
-  // Reset cart if user switches to a different character
+  // Auric-Class Operative kit choices & lazy-loaded equipment templates
+  const kitFetchStartedRef = useRef(false);
+  const [kitTemplatesLoading, setKitTemplatesLoading] = useState(false);
+  const [kitWeaponTemplates, setKitWeaponTemplates] = useState<any[]>([]);
+  const [kitArmorTemplates, setKitArmorTemplates] = useState<any[]>([]);
+  const [kitGearTemplates, setKitGearTemplates] = useState<any[]>([]);
+  const [kitCatalogMelee, setKitCatalogMelee] = useState<{ name: string; availability: string }[]>([]);
+  const [auricRangedChoice, setAuricRangedChoice] = useState('');
+  const [auricMeleeChoice, setAuricMeleeChoice] = useState('');
+
+  const isConfirmingAuric = Boolean(
+    confirmPurchase &&
+    confirmPurchase.category === 'Elite Advance' &&
+    isAuricEliteAdvanceName(confirmPurchase.eliteAdvanceName)
+  );
+
+  // Lazy-load weapon/armor/gear/catalog templates once when selecting Auric-Class Operative
+  useEffect(() => {
+    if (!isConfirmingAuric || kitFetchStartedRef.current) return;
+    kitFetchStartedRef.current = true;
+    setKitTemplatesLoading(true);
+    Promise.all([
+      fetch('/api/weapons/templates', { credentials: 'include' }).then(r => r.ok ? r.json() : []).catch(() => []),
+      fetch('/api/armor/templates', { credentials: 'include' }).then(r => r.ok ? r.json() : []).catch(() => []),
+      fetch('/api/gear/templates', { credentials: 'include' }).then(r => r.ok ? r.json() : []).catch(() => []),
+      fetch('/api/requisition/catalog', { credentials: 'include' }).then(r => r.ok ? r.json() : {}).catch(() => ({})),
+    ]).then(([w, a, g, cat]) => {
+      if (Array.isArray(w)) setKitWeaponTemplates(w);
+      if (Array.isArray(a)) setKitArmorTemplates(a);
+      if (Array.isArray(g)) setKitGearTemplates(g);
+      if (Array.isArray((cat as any)?.catalog?.MeleeWeapon)) setKitCatalogMelee((cat as any).catalog.MeleeWeapon);
+    }).finally(() => {
+      setKitTemplatesLoading(false);
+    });
+  }, [isConfirmingAuric]);
+
+  const auricMeleeOptions = useMemo(
+    () => getAuricMeleeOptions(kitWeaponTemplates, kitCatalogMelee),
+    [kitWeaponTemplates, kitCatalogMelee]
+  );
+
+  // Reset cart & modals if user switches to a different character
   useEffect(() => {
     setCart([]);
     setAdvisory(null);
+    setConfirmPurchase(null);
+    setAuricRangedChoice('');
+    setAuricMeleeChoice('');
   }, [character.id]);
 
   // Pure replay of all cart deltas onto base character (always recalculates all skill totals!)
   const previewCharacter = useMemo(
     () => applyCartToCharacter(character, cart),
     [character, cart]
+  );
+
+  const previewIsPsyker = useMemo(
+    () => isCharacterPsyker(previewCharacter),
+    [previewCharacter]
   );
 
   // Build ruleset catalog for exact prerequisite evaluation (Talents, Powers, Skills)
@@ -191,7 +247,10 @@ export default function AdvancementTab({ character, update }: Props) {
     const purchase = savedPurchases.find(p => p.id === purchaseId);
     if (!purchase) return;
 
-    if (!window.confirm(`Are you sure you want to refund ${purchase.name}? This will remove the advance from your sheet.`)) return;
+    const refundExtra = purchase.category === 'Elite Advance' && isAuricEliteAdvanceName(purchase.name)
+      ? ' (Any Auric kit items already added to Inventory can be removed from the Gear tab if desired.)'
+      : '';
+    if (!window.confirm(`Are you sure you want to refund ${purchase.name}? This will remove the advance from your sheet.${refundExtra}`)) return;
 
     const updates: Record<string, unknown> = {
       xp_purchases: savedPurchases.filter(p => p.id !== purchaseId)
@@ -533,6 +592,11 @@ export default function AdvancementTab({ character, update }: Props) {
                   <span style={{ color: 'var(--text-muted)', marginRight: '6px' }}>[{item.category}]</span>
                   <strong>{item.name}</strong> <span style={{ color: 'var(--text-secondary)' }}>{item.level}</span>
                   {item.isFree && <span style={{ color: 'var(--color-success, #22c55e)', marginLeft: '6px' }}>(Free{item.freeReason ? `: ${item.freeReason}` : ''})</span>}
+                  {item.category === 'Elite Advance' && item.kitSummary && (
+                    <div style={{ fontSize: '0.7rem', color: '#fcd34d', marginTop: 2 }}>
+                      🎒 Kit: {item.kitSummary}
+                    </div>
+                  )}
                 </span>
                 <span style={{ color: 'var(--text-primary)', flexShrink: 0 }}>{item.isFree ? 0 : item.cost} xp</span>
                 <button
@@ -1003,7 +1067,7 @@ export default function AdvancementTab({ character, update }: Props) {
               const flairNote = /^exemplar[\s-]*class\s+operative/i.test(ea.name)
                 ? 'Unlocks Exemplar-Class Flair · +1 Fate Point'
                 : /^auric[\s-]*class\s+operative/i.test(ea.name)
-                  ? 'Unlocks Auric-Class Flair · +1 Fate Point'
+                  ? 'Unlocks Auric-Class Flair · +1 Fate Point · Auto-adds Auric Equipment Kit'
                   : null;
 
               return (
@@ -1058,15 +1122,19 @@ export default function AdvancementTab({ character, update }: Props) {
                         className="btn btn--primary"
                         disabled={isBlocked}
                         style={{ fontSize: '0.76rem', padding: '4px 10px' }}
-                        onClick={() => setConfirmPurchase({
-                          category: 'Elite Advance',
-                          eliteAdvanceName: ea.name,
-                          requiresEliteAdvance: needsAuric ? 'Auric-Class Operative' : null,
-                          fateBonus,
-                          name: ea.name,
-                          level: 'Elite Advance',
-                          cost: ea.cost,
-                        })}
+                        onClick={() => {
+                          setAuricRangedChoice('');
+                          setAuricMeleeChoice('');
+                          setConfirmPurchase({
+                            category: 'Elite Advance',
+                            eliteAdvanceName: ea.name,
+                            requiresEliteAdvance: needsAuric ? 'Auric-Class Operative' : null,
+                            fateBonus,
+                            name: ea.name,
+                            level: 'Elite Advance',
+                            cost: ea.cost,
+                          });
+                        }}
                       >
                         {ea.cost === 0 ? 'Apply (0 xp)' : `Buy (${ea.cost} xp)`}
                       </button>
@@ -1229,58 +1297,182 @@ export default function AdvancementTab({ character, update }: Props) {
       })()}
 
       {/* Confirm Purchase Modal */}
-      {confirmPurchase && (
-        <EditModal title="Confirm Purchase" onClose={() => { setConfirmPurchase(null); setIsFree(false); setFreeReason(''); }}>
-          <div style={{ textAlign: 'center', padding: 'var(--space-md) 0' }}>
-            <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{confirmPurchase.category}</div>
-            <div style={{ fontSize: '1.2rem', fontWeight: 700, margin: 'var(--space-xs) 0' }}>{confirmPurchase.name}</div>
-            <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>{confirmPurchase.level}</div>
-            <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--theme-color, #8b5cf6)', margin: 'var(--space-sm) 0' }}>
-              {isFree ? '0 XP' : `${confirmPurchase.cost} XP`}
-            </div>
-            {!isFree && confirmPurchase.cost > xpRemaining && (
-              <div style={{ fontSize: '0.8rem', color: 'var(--color-danger, #ef4444)' }}>
-                ⚠ Not enough XP remaining ({xpRemaining} xp available). Check "Mark as Free Advance" if GM-granted.
+      {confirmPurchase && (() => {
+        const selectedMeleeOpt = auricMeleeOptions.find(o => o.value === auricMeleeChoice);
+        const auricIncomplete = isConfirmingAuric && (!auricRangedChoice || !auricMeleeChoice || kitTemplatesLoading);
+        const closeConfirm = () => {
+          setConfirmPurchase(null);
+          setIsFree(false);
+          setFreeReason('');
+          setAuricRangedChoice('');
+          setAuricMeleeChoice('');
+        };
+        return (
+          <EditModal title={isConfirmingAuric ? 'Auric-Class Operative — Kit & Confirm' : 'Confirm Purchase'} onClose={closeConfirm}>
+            <div style={{ textAlign: 'center', padding: 'var(--space-sm) 0', maxHeight: '72vh', overflowY: 'auto' }}>
+              <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{confirmPurchase.category}</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 700, margin: 'var(--space-xs) 0' }}>{confirmPurchase.name}</div>
+              <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)' }}>{confirmPurchase.level}</div>
+              <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--theme-color, #8b5cf6)', margin: 'var(--space-sm) 0' }}>
+                {isFree ? '0 XP' : `${confirmPurchase.cost} XP`}
               </div>
-            )}
-
-            <div style={{ marginTop: 'var(--space-md)', textAlign: 'left', background: 'var(--bg-secondary)', padding: 'var(--space-sm)', borderRadius: 'var(--radius-md)' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginBottom: isFree ? '8px' : '0' }}>
-                <input type="checkbox" checked={isFree} onChange={e => setIsFree(e.target.checked)} />
-                <span style={{ fontSize: '0.85rem' }}>Mark as Free Advance / Grant</span>
-              </label>
-              {isFree && (
-                <input className="input" placeholder="Reason (e.g. Starting Skill, Background)" value={freeReason} onChange={e => setFreeReason(e.target.value)} style={{ padding: '6px' }} />
+              {!isFree && confirmPurchase.cost > xpRemaining && (
+                <div style={{ fontSize: '0.8rem', color: 'var(--color-danger, #ef4444)' }}>
+                  ⚠ Not enough XP remaining ({xpRemaining} xp available). Check "Mark as Free Advance" if GM-granted.
+                </div>
               )}
+
+              {/* Auric-Class Operative Kit Selector & Auto-Granted Equipment Preview */}
+              {isConfirmingAuric && (
+                <div
+                  style={{
+                    marginTop: 'var(--space-sm)',
+                    textAlign: 'left',
+                    background: 'var(--bg-secondary)',
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1px solid rgba(251, 191, 36, 0.45)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#fcd34d' }}>
+                    🎖️ Auric-Class Operative Kit (Auto-Added to Inventory on Checkout)
+                  </div>
+                  {kitTemplatesLoading && (
+                    <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>Loading Armory weapon &amp; gear stats…</div>
+                  )}
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 4 }}>
+                      1. Ranged Weapon Choice (+ 4 mags total) *
+                    </label>
+                    <select
+                      className="input"
+                      value={auricRangedChoice}
+                      onChange={e => setAuricRangedChoice(e.target.value)}
+                    >
+                      <option value="">— Choose Ranged Weapon —</option>
+                      {AURIC_RANGED_CHOICES.map(name => {
+                        const tmpl = kitWeaponTemplates.find(
+                          w => w?.category === 'Ranged' && String(w.name || '').toLowerCase() === name.toLowerCase()
+                        );
+                        const statHint = tmpl?.damage
+                          ? ` (${tmpl.damage}${tmpl.type ? ` ${tmpl.type}` : ''}, Pen ${tmpl.pen ?? 0}${tmpl.magazine ? `, Mag ${tmpl.magazine}` : ''})`
+                          : '';
+                        return (
+                          <option key={name} value={name}>
+                            {name}{statHint}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 4 }}>
+                      2. Melee Weapon Choice (Chainsword or Common+ Low-Tech with Mono) *
+                    </label>
+                    <select
+                      className="input"
+                      value={auricMeleeChoice}
+                      onChange={e => setAuricMeleeChoice(e.target.value)}
+                    >
+                      <option value="">— Choose Melee Weapon —</option>
+                      {auricMeleeOptions.map(opt => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedMeleeOpt?.isMono && (
+                      <div style={{ fontSize: '0.71rem', color: '#4ade80', marginTop: 3 }}>
+                        ✦ Includes <strong>Mono</strong> modification (loses Primitive, +2 Pen).
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ fontSize: '0.74rem', borderTop: '1px solid var(--border-color)', paddingTop: 8 }}>
+                    <div style={{ fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 4 }}>
+                      Auto-Granted Equipment:
+                    </div>
+                    <ul style={{ margin: 0, paddingLeft: 16, display: 'flex', flexDirection: 'column', gap: 2, color: 'var(--text-primary)' }}>
+                      <li><strong>G-1289 Flak Armour</strong> <span style={{ color: 'var(--text-muted)' }}>(Imperial Guard Flak Armour · AP 4 All)</span></li>
+                      <li><strong>Combat Vest</strong> <span style={{ color: 'var(--text-muted)' }}>(2 kg)</span></li>
+                      <li><strong>Gas Mask</strong> <span style={{ color: '#f87171' }}>[Poor]</span> <span style={{ color: 'var(--text-muted)' }}>(0.5 kg)</span></li>
+                      <li><strong>G-1289 A-CO Field Uniform</strong> &amp; <strong>Clothing</strong> <span style={{ color: 'var(--text-muted)' }}>(2 kg)</span></li>
+                      <li style={{ color: previewIsPsyker ? '#4ade80' : 'var(--text-muted)' }}>
+                        {previewIsPsyker ? (
+                          <><strong>✓ Psychic Hood</strong> (2 kg) — <em>Included (Psyker requirement met)</em></>
+                        ) : (
+                          <><span>✕ Psychic Hood (2 kg)</span> — <em>Excluded (Requires Psyker)</em></>
+                        )}
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ marginTop: 'var(--space-md)', textAlign: 'left', background: 'var(--bg-secondary)', padding: 'var(--space-sm)', borderRadius: 'var(--radius-md)' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginBottom: isFree ? '8px' : '0' }}>
+                  <input type="checkbox" checked={isFree} onChange={e => setIsFree(e.target.checked)} />
+                  <span style={{ fontSize: '0.85rem' }}>Mark as Free Advance / Grant</span>
+                </label>
+                {isFree && (
+                  <input className="input" placeholder="Reason (e.g. Starting Skill, Background)" value={freeReason} onChange={e => setFreeReason(e.target.value)} style={{ padding: '6px' }} />
+                )}
+              </div>
             </div>
-          </div>
-          <div className="modal-sheet__actions">
-            <button className="btn" onClick={() => { setConfirmPurchase(null); setIsFree(false); setFreeReason(''); }}>Cancel</button>
-            <button
-              className="btn btn--primary"
-              disabled={!isFree && confirmPurchase.cost > xpRemaining}
-              onClick={() => {
-                const nextItem: CartItem = {
-                  ...confirmPurchase,
-                  id: Date.now() + Math.random(),
-                  isFree,
-                  freeReason: freeReason.trim(),
-                } as CartItem;
-                setCart(prev => [...prev, nextItem]);
-                setAdvisory(null);
-                setAddingTalent(false);
-                setSelectedTemplate(null);
-                setTalentSearch('');
-                setConfirmPurchase(null);
-                setIsFree(false);
-                setFreeReason('');
-              }}
-            >
-              Add to Cart
-            </button>
-          </div>
-        </EditModal>
-      )}
+            <div className="modal-sheet__actions">
+              <button className="btn" onClick={closeConfirm}>Cancel</button>
+              <button
+                className="btn btn--primary"
+                disabled={(!isFree && confirmPurchase.cost > xpRemaining) || auricIncomplete}
+                onClick={() => {
+                  let kitExtras: Partial<Extract<CartItem, { category: 'Elite Advance' }>> = {};
+                  if (isConfirmingAuric && auricRangedChoice && auricMeleeChoice) {
+                    const built = buildAuricKitItems(
+                      previewCharacter,
+                      {
+                        rangedWeaponName: auricRangedChoice,
+                        meleeWeaponName: auricMeleeChoice,
+                        meleeIsMono: Boolean(selectedMeleeOpt?.isMono),
+                      },
+                      {
+                        weapons: kitWeaponTemplates,
+                        armor: kitArmorTemplates,
+                        gear: kitGearTemplates,
+                      }
+                    );
+                    kitExtras = {
+                      kitWeapons: built.weapons,
+                      kitArmor: built.armor,
+                      kitInventory: built.inventory,
+                      kitSummary: built.summary,
+                    };
+                  }
+                  const nextItem: CartItem = {
+                    ...confirmPurchase,
+                    ...kitExtras,
+                    id: Date.now() + Math.random(),
+                    isFree,
+                    freeReason: freeReason.trim(),
+                  } as CartItem;
+                  setCart(prev => [...prev, nextItem]);
+                  setAdvisory(null);
+                  setAddingTalent(false);
+                  setSelectedTemplate(null);
+                  setTalentSearch('');
+                  closeConfirm();
+                }}
+              >
+                {auricIncomplete ? 'Select Kit Choices First' : 'Add to Cart'}
+              </button>
+            </div>
+          </EditModal>
+        );
+      })()}
     </div>
   );
 }

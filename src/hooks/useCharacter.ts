@@ -171,7 +171,7 @@ export interface Talent {
 
 export interface XpPurchase {
   id: number;
-  category: 'Characteristic' | 'Skill' | 'Talent' | 'Power' | 'Psy Rating';
+  category: 'Characteristic' | 'Skill' | 'Talent' | 'Power' | 'Psy Rating' | 'Elite Advance';
   name: string;
   advance_level: string;
   xp_cost: number;

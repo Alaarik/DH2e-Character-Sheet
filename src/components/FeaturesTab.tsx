@@ -12,58 +12,16 @@ interface Props {
 
 export default function FeaturesTab({ character, update }: Props) {
   const [talentTemplates, setTalentTemplates] = useState<any[]>([]);
-  const [eliteAdvanceOptions, setEliteAdvanceOptions] = useState<string[]>([
-    'Auric-Class Operative',
-    'Exemplar-Class Operative (Martial Competency)',
-    'Exemplar-Class Operative (Investigative Competency)',
-  ]);
 
   useEffect(() => {
     fetch('/api/talents/templates', { credentials: 'include' })
       .then(r => r.ok ? r.json() : [])
       .then(setTalentTemplates)
       .catch(() => {});
-
-    fetch('/api/chargen/data', { credentials: 'include' })
-      .then(r => r.ok ? r.json() : null)
-      .then(data => {
-        if (data && Array.isArray(data.eliteAdvances)) {
-          const names = data.eliteAdvances
-            .map((ea: any) => String(ea?.name || '').trim())
-            .filter(Boolean);
-          if (names.length > 0) setEliteAdvanceOptions(names);
-        }
-      })
-      .catch(() => {});
   }, []);
 
   const operativeFlair = resolveOperativeFlair(character.elite_advances, character.traits);
   const currentEliteAdvances = Array.isArray(character.elite_advances) ? character.elite_advances : [];
-
-  const handleAddEliteAdvance = async (eaName: string) => {
-    if (!eaName) return;
-    if (currentEliteAdvances.some(e => e.toLowerCase() === eaName.toLowerCase())) return;
-    const isExemplar = /^exemplar[\s-]*class\s+operative(?:\s*\(|$)/i.test(eaName);
-    // Exemplar competencies are mutually exclusive: switching replaces any prior Exemplar entry
-    let next = isExemplar
-      ? currentEliteAdvances.filter(e => !/^exemplar[\s-]*class\s+operative(?:\s*\(|$)/i.test(e))
-      : [...currentEliteAdvances];
-    next.push(eaName);
-    // Applying Exemplar automatically implies Auric if not already recorded
-    if (isExemplar && !next.some(e => /^auric[\s-]*class\s+operative(?:\s*\(|$)/i.test(e))) {
-      next.unshift('Auric-Class Operative');
-    }
-    await update({ elite_advances: next });
-  };
-
-  const handleRemoveEliteAdvance = async (eaName: string) => {
-    let next = currentEliteAdvances.filter(e => e.toLowerCase() !== eaName.toLowerCase());
-    // Removing Auric also strips Exemplar if present so rank progression stays consistent
-    if (/^auric[\s-]*class\s+operative(?:\s*\(|$)/i.test(eaName)) {
-      next = next.filter(e => !/^exemplar[\s-]*class\s+operative(?:\s*\(|$)/i.test(e));
-    }
-    await update({ elite_advances: next });
-  };
 
   const [expandedTraits, setExpandedTraits] = useState<Set<number>>(new Set());
   const [expandedDivinations, setExpandedDivinations] = useState<Set<number>>(new Set());
@@ -453,24 +411,9 @@ export default function FeaturesTab({ character, update }: Props) {
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <OperativeFlairBadge flair={operativeFlair} showClearance />
-            <select
-              className="input"
-              aria-label="Apply Elite Advance"
-              defaultValue=""
-              style={{ width: 'auto', maxWidth: 260, fontSize: '0.78rem', padding: '4px 8px' }}
-              onChange={(e) => {
-                const val = e.target.value;
-                e.target.value = '';
-                if (val) handleAddEliteAdvance(val);
-              }}
-            >
-              <option value="" disabled>+ Apply Elite Advance…</option>
-              {eliteAdvanceOptions
-                .filter(name => !currentEliteAdvances.some(e => e.toLowerCase() === name.toLowerCase()))
-                .map(name => (
-                  <option key={name} value={name}>{name}</option>
-                ))}
-            </select>
+            <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+              Manage in <strong>Advancement</strong> tab
+            </span>
           </div>
           {currentEliteAdvances.length > 0 ? (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
@@ -481,23 +424,12 @@ export default function FeaturesTab({ character, update }: Props) {
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 9px', fontSize: '0.75rem' }}
                 >
                   <span>✦ {ea}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveEliteAdvance(ea)}
-                    title={`Remove ${ea}`}
-                    style={{
-                      background: 'none', border: 'none', color: 'inherit', cursor: 'pointer',
-                      padding: 0, fontSize: '0.8rem', lineHeight: 1, opacity: 0.75,
-                    }}
-                  >
-                    ✕
-                  </button>
                 </span>
               ))}
             </div>
           ) : (
             <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
-              No Elite Advances applied yet — character displays default <strong>Reprobate-Class Operative</strong> flair. Purchase in the <strong>Advancement</strong> tab or apply above to upgrade.
+              No Elite Advances applied yet — character displays default <strong>Reprobate-Class Operative</strong> flair. Purchase Elite Advances in the <strong>Advancement</strong> tab to upgrade.
             </div>
           )}
         </div>

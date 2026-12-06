@@ -1,8 +1,9 @@
-import { CharacterFull, Talent } from '../hooks/useCharacter';
+import { Armor, CharacterFull, InventoryItem, Talent, Weapon } from '../hooks/useCharacter';
 import {
   getCharAdvanceTierIndex,
   getSkillAdvanceTierIndex,
 } from './advancementData';
+import { isCharacterPsyker } from './eliteAdvanceKits';
 
 export type SkillTierKey = 'trained' | 'plus_10' | 'plus_20' | 'plus_30';
 
@@ -75,6 +76,10 @@ export type CartItem =
       eliteAdvanceName: string;
       requiresEliteAdvance?: string | null;
       fateBonus?: number;
+      kitWeapons?: Partial<Weapon>[];
+      kitArmor?: Partial<Armor>[];
+      kitInventory?: Partial<InventoryItem>[];
+      kitSummary?: string;
       name: string;
       level: string;
       cost: number;
@@ -245,6 +250,9 @@ export function applyCartToCharacter(baseCharacter: CharacterFull, cart: CartIte
   const talents = (baseCharacter.talents || []).map(t => ({ ...t }));
   const powers = (baseCharacter.powers || []).map(p => ({ ...p }));
   const elite_advances = [...(baseCharacter.elite_advances || [])];
+  const weapons = (baseCharacter.weapons || []).map(w => ({ ...w }));
+  const armor = (baseCharacter.armor || []).map(a => ({ ...a }));
+  const inventory = (baseCharacter.inventory || []).map(i => ({ ...i }));
   let psy_rating = baseCharacter.psy_rating ?? null;
   let fate_points_max = baseCharacter.fate_points_max ?? 0;
   let fate_points_current = baseCharacter.fate_points_current ?? 0;
@@ -327,6 +335,31 @@ export function applyCartToCharacter(baseCharacter: CharacterFull, cart: CartIte
         fate_points_max += item.fateBonus;
         fate_points_current += item.fateBonus;
       }
+      if (item.kitWeapons?.length) {
+        item.kitWeapons.forEach((w, idx) => {
+          weapons.push({ ...(w as Weapon), id: -Math.abs(Math.trunc(item.id * 100)) - idx - 1 });
+        });
+      }
+      if (item.kitArmor?.length) {
+        item.kitArmor.forEach((a, idx) => {
+          armor.push({ ...(a as Armor), id: -Math.abs(Math.trunc(item.id * 100)) - 20 - idx - 1 });
+        });
+      }
+      if (item.kitInventory?.length) {
+        const psykerNow = isCharacterPsyker({
+          ...baseCharacter,
+          characteristics,
+          skills,
+          talents,
+          powers,
+          elite_advances,
+          psy_rating,
+        });
+        item.kitInventory.forEach((inv, idx) => {
+          if (/^psychic\s+hood$/i.test(String(inv.name || '').trim()) && !psykerNow) return;
+          inventory.push({ ...(inv as InventoryItem), id: -Math.abs(Math.trunc(item.id * 100)) - 40 - idx - 1 });
+        });
+      }
     }
   }
 
@@ -350,6 +383,9 @@ export function applyCartToCharacter(baseCharacter: CharacterFull, cart: CartIte
     talents,
     powers,
     elite_advances,
+    weapons,
+    armor,
+    inventory,
     psy_rating,
     fate_points_max,
     fate_points_current,
@@ -386,6 +422,9 @@ export function buildCheckoutPayload(
   const hasPR = cart.some(c => c.category === 'Psy Rating');
   const hasEA = cart.some(c => c.category === 'Elite Advance');
   const hasFateBonus = cart.some(c => c.category === 'Elite Advance' && (c.fateBonus || 0) > 0);
+  const hasKitWeapons = cart.some(c => c.category === 'Elite Advance' && (c.kitWeapons?.length || 0) > 0);
+  const hasKitArmor = cart.some(c => c.category === 'Elite Advance' && (c.kitArmor?.length || 0) > 0);
+  const hasKitInventory = cart.some(c => c.category === 'Elite Advance' && (c.kitInventory?.length || 0) > 0);
 
   if (hasChar) payload.characteristics = finalChar.characteristics;
   if (hasSkill) payload.skills = finalChar.skills;
@@ -397,6 +436,9 @@ export function buildCheckoutPayload(
     payload.fate_points_max = finalChar.fate_points_max;
     payload.fate_points_current = finalChar.fate_points_current;
   }
+  if (hasKitWeapons) payload.weapons = finalChar.weapons;
+  if (hasKitArmor) payload.armor = finalChar.armor;
+  if (hasKitInventory) payload.inventory = finalChar.inventory;
 
   return payload;
 }
