@@ -186,19 +186,41 @@ export default function WeaponCard({ weapon, inventory = [], onClick, onToggleEq
         );
       })()}
 
-      {/* Attached mods */}
+      {/* Attached mods & Variant Pattern features */}
       {weapon.mods && weapon.mods.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '6px', paddingTop: '6px', borderTop: '1px solid var(--border-color)' }}>
           {weapon.mods.map((m: AttachedMod, i: number) => {
             const linked = m.inventoryItemId !== undefined ? inventory.find(inv => inv.id === m.inventoryItemId) : undefined;
             const q = m.quality || linked?.quality;
-            const craftTag = q && q !== 'Common' ? ` [${q}]` : '';
+            const isPosPattern = /^pattern\s*\(\+\):/i.test(m.name || '') || q === 'Positive';
+            const isNegPattern = /^pattern\s*\(-\):/i.test(m.name || '') || q === 'Negative';
+            const craftTag = !isPosPattern && !isNegPattern && q && q !== 'Common' ? ` [${q}]` : '';
+            const bg = isPosPattern
+              ? 'rgba(74, 222, 128, 0.12)'
+              : isNegPattern
+                ? 'rgba(248, 113, 113, 0.12)'
+                : 'rgba(251, 191, 36, 0.12)';
+            const color = isPosPattern ? '#4ade80' : isNegPattern ? '#f87171' : '#fbbf24';
+            const border = isPosPattern
+              ? '1px solid rgba(74, 222, 128, 0.35)'
+              : isNegPattern
+                ? '1px solid rgba(248, 113, 113, 0.35)'
+                : '1px solid rgba(251, 191, 36, 0.25)';
+            const icon = isPosPattern ? '➕' : isNegPattern ? '➖' : '🔧';
+            const displayLabel = (isPosPattern || isNegPattern)
+              ? m.name.replace(/^pattern\s*\([+-]\):\s*/i, '')
+              : `${m.name}${craftTag}`;
             return (
-              <span key={i} style={{
-                fontSize: '0.65rem', padding: '2px 7px', borderRadius: 20,
-                background: 'rgba(251,191,36,0.12)', color: '#fbbf24',
-                border: '1px solid rgba(251,191,36,0.25)', fontWeight: 600,
-              }}>🔧 {m.name}{craftTag}</span>
+              <span
+                key={i}
+                title={m.effect || m.name}
+                style={{
+                  fontSize: '0.65rem', padding: '2px 7px', borderRadius: 20,
+                  background: bg, color, border, fontWeight: 600,
+                }}
+              >
+                {icon} {displayLabel}
+              </span>
             );
           })}
         </div>

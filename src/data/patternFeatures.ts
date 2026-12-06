@@ -876,7 +876,7 @@ export function getPatternTableForCategory(category: string): PatternTableType {
     const c = (category || "").toLowerCase();
     if (c.includes("ranged")) return "ranged";
     if (c.includes("melee")) return "melee";
-    if (c.includes("armor") || c.includes("armour")) return "armour";
+    if ((c.includes("armor") || c.includes("armour")) && !c.includes("mod")) return "armour";
     return "gear";
 }
 

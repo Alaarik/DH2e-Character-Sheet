@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import EditModal from './EditModal';
+import ChannelSearchSelect from './ChannelSearchSelect';
 
 export interface PendingRoll {
   characterId: number;
@@ -732,29 +733,18 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
             </div>
           ) : (
             <>
-              <select
+              <ChannelSearchSelect
                 id="roll-channel-select"
-                className="input"
+                channels={channels}
                 value={overrideChannelId}
-                onChange={e => setOverrideChannelId(e.target.value)}
-              >
-                {defaultChannelId ? (
-                  <option value="">
-                    {defaultChannelObj
-                      ? `${formatChannelLabel(defaultChannelObj)} — Default`
-                      : `Default Channel (${defaultChannelId})`}
-                  </option>
-                ) : (
-                  <option value="">— Select a Discord channel —</option>
-                )}
-                {channels
-                  .filter(ch => ch.id !== defaultChannelId)
-                  .map(ch => (
-                    <option key={ch.id} value={ch.id}>
-                      {formatChannelLabel(ch)} (One-time override)
-                    </option>
-                  ))}
-              </select>
+                onChange={setOverrideChannelId}
+                defaultChannelId={defaultChannelId}
+                defaultLabelSuffix="Default"
+                overrideSuffix="(One-time override)"
+                allowEmptyOption={!defaultChannelId}
+                emptyLabel="— Select a Discord channel —"
+                placeholder="Search Discord channels…"
+              />
               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 4 }}>
                 {overrideChannelId
                   ? 'Sending only this roll to the selected channel. The default channel will not be changed.'

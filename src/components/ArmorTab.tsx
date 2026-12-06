@@ -47,6 +47,15 @@ export default function ArmorTab({ character, update }: Props) {
     return map;
   }, [character.armor]);
 
+  const findArmorTemplate = (armorName: string): ArmorTemplate | undefined => {
+    const clean = armorName
+      .replace(/\s*\((?:(?:head|body|arms|legs|left arm|right arm|left leg|right leg|l\.arm|r\.arm|l\.leg|r\.leg)(?:\s*\/\s*)?)+\)\s*$/i, '')
+      .trim()
+      .toLowerCase();
+    return templates.find(t => t.name.toLowerCase() === armorName.toLowerCase())
+      || templates.find(t => t.name.toLowerCase() === clean);
+  };
+
   const handleSelectArmor = async (loc: Location, armorIdStr: string) => {
     let newArmorList = character.armor ? [...character.armor] : [];
     
@@ -61,27 +70,45 @@ export default function ArmorTab({ character, update }: Props) {
       const targetIndex = newArmorList.findIndex(a => a.id === targetId);
       if (targetIndex >= 0) {
         const selectedArmor = newArmorList[targetIndex];
-        const tmpl = templates.find(t => t.name === selectedArmor.name);
+        const tmpl = findArmorTemplate(selectedArmor.name);
+        const locSuffixMatch = selectedArmor.name.match(/\(([^)]+)\)\s*$/);
+        const locSuffixRaw = locSuffixMatch ? locSuffixMatch[1].toLowerCase() : '';
+        const hasLocationSuffix = Boolean(
+          locSuffixRaw && /(?:head|body|arms|legs|l\.arm|r\.arm|l\.leg|r\.leg)/.test(locSuffixRaw)
+        );
 
         let applyToAll = false;
         let coveredLocations: Location[] = [loc];
 
-        if (tmpl) {
-          const locString = (tmpl.location || '').toLowerCase();
-          const isMultiple = locString.includes('all') || locString.includes(',') || locString.includes('arms') || locString.includes('legs');
-          
-          if (isMultiple) {
-            applyToAll = window.confirm('Would you like to deploy this armor to all its possible locations?');
-            if (applyToAll) {
-              coveredLocations = LOCATIONS.filter(l => {
-                if (locString === 'all') return true;
-                if (l === 'Head' && locString.includes('head')) return true;
-                if (l === 'Body' && locString.includes('body')) return true;
-                if ((l === 'Left Arm' || l === 'Right Arm') && (locString.includes('arms') || locString.includes('arm'))) return true;
-                if ((l === 'Left Leg' || l === 'Right Leg') && (locString.includes('legs') || locString.includes('leg'))) return true;
-                return false;
-              });
-            }
+        const parseLocationsFromStr = (locStr: string): Location[] => {
+          const s = locStr.toLowerCase();
+          if (s.includes('all')) return [...LOCATIONS];
+          const res: Location[] = [];
+          if (s.includes('head')) res.push('Head');
+          if (s.includes('body')) res.push('Body');
+          if (s.includes('l.arm') || s.includes('left arm')) res.push('Left Arm');
+          if (s.includes('r.arm') || s.includes('right arm')) res.push('Right Arm');
+          if (s.includes('arms')) {
+            if (!res.includes('Left Arm')) res.push('Left Arm');
+            if (!res.includes('Right Arm')) res.push('Right Arm');
+          }
+          if (s.includes('l.leg') || s.includes('left leg')) res.push('Left Leg');
+          if (s.includes('r.leg') || s.includes('right leg')) res.push('Right Leg');
+          if (s.includes('legs')) {
+            if (!res.includes('Left Leg')) res.push('Left Leg');
+            if (!res.includes('Right Leg')) res.push('Right Leg');
+          }
+          return res;
+        };
+
+        const candidateLocations = hasLocationSuffix
+          ? parseLocationsFromStr(locSuffixRaw)
+          : (tmpl ? parseLocationsFromStr(tmpl.location || '') : []);
+
+        if (candidateLocations.length > 1) {
+          applyToAll = window.confirm(`Would you like to deploy this armor to all its covered locations (${candidateLocations.join(', ')})?`);
+          if (applyToAll) {
+            coveredLocations = candidateLocations;
           }
         }
 
@@ -96,7 +123,8 @@ export default function ArmorTab({ character, update }: Props) {
           // Assign the selected armor to the primary location
           newArmorList[targetIndex] = { ...selectedArmor, location: coveredLocations[0] };
 
-          // Clone it for the remaining locations
+          // Clone it for the remaining locations (preserving inherent craftsmanship & Variant Pattern mods)
+          const inherentMods = (selectedArmor.mods || []).filter(m => m.inventoryItemId === undefined);
           for (let i = 1; i < coveredLocations.length; i++) {
             newArmorList.push({
               id: Date.now() + i, // Temp ID
@@ -104,7 +132,7 @@ export default function ArmorTab({ character, update }: Props) {
               ap: selectedArmor.ap,
               location: coveredLocations[i],
               quality: selectedArmor.quality,
-              mods: []
+              mods: inherentMods.map(m => ({ ...m }))
             });
           }
         } else {
@@ -164,7 +192,7 @@ export default function ArmorTab({ character, update }: Props) {
 
   const renderSlot = (loc: Location, areaName: string) => {
     const eq = equipped.get(loc);
-    const tmpl = eq ? templates.find(t => t.name.toLowerCase() === eq.name.toLowerCase()) : undefined;
+    const tmpl = eq ? findArmorTemplate(eq.name) : undefined;
     const slotEffects = computeArmorSlotEffects(eq, tmpl?.maxAg ?? null, character.inventory || [], armourMongerActive);
     const apValue = (eq?.ap || 0) + slotEffects.modFlatAp + tb + traitArmor.bonusAp;
     
@@ -214,10 +242,31 @@ export default function ArmorTab({ character, update }: Props) {
                   ? character.inventory?.find(inv => inv.id === m.inventoryItemId)
                   : undefined;
                 const mq = m.quality || linkedInv?.quality;
+                const isPosPattern = /^pattern\s*\(\+\):/i.test(m.name || '') || mq === 'Positive';
+                const isNegPattern = /^pattern\s*\(-\):/i.test(m.name || '') || mq === 'Negative';
+                const isWeightNote = /^effective weight:/i.test(m.name || '');
+                const bg = isPosPattern
+                  ? 'rgba(74, 222, 128, 0.12)'
+                  : isNegPattern
+                    ? 'rgba(248, 113, 113, 0.12)'
+                    : isWeightNote
+                      ? 'rgba(255, 255, 255, 0.05)'
+                      : 'rgba(251, 191, 36, 0.12)';
+                const color = isPosPattern ? '#4ade80' : isNegPattern ? '#f87171' : isWeightNote ? 'var(--text-secondary)' : '#fbbf24';
+                const border = isPosPattern
+                  ? '1px solid rgba(74, 222, 128, 0.35)'
+                  : isNegPattern
+                    ? '1px solid rgba(248, 113, 113, 0.35)'
+                    : isWeightNote
+                      ? '1px solid var(--border-color)'
+                      : '1px solid rgba(251, 191, 36, 0.25)';
+                const label = (isPosPattern || isNegPattern)
+                  ? `${isPosPattern ? '➕ ' : '➖ '}${m.name.replace(/^pattern\s*\([+-]\):\s*/i, '')}`
+                  : `${m.name}${!isWeightNote && mq && mq !== 'Common' ? ` [${mq}]` : ''}`;
                 return (
-                <div key={i} style={{ fontSize: '0.65rem', background: 'rgba(251,191,36,0.12)', color: '#fbbf24', padding: '4px 6px', borderRadius: 8, border: '1px solid rgba(251,191,36,0.25)', textAlign: 'left' }}>
+                <div key={i} title={m.effect || m.name} style={{ fontSize: '0.65rem', background: bg, color, padding: '4px 6px', borderRadius: 8, border, textAlign: 'left' }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <strong>{m.name}{mq && mq !== 'Common' ? ` [${mq}]` : ''}</strong>
+                    <strong>{label}</strong>
                     <button type="button" onClick={() => handleRemoveArmorMod(eq.id, i)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ef4444', padding: '0 2px', fontSize: '0.8rem', lineHeight: 1 }}>×</button>
                   </div>
                   {m.effect && (
@@ -250,7 +299,7 @@ export default function ArmorTab({ character, update }: Props) {
     for (const loc of LOCATIONS) {
       const eq = equipped.get(loc);
       if (!eq) continue;
-      const tmpl = templates.find(t => t.name.toLowerCase() === eq.name.toLowerCase());
+      const tmpl = findArmorTemplate(eq.name);
       const eff = computeArmorSlotEffects(eq, tmpl?.maxAg ?? null, character.inventory || [], armourMongerActive).effectiveMaxAg;
       if (eff !== null) {
         minMaxAg = minMaxAg === null ? eff : Math.min(minMaxAg, eff);

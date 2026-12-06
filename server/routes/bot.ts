@@ -255,10 +255,16 @@ router.post('/users/:discordId/characters/:name/inventory', (req: Request, res: 
     return;
   }
 
-  const character = db.prepare(`
+  let character = db.prepare(`
     SELECT id FROM characters
     WHERE discord_user_id = ? AND LOWER(name) = LOWER(?)
   `).get(discordId, name) as { id: number } | undefined;
+  if (!character) {
+    const callerRole = resolveUserRole(String(discordId));
+    if (callerRole === 'gm' || callerRole === 'admin') {
+      character = db.prepare(`SELECT id FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1`).get(name) as { id: number } | undefined;
+    }
+  }
 
   if (!character) {
     res.status(404).json({ error: 'Character not found' });
@@ -266,9 +272,11 @@ router.post('/users/:discordId/characters/:name/inventory', (req: Request, res: 
   }
 
   const quantity = Math.max(1, Math.trunc(Number(body.quantity ?? 1) || 1));
+  const effectsJson = body.effects ? JSON.stringify(body.effects) : null;
+  const usedWith = body.used_with ? String(body.used_with).trim() : null;
   const result = db.prepare(`
-    INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality, effects, used_with)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     character.id,
     itemName,
@@ -276,10 +284,131 @@ router.post('/users/:discordId/characters/:name/inventory', (req: Request, res: 
     quantity,
     body.weight ? String(body.weight).trim() : null,
     body.category ? String(body.category).trim() : 'Gear',
-    body.quality ? String(body.quality).trim() : 'Common'
+    body.quality ? String(body.quality).trim() : 'Common',
+    effectsJson,
+    usedWith
   );
   db.prepare(`UPDATE characters SET updated_at = datetime('now') WHERE id = ?`).run(character.id);
   res.json({ ok: true, id: result.lastInsertRowid });
+});
+
+/**
+ * POST /api/bot/users/:discordId/characters/:name/weapons
+ * Append one or more acquired weapons directly into a character's weapons table (HTTP bridge mode).
+ */
+router.post('/users/:discordId/characters/:name/weapons', (req: Request, res: Response) => {
+  const { discordId, name } = req.params;
+  const rawWeapons = Array.isArray(req.body?.weapons) ? req.body.weapons : (req.body?.name ? [req.body] : []);
+  if (rawWeapons.length === 0) {
+    res.status(400).json({ error: 'At least one weapon is required' });
+    return;
+  }
+
+  let character = db.prepare(`
+    SELECT id FROM characters
+    WHERE discord_user_id = ? AND LOWER(name) = LOWER(?)
+  `).get(discordId, name) as { id: number } | undefined;
+  if (!character) {
+    const callerRole = resolveUserRole(String(discordId));
+    if (callerRole === 'gm' || callerRole === 'admin') {
+      character = db.prepare(`SELECT id FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1`).get(name) as { id: number } | undefined;
+    }
+  }
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const insert = db.prepare(`
+    INSERT INTO weapons (
+      character_id, name, alias, display_name, category, family, weapon_class,
+      range, rof, damage, type, pen, magazine, current_ammo, qualities, weight, mods, ammo, is_equipped, quality
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)
+  `);
+  const insertedIds: number[] = [];
+  const tx = db.transaction(() => {
+    for (const w of rawWeapons.slice(0, 10)) {
+      const wName = String(w?.name || '').trim().substring(0, 150);
+      if (!wName) continue;
+      const r = insert.run(
+        character!.id,
+        wName,
+        w.alias ? String(w.alias).trim().substring(0, 120) : null,
+        String(w.display_name || wName).trim().substring(0, 180),
+        w.category === 'Melee' ? 'Melee' : 'Ranged',
+        w.family ? String(w.family).trim() : null,
+        w.weapon_class ? String(w.weapon_class).trim() : null,
+        w.range ? String(w.range).trim() : null,
+        w.rof ? String(w.rof).trim() : null,
+        w.damage ? String(w.damage).trim() : null,
+        w.type ? String(w.type).trim() : null,
+        w.pen !== undefined && w.pen !== null ? Math.trunc(Number(w.pen) || 0) : 0,
+        w.magazine !== undefined && w.magazine !== null ? Math.trunc(Number(w.magazine)) : null,
+        w.current_ammo !== undefined && w.current_ammo !== null ? Math.trunc(Number(w.current_ammo)) : null,
+        JSON.stringify(Array.isArray(w.qualities) ? w.qualities : []),
+        w.weight ? String(w.weight).trim() : null,
+        JSON.stringify(Array.isArray(w.mods) ? w.mods : []),
+        w.is_equipped ? 1 : 0,
+        w.quality ? String(w.quality).trim() : 'Common'
+      );
+      insertedIds.push(Number(r.lastInsertRowid));
+    }
+    db.prepare(`UPDATE characters SET updated_at = datetime('now') WHERE id = ?`).run(character!.id);
+  });
+  tx();
+  res.json({ ok: insertedIds.length > 0, ids: insertedIds });
+});
+
+/**
+ * POST /api/bot/users/:discordId/characters/:name/armor
+ * Append one or more acquired armor pieces directly into a character's character_armor table (HTTP bridge mode).
+ */
+router.post('/users/:discordId/characters/:name/armor', (req: Request, res: Response) => {
+  const { discordId, name } = req.params;
+  const rawArmors = Array.isArray(req.body?.armors) ? req.body.armors : (req.body?.name ? [req.body] : []);
+  if (rawArmors.length === 0) {
+    res.status(400).json({ error: 'At least one armor piece is required' });
+    return;
+  }
+
+  let character = db.prepare(`
+    SELECT id FROM characters
+    WHERE discord_user_id = ? AND LOWER(name) = LOWER(?)
+  `).get(discordId, name) as { id: number } | undefined;
+  if (!character) {
+    const callerRole = resolveUserRole(String(discordId));
+    if (callerRole === 'gm' || callerRole === 'admin') {
+      character = db.prepare(`SELECT id FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1`).get(name) as { id: number } | undefined;
+    }
+  }
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const insert = db.prepare(`
+    INSERT INTO character_armor (character_id, location, name, ap, quality, mods)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+  const insertedIds: number[] = [];
+  const tx = db.transaction(() => {
+    for (const a of rawArmors.slice(0, 30)) {
+      const aName = String(a?.name || '').trim().substring(0, 150);
+      if (!aName) continue;
+      const r = insert.run(
+        character!.id,
+        a.location ? String(a.location).trim() : 'Unequipped',
+        aName,
+        Math.max(0, Math.trunc(Number(a.ap) || 0)),
+        a.quality ? String(a.quality).trim() : 'Common',
+        JSON.stringify(Array.isArray(a.mods) ? a.mods : [])
+      );
+      insertedIds.push(Number(r.lastInsertRowid));
+    }
+    db.prepare(`UPDATE characters SET updated_at = datetime('now') WHERE id = ?`).run(character!.id);
+  });
+  tx();
+  res.json({ ok: insertedIds.length > 0, ids: insertedIds });
 });
 
 /**

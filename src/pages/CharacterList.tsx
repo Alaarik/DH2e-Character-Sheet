@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { AuthUser, UserRole } from '../hooks/useAuth';
 import { CharacterSummary, useCharacterList } from '../hooks/useCharacter';
 import EditModal from '../components/EditModal';
+import ChannelSearchSelect from '../components/ChannelSearchSelect';
 import ChargenWizard from '../components/ChargenWizard';
 import TabBar from '../components/TabBar';
 import OperativeFlairBadge from '../components/OperativeFlairBadge';
@@ -451,21 +452,17 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
               <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
                 All web-sheet rolls post here by default. Players can still pick another channel as a one-time override for individual rolls.
               </div>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                <select
-                  className="input"
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                <ChannelSearchSelect
+                  channels={rollChannels}
                   value={defaultRollChannelId}
-                  onChange={e => setDefaultRollChannelId(e.target.value)}
-                  style={{ flex: 1, minWidth: 180 }}
+                  onChange={setDefaultRollChannelId}
+                  allowEmptyOption
+                  emptyLabel="— No Default Channel —"
+                  placeholder="Search Discord channels…"
                   disabled={!botOnline && rollChannels.length === 0}
-                >
-                  <option value="">— No Default Channel —</option>
-                  {rollChannels.map(ch => (
-                    <option key={ch.id} value={ch.id}>
-                      #{ch.name} ({ch.guildName})
-                    </option>
-                  ))}
-                </select>
+                  style={{ flex: 1, minWidth: 200 }}
+                />
                 <button
                   type="submit"
                   className="btn btn--primary"

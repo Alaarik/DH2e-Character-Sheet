@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import ChannelSearchSelect from '../components/ChannelSearchSelect';
 
 interface Combatant {
   id: string;
@@ -690,12 +691,14 @@ export default function CombatConsole({ toast }: Props) {
               <div className="combat-form-row">
                 <div className="combat-field">
                   <label>Discord Channel</label>
-                  <select className="input" value={startChannelId} onChange={e => setStartChannelId(e.target.value)}>
-                    <option value="">Select channel…</option>
-                    {channels.map(ch => (
-                      <option key={ch.id} value={ch.id}>#{ch.name} ({ch.guildName})</option>
-                    ))}
-                  </select>
+                  <ChannelSearchSelect
+                    channels={channels}
+                    value={startChannelId}
+                    onChange={setStartChannelId}
+                    allowEmptyOption
+                    emptyLabel="Select channel…"
+                    placeholder="Search Discord channels…"
+                  />
                 </div>
                 <div className="combat-field">
                   <label>Title (optional)</label>
@@ -1510,12 +1513,14 @@ export default function CombatConsole({ toast }: Props) {
             <div className="combat-form-row" style={{ marginBottom: 10 }}>
               <div className="combat-field">
                 <label>Launch Target Channel</label>
-                <select className="input" value={launchChannelId} onChange={e => setLaunchChannelId(e.target.value)}>
-                  <option value="">Select channel…</option>
-                  {channels.map(ch => (
-                    <option key={ch.id} value={ch.id}>#{ch.name} ({ch.guildName})</option>
-                  ))}
-                </select>
+                <ChannelSearchSelect
+                  channels={channels}
+                  value={launchChannelId}
+                  onChange={setLaunchChannelId}
+                  allowEmptyOption
+                  emptyLabel="Select channel…"
+                  placeholder="Search Discord channels…"
+                />
               </div>
               <label className="combat-checkbox" style={{ alignSelf: 'flex-end', paddingBottom: 8 }}>
                 <input type="checkbox" checked={launchReroll} onChange={e => setLaunchReroll(e.target.checked)} />

@@ -225,7 +225,8 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
     setSelectedQuality('Common'); // Reset
   };
 
-  const sortedCategories = CATEGORIES.filter(c => groups[c]);
+  const extraCategories = Object.keys(groups).filter(c => !CATEGORIES.includes(c));
+  const sortedCategories = [...CATEGORIES.filter(c => groups[c]), ...extraCategories];
 
   return (
     <div style={{ paddingBottom: '32px' }}>

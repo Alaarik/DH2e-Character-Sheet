@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import EditModal from './EditModal';
+import ChannelSearchSelect, { DiscordChannelOption } from './ChannelSearchSelect';
 import { resolveOperativeFlair } from '../data/operativeFlair';
 import {
   AVAILABILITY_LADDER,
@@ -155,9 +156,10 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
         }
         if (chRes.ok) {
           const chData = await chRes.json();
-          const chList: DiscordChannel[] = Array.isArray(chData.channels) ? chData.channels : [];
+          const chList: DiscordChannelOption[] = Array.isArray(chData.channels) ? chData.channels : [];
           setChannels(chList);
-          const defId = chData.defaultChannelId || '';
+          const reqChannel = chList.find(c => c.name.trim().toLowerCase() === 'requisitions-tests');
+          const defId = reqChannel?.id || chData.defaultChannelId || '';
           setDefaultChannelId(defId);
           if (!defId && chList.length > 0) {
             setChannelId(chList[0].id);
@@ -221,6 +223,23 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
   const baseStatValue = useFellowship && sheetAbilities.hasContactNetwork && felStat > 0 ? felStat : baseInf;
   const baseStatLabel: 'Influence' | 'Fellowship' = useFellowship && sheetAbilities.hasContactNetwork && felStat > 0 ? 'Fellowship' : 'Influence';
 
+  const pendingManualTradeIn = useMemo<TradeInEntry | null>(() => {
+    const clean = tradeName.trim();
+    if (!clean || tradeIns.length >= 10) return null;
+    const avail = normalizeAvailability(tradeAvail);
+    return {
+      name: `${clean} (${avail.name})`,
+      bonus: getTradeInBonus(avail.mod),
+      availability: avail.name,
+      sourceType: 'manual',
+    };
+  }, [tradeName, tradeAvail, tradeIns.length]);
+
+  const effectiveTradeIns = useMemo(
+    () => (pendingManualTradeIn ? [...tradeIns, pendingManualTradeIn] : tradeIns),
+    [tradeIns, pendingManualTradeIn]
+  );
+
   const calc = useMemo(
     () =>
       calculateRequisition({
@@ -238,7 +257,7 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
         positiveCountOverride: patternMode === 'choose' ? (positiveFeatures.length + randomPositiveCount) : undefined,
         negativeCountOverride: patternMode === 'choose' ? (negativeFeatures.length + randomNegativeCount) : undefined,
         usedPatternTable11: patternMode === 'table11',
-        tradeIns,
+        tradeIns: effectiveTradeIns,
         commerceMod,
         sacrificeCount: 0,
         fpPreRollBonus,
@@ -258,7 +277,7 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
       negativeFeatures,
       randomPositiveCount,
       randomNegativeCount,
-      tradeIns,
+      effectiveTradeIns,
       commerceMod,
       fpPreRollBonus,
     ]
@@ -296,6 +315,7 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
     const lookupAvail = (rawName: string): string => {
       const clean = rawName
         .replace(/\s*\((?:poor|common|good|best)(?:\s+craftsmanship)?\)\s*$/i, '')
+        .replace(/\s*\((?:(?:head|body|arms|legs|left arm|right arm|left leg|right leg|l\.arm|r\.arm|l\.leg|r\.leg)(?:\s*\/\s*)?)+\)\s*$/i, '')
         .trim()
         .toLowerCase();
       const found = allCatalog.find(i => i.name.trim().toLowerCase() === clean);
@@ -418,7 +438,7 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
           randomPositiveCount: patternMode === 'choose' ? randomPositiveCount : 0,
           randomNegativeCount: patternMode === 'choose' ? randomNegativeCount : 0,
           rollPatternTable11: patternMode === 'table11',
-          tradeIns,
+          tradeIns: effectiveTradeIns,
           commerceMod,
           specialJustificationText: justification.trim() || undefined,
           fpPreRollBonus,
@@ -428,6 +448,10 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
       if (!res.ok) {
         setError(data.error || 'Failed to send requisition to Discord.');
         return;
+      }
+      if (pendingManualTradeIn) {
+        setTradeIns(effectiveTradeIns);
+        setTradeName('');
       }
       setSentInfo({
         channelName: data.channelName,
@@ -568,6 +592,11 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
               </button>
             )}
           </div>
+          {calc.tradeInTotal > 0 && (
+            <div style={{ fontSize: '0.72rem', color: '#4ade80', marginTop: 3 }}>
+              🤝 Trade-Ins applied: <strong>+{calc.tradeInTotal}</strong> ({effectiveTradeIns.length} item{effectiveTradeIns.length === 1 ? '' : 's'})
+            </div>
+          )}
           {calc.requiresDowntimeAction && (
             <div style={{ fontSize: '0.72rem', color: '#fbbf24', marginTop: 3 }}>
               ⏱️ Pre-trade modifier is –30 or worse: Negotiation may require 1 Downtime Action (GM discretion).
@@ -1082,6 +1111,12 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
                 placeholder="Or custom item / service offered…"
                 value={tradeName}
                 onChange={e => setTradeName(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddTradeIn();
+                  }
+                }}
               />
               <select className="input" style={{ width: 120 }} value={tradeAvail} onChange={e => setTradeAvail(e.target.value)}>
                 {AVAILABILITY_LADDER.map(a => (
@@ -1090,8 +1125,20 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
                   </option>
                 ))}
               </select>
-              <button type="button" className="btn btn--sm" disabled={tradeIns.length >= 10} onClick={handleAddTradeIn}>+ Add</button>
+              <button
+                type="button"
+                className={`btn btn--sm ${tradeName.trim() ? 'btn--primary' : ''}`}
+                disabled={tradeIns.length >= 10 || !tradeName.trim()}
+                onClick={handleAddTradeIn}
+              >
+                + Add
+              </button>
             </div>
+            {pendingManualTradeIn && (
+              <div style={{ fontSize: '0.7rem', color: '#fbbf24' }}>
+                ✓ "{pendingManualTradeIn.name}" (+{pendingManualTradeIn.bonus}) will be included when sent (or click + Add to offer another).
+              </div>
+            )}
             {tradeIns.length > 0 && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                 {tradeIns.map((ti, idx) => (
@@ -1135,23 +1182,24 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
           />
         </div>
 
-        {/* Discord Channel Selector */}
+        {/* Discord Channel Selector (defaults to #requisitions-tests, searchable) */}
         <div>
           <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
             Post to Discord Channel
           </label>
-          <select className="input" value={channelId} onChange={e => setChannelId(e.target.value)}>
-            {defaultChannelId && (
-              <option value="">
-                Default Channel (#{channels.find(c => c.id === defaultChannelId)?.name || defaultChannelId})
-              </option>
-            )}
-            {channels.map(ch => (
-              <option key={ch.id} value={ch.id}>
-                #{ch.name} ({ch.guildName})
-              </option>
-            ))}
-          </select>
+          <ChannelSearchSelect
+            channels={channels}
+            value={channelId}
+            onChange={setChannelId}
+            defaultChannelId={defaultChannelId || null}
+            defaultLabelSuffix={
+              channels.find(c => c.id === defaultChannelId)?.name.trim().toLowerCase() === 'requisitions-tests'
+                ? 'Requisitions Default'
+                : 'Default'
+            }
+            placeholder="Search Discord channels (defaults to #requisitions-tests)…"
+            disabled={!botOnline && channels.length === 0}
+          />
         </div>
 
         {error && (

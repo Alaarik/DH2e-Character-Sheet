@@ -211,6 +211,7 @@ export function computeArmorSlotEffects(
   let modFlatAp = 0;
   const conditionalBadges: string[] = [];
   let maxAgAdjust = 0;
+  let overloadedFallbackMaxAg = false;
 
   // 2.5E Armour Craftsmanship Max Ag adjustment: Poor -10, Good +5, Best +10
   // Armour-Monger (maintained): treat armour + mods as one Craftsmanship tier higher (max Best); if already Best, +1 Positive Feature
@@ -229,6 +230,66 @@ export function computeArmorSlotEffects(
 
   for (const mod of armor.mods || []) {
     const nameLower = (mod.name || '').toLowerCase();
+
+    // 2.5E Variant Pattern Features attached via Requisition ("Pattern (+): ..." / "Pattern (-): ...")
+    if (nameLower.startsWith('pattern (+):') || nameLower.startsWith('pattern (-):')) {
+      if (nameLower.includes('perfected ergonomics')) {
+        maxAgAdjust += 10;
+      } else if (nameLower.includes('partial pattern')) {
+        maxAgAdjust += 10;
+        conditionalBadges.push('Partial Pattern (Called Shots Half –10)');
+      } else if (nameLower.includes('chem-sealed pattern')) {
+        maxAgAdjust -= 10;
+        conditionalBadges.push('+20 vs Toxic · +40 Toxic Env');
+      } else if (nameLower.includes('cryo pattern')) {
+        maxAgAdjust -= 10;
+        conditionalBadges.push('+40 Extreme Cold');
+      } else if (nameLower.includes('infernus pattern')) {
+        maxAgAdjust -= 10;
+        conditionalBadges.push('+2 vs Flame · +20 Fire · +40 Heat');
+      } else if (nameLower.includes('overloaded frame')) {
+        if (baseMaxAg !== null) maxAgAdjust -= 10;
+        else overloadedFallbackMaxAg = true;
+      } else if (nameLower.includes('flak lining')) {
+        conditionalBadges.push('+2 vs Blast (indirect)');
+      } else if (nameLower.includes('assault pattern')) {
+        conditionalBadges.push('Assault Pattern (Rear AP ½)');
+      } else if (nameLower.includes('martyr pattern')) {
+        conditionalBadges.push('Martyr Pattern (Rear AP 0)');
+      } else if (nameLower.includes('auto-stabilised')) {
+        conditionalBadges.push('Auto-stabilised');
+      } else if (nameLower.includes('servo-powered')) {
+        conditionalBadges.push('Unnatural Strength (1) · +10 Hearing');
+      } else if (nameLower.includes('servo-stabilised')) {
+        conditionalBadges.push('Sturdy · +10 Hearing');
+      } else if (nameLower.includes('iron jaw pattern')) {
+        conditionalBadges.push('+20 Toughness vs Stun');
+      } else if (nameLower.includes('trauma padding')) {
+        conditionalBadges.push('+10 vs Stun · –2 Critical Dmg');
+      } else if (nameLower.includes('zero padding')) {
+        conditionalBadges.push('–5/AP (max –10) vs Stun');
+      } else if (nameLower.includes('awkwardly weighted')) {
+        conditionalBadges.push('–10 Acro / Athl / Dodge');
+      } else if (nameLower.includes('occluding face shield')) {
+        conditionalBadges.push('–10 Awareness (Sight)');
+      } else if (nameLower.includes('small weakpoints')) {
+        conditionalBadges.push('–30 Body Called Shots');
+      } else if (nameLower.includes('bio-monitor')) {
+        conditionalBadges.push('Auto Stimm-Injector on Crit');
+      } else if (nameLower.includes('savior pattern')) {
+        conditionalBadges.push('Savior (½ Lethal Hit on Breach)');
+      } else if (nameLower.includes('primitive pattern')) {
+        conditionalBadges.push('Counts as Primitive Armour');
+      } else if (nameLower.includes('noisy fit')) {
+        conditionalBadges.push('+10 Hearing to Detect');
+      } else if (nameLower.includes('quiet fit')) {
+        conditionalBadges.push('Quiet Fit (–10 Hearing)');
+      } else if (nameLower.includes('glaring finish')) {
+        conditionalBadges.push('+10/+20 Sight to Detect');
+      }
+      continue;
+    }
+
     // Resolve mod craftsmanship from linked inventory item if available, else fall back to armor quality
     const linkedInv = mod.inventoryItemId !== undefined
       ? inventory.find(i => i.id === mod.inventoryItemId)
@@ -269,7 +330,8 @@ export function computeArmorSlotEffects(
     }
   }
 
-  const effectiveMaxAg = baseMaxAg !== null ? Math.max(0, baseMaxAg + maxAgAdjust) : null;
+  const effectiveBaseMaxAg = baseMaxAg !== null ? baseMaxAg : (overloadedFallbackMaxAg ? 60 : null);
+  const effectiveMaxAg = effectiveBaseMaxAg !== null ? Math.max(0, effectiveBaseMaxAg + maxAgAdjust) : null;
   return { modFlatAp, conditionalBadges, effectiveMaxAg };
 }
 

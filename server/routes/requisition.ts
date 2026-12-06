@@ -92,6 +92,34 @@ function getDefaultRollChannelId(): string | null {
   return row?.value || process.env.DEFAULT_ROLL_CHANNEL_ID || null;
 }
 
+const DEFAULT_REQ_CHANNEL_NAME = 'requisitions-tests';
+
+async function resolveDefaultRequisitionChannelId(): Promise<string | null> {
+  if (process.env.DEFAULT_REQUISITION_CHANNEL_ID) {
+    return process.env.DEFAULT_REQUISITION_CHANNEL_ID.trim() || null;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2500);
+    const chRes = await fetch(`${getBotInternalUrl()}/internal/channels`, {
+      headers: getBotHeaders(),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (chRes.ok) {
+      const data = (await chRes.json()) as { channels?: { id: string; name: string }[] };
+      const list = Array.isArray(data?.channels) ? data.channels : [];
+      const reqChannel = list.find(
+        c => String(c?.name || '').trim().toLowerCase() === DEFAULT_REQ_CHANNEL_NAME
+      );
+      if (reqChannel?.id) return reqChannel.id;
+    }
+  } catch {
+    // Fall back to default roll channel below
+  }
+  return getDefaultRollChannelId();
+}
+
 // GET /api/requisition/catalog — Fetch unified 8-category item catalog with Availability (bot proxy + disk cache fallback)
 router.get('/catalog', async (_req: Request, res: Response) => {
   if (cachedCatalog && Date.now() - cachedCatalog.fetchedAt < cachedCatalog.ttlMs) {
@@ -262,7 +290,7 @@ router.post('/', async (req: Request, res: Response) => {
   const user = req.user!;
   const body = req.body || {};
 
-  const targetChannelId = String(body.channelId || '').trim() || getDefaultRollChannelId();
+  const targetChannelId = String(body.channelId || '').trim() || (await resolveDefaultRequisitionChannelId());
   if (!targetChannelId) {
     res.status(400).json({ error: 'No Discord channel selected and no default roll channel is configured.' });
     return;
