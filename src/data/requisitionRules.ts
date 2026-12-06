@@ -82,9 +82,19 @@ export function normalizeAvailability(raw: string | number | undefined | null): 
         const byMod = AVAILABILITY_LADDER.find(a => a.mod === asNum);
         return byMod || { name: `Custom (${asNum >= 0 ? '+' : ''}${asNum})`, mod: asNum };
     }
-    const clean = str.toLowerCase().replace(/[^a-z]/g, '');
+    // Strip parenthetical modifiers like "Very Rare (-30)" or "Common (+10)" before matching
+    const stripped = str.replace(/\([^)]*\)/g, '').trim();
+    const clean = stripped.toLowerCase().replace(/[^a-z]/g, '');
+    if (!clean) return { name: 'Average', mod: 0 };
+
     const exact = AVAILABILITY_LADDER.find(a => a.name.toLowerCase().replace(/[^a-z]/g, '') === clean);
     if (exact) return exact;
+
+    // Prefer longest ladder name contained in input (e.g. "extremelyrare" / "veryrare" before "rare", "nearunique" before "unique")
+    const byLongest = [...AVAILABILITY_LADDER].sort((a, b) => b.name.length - a.name.length);
+    const contained = byLongest.find(a => clean.includes(a.name.toLowerCase().replace(/[^a-z]/g, '')));
+    if (contained) return contained;
+
     const partial = AVAILABILITY_LADDER.find(a => a.name.toLowerCase().replace(/[^a-z]/g, '').includes(clean));
     return partial || { name: 'Average', mod: 0 };
 }

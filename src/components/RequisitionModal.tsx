@@ -71,6 +71,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
   // Step 1: Item + Craftsmanship + Quantity
   const [category, setCategory] = useState<string>('RangedWeapon');
   const [itemSearch, setItemSearch] = useState<string>('');
+  const [itemDropdownOpen, setItemDropdownOpen] = useState<boolean>(false);
   const [itemName, setItemName] = useState<string>('');
   const [itemWeight, setItemWeight] = useState<string>('');
   const [availability, setAvailability] = useState<string>('Average');
@@ -161,7 +162,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
   const categoryItems = useMemo(() => {
     const list = catalog[category] || [];
     const q = itemSearch.trim().toLowerCase();
-    return list.filter(i => !q || i.name.toLowerCase().includes(q)).slice(0, 40);
+    return list.filter(i => !q || i.name.toLowerCase().includes(q)).slice(0, 250);
   }, [catalog, category, itemSearch]);
 
   // Match the selected item against the authoritative Armory catalog when category !== 'Custom'
@@ -480,6 +481,7 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
                 setItemName('');
                 setItemWeight('');
                 setAvailability('Average');
+                setItemDropdownOpen(false);
               }}
             >
               {CATEGORIES.map(c => (
@@ -536,19 +538,70 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
             <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block', marginBottom: 4 }}>
               Search Item ({(catalog[category] || []).length} in Armory)
             </label>
-            <input
-              className="input"
-              placeholder={loading ? 'Loading catalog…' : 'Type to filter Armory items and select one…'}
-              value={itemSearch || itemName}
-              onChange={e => {
-                setItemSearch(e.target.value);
-                setItemName(e.target.value);
-              }}
-            />
-            {itemSearch.trim() && categoryItems.length > 0 && (
+            <div style={{ position: 'relative' }}>
+              <input
+                className="input"
+                style={{ paddingRight: itemName ? 28 : undefined }}
+                placeholder={loading ? 'Loading Armory catalog…' : 'Click or type to search Armory items…'}
+                value={itemDropdownOpen ? itemSearch : (itemName || itemSearch)}
+                onFocus={() => {
+                  setItemDropdownOpen(true);
+                  if (matchedCatalogItem) setItemSearch('');
+                }}
+                onBlur={() => {
+                  setItemDropdownOpen(false);
+                }}
+                onKeyDown={e => {
+                  if (e.key === 'Escape') setItemDropdownOpen(false);
+                }}
+                onChange={e => {
+                  const val = e.target.value;
+                  setItemSearch(val);
+                  setItemName(val);
+                  setItemDropdownOpen(true);
+                  const exact = (catalog[category] || []).find(
+                    i => i.name.trim().toLowerCase() === val.trim().toLowerCase()
+                  );
+                  if (exact) {
+                    setItemWeight(exact.weight || '');
+                    setAvailability(normalizeAvailability(exact.availability).name);
+                  }
+                }}
+              />
+              {(itemName || itemSearch) && (
+                <button
+                  type="button"
+                  title="Clear item"
+                  onMouseDown={e => {
+                    e.preventDefault();
+                    setItemName('');
+                    setItemSearch('');
+                    setItemWeight('');
+                    setAvailability('Average');
+                    setItemDropdownOpen(true);
+                  }}
+                  style={{
+                    position: 'absolute',
+                    right: 6,
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    cursor: 'pointer',
+                    fontSize: '0.9rem',
+                    padding: '2px 5px',
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+            {itemDropdownOpen && categoryItems.length > 0 && (
               <div
+                onMouseDown={e => e.preventDefault()}
                 style={{
-                  maxHeight: 150,
+                  maxHeight: 180,
                   overflowY: 'auto',
                   border: '1px solid var(--border-color)',
                   borderRadius: 'var(--radius-sm)',
@@ -556,37 +609,49 @@ export default function RequisitionModal({ character, onClose, toast }: Props) {
                   marginTop: 4,
                 }}
               >
-                {categoryItems.map(it => (
-                  <button
-                    key={`${it.category}_${it.name}`}
-                    type="button"
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      padding: '6px 10px',
-                      background: 'transparent',
-                      border: 'none',
-                      borderBottom: '1px solid rgba(255,255,255,0.05)',
-                      color: 'var(--text-primary)',
-                      fontSize: '0.78rem',
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                    }}
-                    onClick={() => {
-                      setItemName(it.name);
-                      setItemSearch('');
-                      setItemWeight(it.weight || '');
-                      const normAvail = AVAILABILITY_LADDER.find(
-                        a => a.name.toLowerCase() === it.availability.toLowerCase()
-                      );
-                      if (normAvail) setAvailability(normAvail.name);
-                    }}
-                  >
-                    <strong>{it.name}</strong>
-                    <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>{it.availability}</span>
-                  </button>
-                ))}
+                {categoryItems.map(it => {
+                  const availDef = normalizeAvailability(it.availability);
+                  const isSelected = matchedCatalogItem?.name === it.name;
+                  return (
+                    <button
+                      key={`${it.category}_${it.name}`}
+                      type="button"
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        padding: '6px 10px',
+                        background: isSelected ? 'rgba(212, 175, 55, 0.14)' : 'transparent',
+                        border: 'none',
+                        borderBottom: '1px solid rgba(255,255,255,0.05)',
+                        color: 'var(--text-primary)',
+                        fontSize: '0.78rem',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                      }}
+                      onMouseDown={e => {
+                        e.preventDefault();
+                        setItemName(it.name);
+                        setItemSearch('');
+                        setItemWeight(it.weight || '');
+                        setAvailability(availDef.name);
+                        setItemDropdownOpen(false);
+                      }}
+                    >
+                      <strong>{isSelected ? '✓ ' : ''}{it.name}</strong>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>
+                        {availDef.name} ({fmt(availDef.mod)})
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {itemDropdownOpen && !loading && categoryItems.length === 0 && (
+              <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', marginTop: 4 }}>
+                {(catalog[category] || []).length === 0
+                  ? 'Armory catalog is empty — check bot connection or switch Category to Custom Item.'
+                  : `No items matching "${itemSearch}" in this category.`}
               </div>
             )}
           </div>

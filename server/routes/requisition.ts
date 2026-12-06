@@ -1,9 +1,77 @@
 import { Router, Request, Response } from 'express';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import db from '../db.js';
 import { authMiddleware, isGmOrAdmin } from '../middleware/auth.js';
 
 const router = Router();
 router.use(authMiddleware);
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.basename(path.dirname(path.dirname(__dirname))) === 'dist'
+  ? path.resolve(__dirname, '..', '..', '..')
+  : path.resolve(__dirname, '..', '..');
+
+const AVAIL_NAMES = [
+  'Extremely Rare', 'Very Rare', 'Near Unique',
+  'Ubiquitous', 'Abundant', 'Plentiful', 'Common', 'Average', 'Scarce', 'Rare', 'Unique',
+];
+
+function cleanAvailName(raw: unknown): string {
+  const s = String(raw || '').replace(/\([^)]*\)/g, '').trim().toLowerCase().replace(/[^a-z]/g, '');
+  if (!s) return 'Average';
+  for (const name of AVAIL_NAMES) {
+    const key = name.toLowerCase().replace(/[^a-z]/g, '');
+    if (s === key || s.includes(key)) return name;
+  }
+  return 'Average';
+}
+
+function buildCatalogFromCacheObj(cache: any): Record<string, { name: string; category: string; availability: string; weight?: string }[]> {
+  const mapItems = (arr: any[], category: string) =>
+    (Array.isArray(arr) ? arr : [])
+      .filter(i => i && i.Name && String(i.Name).trim())
+      .map(i => ({
+        name: String(i.Name).trim(),
+        category,
+        availability: cleanAvailName(i.Availability),
+        weight: i.Weight ? String(i.Weight).trim() : undefined,
+      }));
+  return {
+    RangedWeapon: mapItems(cache?.lookupRanged, 'RangedWeapon'),
+    MeleeWeapon: mapItems(cache?.lookupMelee, 'MeleeWeapon'),
+    Armor: mapItems(cache?.lookupArmor, 'Armor'),
+    WeaponMod: mapItems(cache?.lookupWeaponMods, 'WeaponMod'),
+    ArmorMod: mapItems(cache?.lookupArmorMods, 'ArmorMod'),
+    Tools: mapItems(cache?.lookupTools, 'Tools'),
+    Consumable: mapItems(cache?.lookupConsumables, 'Consumable'),
+    Ammo: mapItems(cache?.lookupAmmo, 'Ammo'),
+  };
+}
+
+let cachedCatalog: { data: Record<string, any[]>; fetchedAt: number; ttlMs: number } | null = null;
+const CATALOG_CACHE_TTL_MS = 5 * 60 * 1000;
+const DISK_FALLBACK_TTL_MS = 30 * 1000;
+
+function loadCatalogFromSiblingDisk(): Record<string, any[]> | null {
+  const candidates = [
+    process.env.BOT_DATA_CACHE_PATH,
+    path.resolve(REPO_ROOT, '..', 'DH2e-Discord-Bot', 'data', 'game_data_cache.json'),
+    path.resolve(REPO_ROOT, 'data', 'game_data_cache.json'),
+  ].filter(Boolean) as string[];
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) {
+        const parsed = JSON.parse(fs.readFileSync(p, 'utf-8'));
+        const cat = buildCatalogFromCacheObj(parsed);
+        const total = Object.values(cat).reduce((s, a) => s + a.length, 0);
+        if (total > 0) return cat;
+      }
+    } catch {}
+  }
+  return null;
+}
 
 function getBotInternalUrl(): string {
   return (process.env.BOT_INTERNAL_URL || 'http://127.0.0.1:3002').replace(/\/$/, '');
@@ -24,21 +92,51 @@ function getDefaultRollChannelId(): string | null {
   return row?.value || process.env.DEFAULT_ROLL_CHANNEL_ID || null;
 }
 
-// GET /api/requisition/catalog — Fetch unified 8-category item catalog with Availability from bot cache
+// GET /api/requisition/catalog — Fetch unified 8-category item catalog with Availability (bot proxy + disk cache fallback)
 router.get('/catalog', async (_req: Request, res: Response) => {
+  if (cachedCatalog && Date.now() - cachedCatalog.fetchedAt < cachedCatalog.ttlMs) {
+    res.json({ catalog: cachedCatalog.data });
+    return;
+  }
+
   try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
     const botRes = await fetch(`${getBotInternalUrl()}/internal/requisition/catalog`, {
       headers: getBotHeaders(),
+      signal: controller.signal,
     });
-    if (!botRes.ok) {
-      res.status(502).json({ error: 'Bot catalog unavailable', catalog: {} });
-      return;
+    clearTimeout(timer);
+    if (botRes.ok) {
+      const data = (await botRes.json()) as { catalog?: Record<string, any[]> };
+      const rawCat = data?.catalog || {};
+      const total = Object.values(rawCat).reduce((s, a) => s + (Array.isArray(a) ? a.length : 0), 0);
+      if (total > 0) {
+        // Normalize all Availability names cleanly
+        const normalized: Record<string, any[]> = {};
+        for (const [k, arr] of Object.entries(rawCat)) {
+          normalized[k] = (Array.isArray(arr) ? arr : []).map(item => ({
+            ...item,
+            availability: cleanAvailName(item?.availability),
+          }));
+        }
+        cachedCatalog = { data: normalized, fetchedAt: Date.now(), ttlMs: CATALOG_CACHE_TTL_MS };
+        res.json({ catalog: normalized });
+        return;
+      }
     }
-    const data = await botRes.json();
-    res.json(data);
   } catch {
-    res.status(503).json({ error: 'Could not reach Discord bot', catalog: {}, botOnline: false });
+    // Fall through to sibling disk cache fallback
   }
+
+  const diskCat = loadCatalogFromSiblingDisk();
+  if (diskCat) {
+    cachedCatalog = { data: diskCat, fetchedAt: Date.now(), ttlMs: DISK_FALLBACK_TTL_MS };
+    res.json({ catalog: diskCat, source: 'disk_fallback' });
+    return;
+  }
+
+  res.status(503).json({ error: 'Could not load Armory catalog from Discord bot', catalog: {}, botOnline: false });
 });
 
 // POST /api/requisition — Create and post a live 2.5E Requisition Panel to Discord
