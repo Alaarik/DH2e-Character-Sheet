@@ -123,6 +123,7 @@ export interface Weapon {
   ammo: LoadedAmmo[];
   image_url: string | null;
   is_equipped: boolean;
+  req_mod?: number | null;
 }
 
 export interface Power {
@@ -139,6 +140,7 @@ export interface Armor {
   ap: number;
   quality?: string;
   mods: AttachedMod[];
+  req_mod?: number | null;
 }
 
 export interface InventoryItem {
@@ -149,6 +151,7 @@ export interface InventoryItem {
   weight: string | null;
   category: string;
   quality?: string;
+  req_mod?: number | null;
   // Quality-specific effects (for Armor Mods)
   effects?: {
     poor: string | null;

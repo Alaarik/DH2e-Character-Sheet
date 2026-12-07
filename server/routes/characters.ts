@@ -321,10 +321,11 @@ router.post('/', (req: Request, res: Response) => {
     // Insert weapons if provided
     if (weapons && Array.isArray(weapons)) {
       const insertWeapon = db.prepare(`
-        INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, qualities, weight, mods, ammo, image_url, is_equipped, quality)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, qualities, weight, mods, ammo, image_url, is_equipped, quality, req_mod)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const w of weapons) {
+        const reqModVal = w.req_mod !== undefined && w.req_mod !== null && Number.isFinite(Number(w.req_mod)) ? Math.trunc(Number(w.req_mod)) : null;
         insertWeapon.run(charId, w.name, w.alias || null, w.display_name || w.name,
           w.category, w.family || null, w.weapon_class || null, w.range || null,
           w.rof || null, w.damage || null, w.type || null, w.pen || null,
@@ -332,34 +333,36 @@ router.post('/', (req: Request, res: Response) => {
           w.weight || null,
           Array.isArray(w.mods) ? JSON.stringify(w.mods) : '[]',
           Array.isArray(w.ammo) ? JSON.stringify(w.ammo) : '[]',
-          w.image_url || null, w.is_equipped ? 1 : 0, w.quality || 'Common');
+          w.image_url || null, w.is_equipped ? 1 : 0, w.quality || 'Common', reqModVal);
       }
     }
 
     // Insert armor if provided
     if (armor && Array.isArray(armor)) {
       const insertArmor = db.prepare(`
-        INSERT INTO character_armor (character_id, location, name, ap, mods, quality)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO character_armor (character_id, location, name, ap, mods, quality, req_mod)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `);
       for (const a of armor) {
+        const reqModVal = a.req_mod !== undefined && a.req_mod !== null && Number.isFinite(Number(a.req_mod)) ? Math.trunc(Number(a.req_mod)) : null;
         insertArmor.run(charId, a.location, a.name, a.ap || 0,
           Array.isArray(a.mods) ? JSON.stringify(a.mods) : '[]',
-          a.quality || 'Common');
+          a.quality || 'Common', reqModVal);
       }
     }
 
     // Insert inventory if provided
     if (inventory && Array.isArray(inventory)) {
       const insertItem = db.prepare(`
-        INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality, effects, used_with)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality, effects, used_with, req_mod)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const item of inventory) {
+        const reqModVal = item.req_mod !== undefined && item.req_mod !== null && Number.isFinite(Number(item.req_mod)) ? Math.trunc(Number(item.req_mod)) : null;
         insertItem.run(charId, item.name, item.description || null, item.quantity || 1,
           item.weight || null, item.category || 'Gear', item.quality || 'Common',
           item.effects ? JSON.stringify(item.effects) : null,
-          item.usedWith || item.used_with || null);
+          item.usedWith || item.used_with || null, reqModVal);
       }
     }
 
@@ -504,16 +507,24 @@ router.put('/:id', (req: Request, res: Response) => {
 
     // Update weapons if provided (replace all)
     if (weapons && Array.isArray(weapons)) {
-      // current_ammo is owned by the live session (Discord bot). Preserve the server's value for
-      // weapons that still exist so a browser holding stale data can't roll back spent rounds.
+      // current_ammo and req_mod are owned by the live session / bot requisition flow. Preserve server values
+      // for weapons that still exist so a browser holding stale data can't roll back spent rounds or wipe req_mod.
       const priorAmmo = new Map<string, number | null>();
-      for (const row of db.prepare(`SELECT name, alias, current_ammo FROM weapons WHERE character_id = ?`).all(charId) as any[]) {
-        priorAmmo.set(`${String(row.name).toLowerCase()}|${String(row.alias || '').toLowerCase()}`, row.current_ammo);
+      const priorWeaponReqModById = new Map<number, number | null>();
+      const priorWeaponReqModByKey = new Map<string, number | null>();
+      for (const row of db.prepare(`SELECT id, name, alias, current_ammo, req_mod FROM weapons WHERE character_id = ?`).all(charId) as any[]) {
+        const key = `${String(row.name).toLowerCase()}|${String(row.alias || '').toLowerCase()}`;
+        priorAmmo.set(key, row.current_ammo);
+        const rm = row.req_mod !== undefined && row.req_mod !== null ? Number(row.req_mod) : null;
+        if (row.id) priorWeaponReqModById.set(Number(row.id), rm);
+        if (rm !== null && !priorWeaponReqModByKey.has(key)) {
+          priorWeaponReqModByKey.set(key, rm);
+        }
       }
       db.prepare(`DELETE FROM weapons WHERE character_id = ?`).run(charId);
       const insertWeapon = db.prepare(`
-        INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, current_ammo, qualities, weight, mods, ammo, image_url, is_equipped, quality)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, current_ammo, qualities, weight, mods, ammo, image_url, is_equipped, quality, req_mod)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const w of weapons) {
         const mag = w.magazine ?? null;
@@ -524,6 +535,14 @@ router.put('/:id', (req: Request, res: Response) => {
           ? prior
           : (w.current_ammo !== undefined && w.current_ammo !== null ? Number(w.current_ammo) : mag);
         if (curAmmo !== null && curAmmo < 0) curAmmo = 0;
+        let reqModVal: number | null;
+        if (w.req_mod !== undefined) {
+          reqModVal = w.req_mod !== null && Number.isFinite(Number(w.req_mod)) ? Math.trunc(Number(w.req_mod)) : null;
+        } else if (w.id && priorWeaponReqModById.has(Number(w.id))) {
+          reqModVal = priorWeaponReqModById.get(Number(w.id)) ?? null;
+        } else {
+          reqModVal = priorWeaponReqModByKey.has(ammoKey) ? priorWeaponReqModByKey.get(ammoKey)! : null;
+        }
         const qualitiesStr = typeof w.qualities === 'string'
           ? w.qualities
           : (w.qualities ? JSON.stringify(w.qualities) : null);
@@ -534,7 +553,7 @@ router.put('/:id', (req: Request, res: Response) => {
           w.weight || null,
           Array.isArray(w.mods) ? JSON.stringify(w.mods) : (typeof w.mods === 'string' ? w.mods : '[]'),
           Array.isArray(w.ammo) ? JSON.stringify(w.ammo) : (typeof w.ammo === 'string' ? w.ammo : '[]'),
-          w.image_url || null, w.is_equipped ? 1 : 0, w.quality || 'Common');
+          w.image_url || null, w.is_equipped ? 1 : 0, w.quality || 'Common', reqModVal);
       }
     }
 
@@ -552,29 +571,67 @@ router.put('/:id', (req: Request, res: Response) => {
 
     // Update armor if provided
     if (armor && Array.isArray(armor)) {
+      const priorArmorReqModById = new Map<number, number | null>();
+      const priorArmorReqModByKey = new Map<string, number | null>();
+      for (const row of db.prepare(`SELECT id, location, name, req_mod FROM character_armor WHERE character_id = ?`).all(charId) as any[]) {
+        const rm = row.req_mod !== undefined && row.req_mod !== null ? Number(row.req_mod) : null;
+        if (row.id) priorArmorReqModById.set(Number(row.id), rm);
+        const k = `${String(row.location).toLowerCase()}|${String(row.name).toLowerCase()}`;
+        if (rm !== null && !priorArmorReqModByKey.has(k)) {
+          priorArmorReqModByKey.set(k, rm);
+        }
+      }
       db.prepare(`DELETE FROM character_armor WHERE character_id = ?`).run(charId);
       const insertArmor = db.prepare(`
-        INSERT INTO character_armor (character_id, location, name, ap, mods, quality)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO character_armor (character_id, location, name, ap, mods, quality, req_mod)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `);
       for (const a of armor) {
-        insertArmor.run(charId, a.location, a.name, a.ap || 0, Array.isArray(a.mods) ? JSON.stringify(a.mods) : (typeof a.mods === 'string' ? a.mods : '[]'), a.quality || 'Common');
+        const aKey = `${String(a.location).toLowerCase()}|${String(a.name).toLowerCase()}`;
+        let reqModVal: number | null;
+        if (a.req_mod !== undefined) {
+          reqModVal = a.req_mod !== null && Number.isFinite(Number(a.req_mod)) ? Math.trunc(Number(a.req_mod)) : null;
+        } else if (a.id && priorArmorReqModById.has(Number(a.id))) {
+          reqModVal = priorArmorReqModById.get(Number(a.id)) ?? null;
+        } else {
+          reqModVal = priorArmorReqModByKey.has(aKey) ? priorArmorReqModByKey.get(aKey)! : null;
+        }
+        insertArmor.run(charId, a.location, a.name, a.ap || 0, Array.isArray(a.mods) ? JSON.stringify(a.mods) : (typeof a.mods === 'string' ? a.mods : '[]'), a.quality || 'Common', reqModVal);
       }
     }
 
     // Update inventory if provided (replace all)
     if (inventory && Array.isArray(inventory)) {
+      const priorInvReqModById = new Map<number, number | null>();
+      const priorInvReqModByKey = new Map<string, number | null>();
+      for (const row of db.prepare(`SELECT id, name, category, req_mod FROM inventory_items WHERE character_id = ?`).all(charId) as any[]) {
+        const rm = row.req_mod !== undefined && row.req_mod !== null ? Number(row.req_mod) : null;
+        if (row.id) priorInvReqModById.set(Number(row.id), rm);
+        const k = `${String(row.name).toLowerCase()}|${String(row.category || 'Gear').toLowerCase()}`;
+        if (rm !== null && !priorInvReqModByKey.has(k)) {
+          priorInvReqModByKey.set(k, rm);
+        }
+      }
       db.prepare(`DELETE FROM inventory_items WHERE character_id = ?`).run(charId);
       const insertItem = db.prepare(`
-        INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality, effects, used_with)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality, effects, used_with, req_mod)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const item of inventory) {
+        const iKey = `${String(item.name).toLowerCase()}|${String(item.category || 'Gear').toLowerCase()}`;
+        let reqModVal: number | null;
+        if (item.req_mod !== undefined) {
+          reqModVal = item.req_mod !== null && Number.isFinite(Number(item.req_mod)) ? Math.trunc(Number(item.req_mod)) : null;
+        } else if (item.id && priorInvReqModById.has(Number(item.id))) {
+          reqModVal = priorInvReqModById.get(Number(item.id)) ?? null;
+        } else {
+          reqModVal = priorInvReqModByKey.has(iKey) ? priorInvReqModByKey.get(iKey)! : null;
+        }
         insertItem.run(
           charId, item.name, item.description || null, item.quantity || 1,
           item.weight || null, item.category || 'Gear', item.quality || 'Common',
           typeof item.effects === 'string' ? item.effects : (item.effects ? JSON.stringify(item.effects) : null),
-          item.usedWith || item.used_with || null
+          item.usedWith || item.used_with || null, reqModVal
         );
       }
     }

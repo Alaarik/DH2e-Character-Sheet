@@ -224,6 +224,75 @@ export function getTradeInBonus(availRaw: string | number): number {
 }
 
 /**
+ * Compute an owned sheet item's effective Trade-In modifier and bonus:
+ * 1. If the item has a recorded `reqMod` (the Requisition modifier AFTER Institutional Procurement,
+ *    BEFORE Trade-Ins, Commerce, and Influence Sacrifice), use that directly.
+ * 2. Otherwise fall back to Base Availability + Craftsmanship + any attached Variant Pattern features.
+ */
+export function computeSheetItemTradeInValue(input: {
+    baseAvailName: string;
+    baseAvailMod: number;
+    reqMod?: number | null;
+    quality?: string | null;
+    mods?: (string | { name?: string })[];
+    description?: string | null;
+}): { effectiveMod: number; bonus: number; label: string; usedReqMod: boolean } {
+    const fmt = (n: number) => `${n >= 0 ? '+' : ''}${n}`;
+    if (input.reqMod !== undefined && input.reqMod !== null && Number.isFinite(Number(input.reqMod))) {
+        const effectiveMod = Math.trunc(Number(input.reqMod));
+        return {
+            effectiveMod,
+            bonus: getTradeInBonus(effectiveMod),
+            label: `Mod ${fmt(effectiveMod)}`,
+            usedReqMod: true,
+        };
+    }
+
+    const craft = normalizeCraftsmanship(input.quality || 'Common');
+
+    let posCount = 0;
+    let negCount = 0;
+    let hasExceptional = false;
+    let hasCorrupted = false;
+    for (const m of (Array.isArray(input.mods) ? input.mods : [])) {
+        const mName = (typeof m === 'string' ? m : m?.name || '').trim();
+        if (/^pattern\s*\(\+\):/i.test(mName)) {
+            posCount++;
+            if (mName.toLowerCase().includes('exceptional pattern')) hasExceptional = true;
+        } else if (/^pattern\s*\(-\):/i.test(mName)) {
+            negCount++;
+            if (mName.toLowerCase().includes('corrupted pattern')) hasCorrupted = true;
+        }
+    }
+    if (posCount === 0 && negCount === 0 && input.description) {
+        const lines = String(input.description).split(/\r?\n/);
+        for (const line of lines) {
+            if (/^➕\s*pattern:/i.test(line.trim())) {
+                posCount++;
+                if (line.toLowerCase().includes('exceptional pattern')) hasExceptional = true;
+            } else if (/^➖\s*pattern:/i.test(line.trim())) {
+                negCount++;
+                if (line.toLowerCase().includes('corrupted pattern')) hasCorrupted = true;
+            }
+        }
+    }
+    // Corrupted Pattern downgrades Common -> Poor on the sheet, so its original requisition craftsmanship was Common (+0)
+    const craftMod = (hasCorrupted && craft === 'Poor') ? 0 : CRAFTSMANSHIP_MODS[craft];
+    const cappedPos = Math.min(4, posCount);
+    const cappedNeg = Math.min(4 - cappedPos, negCount);
+    const exceptionalBonus = (hasExceptional && (craft === 'Good' || craft === 'Best')) ? 30 : 0;
+    const patternMod = (cappedPos * -20) + (cappedNeg * 20) + exceptionalBonus;
+    const effectiveMod = input.baseAvailMod + craftMod + patternMod;
+    const isModified = craftMod !== 0 || cappedPos > 0 || cappedNeg > 0;
+    return {
+        effectiveMod,
+        bonus: getTradeInBonus(effectiveMod),
+        label: isModified ? `Mod ${fmt(effectiveMod)}` : input.baseAvailName,
+        usedReqMod: false,
+    };
+}
+
+/**
  * Passion's 2.5E Institutional Procurement modifier (dh25.txt:1472-1544).
  * Only sums factors explicitly selected by the GM (Presence / Supply / Remit), clamped to [-30, +30].
  * Unsupported = disabled (0). Leaving all unset returns active: false (0).

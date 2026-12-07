@@ -880,23 +880,300 @@ export function getPatternTableForCategory(category: string): PatternTableType {
     return "gear";
 }
 
+export interface PatternItemContext {
+    category?: string;
+    craftsmanship?: string;
+    name?: string;
+    family?: string;
+    weaponClass?: string;
+    rof?: string;
+    magazine?: number | null;
+    damageType?: string;
+    range?: string;
+    qualities?: string[];
+    notes?: string;
+    armorType?: string;
+    armorLocation?: string;
+}
+
+export interface PatternEligibilityResult {
+    eligible: boolean;
+    reason?: string;
+}
+
+function normQualBase(q: string): string {
+    return String(q || "").replace(/\s*\([^)]*\)\s*$/, "").trim().toLowerCase();
+}
+
+function ctxHasQuality(ctx: PatternItemContext | undefined, baseName: string): boolean {
+    if (!ctx || !Array.isArray(ctx.qualities)) return false;
+    const target = baseName.toLowerCase();
+    return ctx.qualities.some(q => normQualBase(q) === target);
+}
+
+function parseRofFlags(rof?: string): { known: boolean; hasSemi: boolean; hasFull: boolean } {
+    if (!rof || !rof.includes("/")) return { known: false, hasSemi: false, hasFull: false };
+    const parts = rof.split("/").map(p => p.trim());
+    if (parts.length < 3) return { known: false, hasSemi: false, hasFull: false };
+    const semiNum = parseInt(parts[1], 10);
+    const fullNum = parseInt(parts[2], 10);
+    return {
+        known: true,
+        hasSemi: Number.isFinite(semiNum) && semiNum > 0,
+        hasFull: Number.isFinite(fullNum) && fullNum > 0,
+    };
+}
+
+/**
+ * Verbatim Dark Heresy 2.5E Variant Pattern Feature eligibility rules (dh25.txt Tables 2-1 through 5-2).
+ * Evaluates Craftsmanship, Weapon Family/Class/RoF/Magazine/Damage Type/Qualities/Handedness,
+ * and Armour Type/Coverage restrictions so ineligible features cannot be selected or randomly rolled.
+ */
+export function getPatternFeatureEligibility(
+    tableType: PatternTableType,
+    polarity: "positive" | "negative",
+    featureName: string,
+    ctx?: PatternItemContext
+): PatternEligibilityResult {
+    if (!ctx) return { eligible: true };
+
+    const feat = String(featureName || "").trim().toLowerCase();
+    const craft = String(ctx.craftsmanship || "").trim().toLowerCase();
+    const name = String(ctx.name || "").trim();
+    const family = String(ctx.family || "").trim();
+    const weaponClass = String(ctx.weaponClass || "").trim();
+    const damageType = String(ctx.damageType || "").trim();
+    const notes = String(ctx.notes || "").trim();
+    const armorType = String(ctx.armorType || "").trim();
+    const armorLocation = String(ctx.armorLocation || "").trim();
+    const hasQualData = Array.isArray(ctx.qualities);
+
+    // ─── Cross-table Craftsmanship Restrictions ─────────────────────────────
+    if (polarity === "negative" && feat === "corrupted pattern") {
+        if (craft && craft !== "common") {
+            return { eligible: false, reason: "Common Craftsmanship only" };
+        }
+    }
+    if (polarity === "positive" && feat === "exceptional pattern") {
+        if (craft && craft !== "good" && craft !== "best") {
+            return { eligible: false, reason: "Good or Best Craftsmanship only" };
+        }
+    }
+
+    // ─── RANGED WEAPONS (Tables 2-1 & 2-2) ─────────────────────────────────
+    if (tableType === "ranged") {
+        const rof = parseRofFlags(ctx.rof);
+        const hasSemiOrFull = rof.hasSemi || rof.hasFull;
+        const hasFamily = family.length > 0;
+        const hasClass = weaponClass.length > 0 && weaponClass !== "-";
+        const isBolt = /\bbolt\b/i.test(family);
+        const isSolid = /solid\s+projectile/i.test(family);
+        const isLas = /\blas\b/i.test(family);
+        const isMelta = /\bmelta\b/i.test(family);
+        const isPlasma = /\bplasma\b/i.test(family);
+        const isFlame = /\bflame\b/i.test(family);
+        const isLowTech = /low[\s-]?tech/i.test(family);
+        const isEnergy = /\benergy\b/i.test(damageType);
+        const isBasicOrHeavy = /\b(basic|heavy)\b/i.test(weaponClass);
+        const hasLasVariableSetting = isLas && !/hot[\s-]?shot|las[\s-]?cannon|las[\s-]?lock|multi[\s-]?laser|hellgun|hellpistol|volley/i.test(name);
+
+        if (polarity === "positive") {
+            if (feat === "braced pattern") {
+                if (rof.known && !hasSemiOrFull) return { eligible: false, reason: "Requires Semi-Auto or Full Auto RoF" };
+                if (ctxHasQuality(ctx, "Recoilless")) return { eligible: false, reason: "Cannot apply to Recoilless weapons" };
+            } else if (feat === "bullpup") {
+                if (hasClass && !isBasicOrHeavy) return { eligible: false, reason: "Basic or Heavy weapons only" };
+            } else if (feat === "caliber increase" || feat === "cylinder ammunition feed") {
+                if (hasFamily && !isBolt && !isSolid) return { eligible: false, reason: "Bolt or Solid Projectile weapons only" };
+            } else if (feat === "efficient ammunition/fuel feed") {
+                if (hasFamily && !isLas && !isMelta && !isPlasma && !isFlame) {
+                    return { eligible: false, reason: "Las, Melta, Plasma, or Flame weapons only" };
+                }
+            } else if (feat === "empowered impact" || feat === "headhunter pattern") {
+                if (ctxHasQuality(ctx, "Spray")) return { eligible: false, reason: "Cannot apply to Spray weapons" };
+            } else if (feat === "incapacitation pattern") {
+                if (hasFamily && isFlame) return { eligible: false, reason: "Cannot apply to Flame weapons" };
+            } else if (feat === "maximal pattern") {
+                if (damageType && !isEnergy) return { eligible: false, reason: "Energy damage weapons only" };
+                if (hasLasVariableSetting) return { eligible: false, reason: "Cannot apply to Las weapons with Variable Settings" };
+            } else if (feat === "storm receiver") {
+                if (rof.known && !hasSemiOrFull) return { eligible: false, reason: "Requires Semi-Auto or Full Auto RoF" };
+            } else if (feat === "variable draw weight") {
+                if (hasFamily && !isLowTech) return { eligible: false, reason: "Low-Tech weapons only" };
+            }
+        } else {
+            if (feat === "caliber decrease") {
+                if (hasFamily && !isBolt && !isSolid) return { eligible: false, reason: "Bolt or Solid Projectile weapons only" };
+            } else if (feat === "inefficient ammunition/fuel feed") {
+                if (hasFamily && !isLas && !isMelta && !isPlasma && !isFlame) {
+                    return { eligible: false, reason: "Las, Melta, Plasma, or Flame weapons only" };
+                }
+            } else if (feat === "nonexistent recoil buffering") {
+                if (rof.known && !hasSemiOrFull) return { eligible: false, reason: "Requires Semi-Auto or Full Auto RoF" };
+                if (ctxHasQuality(ctx, "Recoilless")) return { eligible: false, reason: "Cannot apply to Recoilless weapons" };
+            } else if (feat === "poor heat dissipation") {
+                if (rof.known && !rof.hasFull) return { eligible: false, reason: "Requires Full Auto RoF" };
+            } else if (feat === "primitive pattern") {
+                if (ctxHasQuality(ctx, "Primitive")) return { eligible: false, reason: "Weapon already has Primitive" };
+            } else if (feat === "small magazine") {
+                if (ctx.magazine !== undefined) {
+                    if (ctx.magazine === null || ctx.magazine < 2) {
+                        return { eligible: false, reason: "Requires Magazine capacity of 2+" };
+                    }
+                }
+            } else if (feat === "suboptimal accuracy") {
+                if (ctxHasQuality(ctx, "Spray")) return { eligible: false, reason: "Cannot apply to Spray weapons" };
+            }
+        }
+    }
+
+    // ─── MELEE WEAPONS (Tables 3-1 & 3-2) ──────────────────────────────────
+    if (tableType === "melee") {
+        const hasCatalogMeleeInfo = family.length > 0 || hasQualData || notes.length > 0;
+        const isTwoHanded = /(?:^|[.;†]\s*)(?:weapon\s+is\s+)?two[\s-]?handed\b/i.test(notes)
+            || ctxHasQuality(ctx, "Two-Handed")
+            || /two[\s-]?hand/i.test(weaponClass);
+        const isOneHanded = hasCatalogMeleeInfo && !isTwoHanded;
+        const isPower = /\bpower\b/i.test(family) || ctxHasQuality(ctx, "Power Field");
+        const isShock = /\bshock\b/i.test(family) || ctxHasQuality(ctx, "Shocking") || ctxHasQuality(ctx, "Shock");
+        const isChain = /\bchain\b/i.test(family);
+        const reachMatch = String(ctx.range || "").match(/(\d+(?:\.\d+)?)/);
+        const reachMeters = reachMatch ? parseFloat(reachMatch[1]) : 0;
+
+        if (polarity === "positive") {
+            if (feat === "disruption field" || feat === "shock field") {
+                if (isPower) return { eligible: false, reason: "Cannot apply to Power weapons" };
+            } else if (feat === "fencing pattern") {
+                if (hasCatalogMeleeInfo) {
+                    if (isTwoHanded) return { eligible: false, reason: "One-handed weapons only" };
+                    if (!ctxHasQuality(ctx, "Balanced")) return { eligible: false, reason: "Requires Balanced quality" };
+                    if (ctxHasQuality(ctx, "Unbalanced") || ctxHasQuality(ctx, "Unwieldy")) {
+                        return { eligible: false, reason: "Cannot apply to Unbalanced or Unwieldy weapons" };
+                    }
+                }
+            } else if (feat === "guard-breaker pattern") {
+                if (hasCatalogMeleeInfo) {
+                    if (ctxHasQuality(ctx, "Unwieldy")) return { eligible: false, reason: "Cannot apply to Unwieldy weapons" };
+                    if (!isTwoHanded && reachMeters < 1 && !ctxHasQuality(ctx, "Unbalanced")) {
+                        return { eligible: false, reason: "Requires Two-Handed, Reach 1m+, or Unbalanced" };
+                    }
+                }
+            } else if (feat === "vanguard pattern") {
+                if (isTwoHanded) return { eligible: false, reason: "Cannot apply to Two-Handed weapons" };
+                if (ctxHasQuality(ctx, "Defensive") || ctxHasQuality(ctx, "Unwieldy")) {
+                    return { eligible: false, reason: "Cannot apply to Defensive or Unwieldy weapons" };
+                }
+            }
+        } else {
+            if (feat === "awkwardly weighted") {
+                if (ctxHasQuality(ctx, "Unwieldy")) return { eligible: false, reason: "Cannot apply to Unwieldy weapons" };
+            } else if (feat === "faulty discharge spout") {
+                if (family && !isChain) return { eligible: false, reason: "Chain weapons only" };
+            } else if (feat === "loose grip") {
+                if (isTwoHanded) return { eligible: false, reason: "One-handed weapons only" };
+            } else if (feat === "power-cycler pattern") {
+                if (hasCatalogMeleeInfo && !isPower && !isShock) return { eligible: false, reason: "Power or Shock weapons only" };
+            } else if (feat === "primitive pattern") {
+                if (isPower) return { eligible: false, reason: "Cannot apply to Power Field weapons" };
+                if (ctxHasQuality(ctx, "Primitive")) return { eligible: false, reason: "Weapon already has Primitive" };
+            } else if (feat === "short grip") {
+                if (isTwoHanded || (hasCatalogMeleeInfo && !isOneHanded)) {
+                    return { eligible: false, reason: "Cannot apply to Two-Handed weapons" };
+                }
+            }
+        }
+    }
+
+    // ─── ARMOUR (Tables 4-1 & 4-2) ─────────────────────────────────────────
+    if (tableType === "armour") {
+        const hasLoc = armorLocation.length > 0;
+        const locLow = armorLocation.toLowerCase();
+        const coversHead = locLow.includes("all") || locLow.includes("head");
+        const coversBody = locLow.includes("all") || locLow.includes("body");
+        const coversArms = locLow.includes("all") || /\barms?\b/.test(locLow);
+        const coversLegs = locLow.includes("all") || /\blegs?\b/.test(locLow);
+        const coversAll = locLow.includes("all") || (coversHead && coversBody && coversArms && coversLegs);
+        const isFlak = /\bflak\b/i.test(armorType) || /\bflak\b/i.test(name);
+        const isPowerArmor = /\bpower\b/i.test(armorType) || /\bpower\s+armou?r\b/i.test(name);
+        const isPrimitiveArmor = /primitive|feudal\s+world\s+plate|chainmail|heavy\s+leather|plate\s+(?:cuirass|gauntlets|greaves|helmet)|xenos\s+hide/i.test(`${name} ${notes}`);
+
+        if (polarity === "positive") {
+            if (feat === "auto-stabilised" || feat === "servo-powered") {
+                if (hasLoc && !coversBody && !coversArms) return { eligible: false, reason: "Requires Body and/or Arms coverage" };
+            } else if (feat === "flak lining") {
+                if (isFlak) return { eligible: false, reason: "Non-Flak armour only" };
+            } else if (feat === "quiet fit") {
+                if (hasLoc && !coversAll && !coversArms && !coversBody && !coversLegs) {
+                    return { eligible: false, reason: "Requires All, Arms, Body, or Legs coverage" };
+                }
+            } else if (feat === "servo-stabilised") {
+                if (hasLoc && !coversBody && !coversLegs) return { eligible: false, reason: "Requires Body and/or Legs coverage" };
+            }
+        } else {
+            if (feat === "asymmetrical armouring") {
+                if (hasLoc && !coversAll && !(coversBody && coversArms && coversLegs)) {
+                    return { eligible: false, reason: "Requires All, or Body + Arms + Legs coverage" };
+                }
+            } else if (feat === "chafing seams") {
+                if (hasLoc && !coversAll && !coversBody && !coversLegs) {
+                    return { eligible: false, reason: "Requires All, Body, or Legs coverage" };
+                }
+            } else if (feat === "cumbersome face shield" || feat === "occluding face shield") {
+                if (hasLoc && !coversAll && !coversHead) return { eligible: false, reason: "Requires All or Head coverage" };
+            } else if (feat === "martyr pattern") {
+                if (isPowerArmor) return { eligible: false, reason: "Non-Power Armour only" };
+                if (hasLoc && !coversAll && !coversArms && !coversBody && !coversLegs) {
+                    return { eligible: false, reason: "Requires All, Arms, Body, or Legs coverage" };
+                }
+            } else if (feat === "noisy fit") {
+                if (hasLoc && !coversAll && !coversArms && !coversBody && !coversLegs) {
+                    return { eligible: false, reason: "Requires All, Arms, Body, or Legs coverage" };
+                }
+            } else if (feat === "primitive pattern") {
+                if (isPrimitiveArmor) return { eligible: false, reason: "Non-Primitive armour only" };
+            }
+        }
+    }
+
+    // ─── GEAR (Tables 5-1 & 5-2) ───────────────────────────────────────────
+    if (tableType === "gear") {
+        if (polarity === "positive" && feat === "cooperative machine-spirit") {
+            if (craft && craft !== "best") return { eligible: false, reason: "Best Craftsmanship gear only" };
+        }
+        if (polarity === "negative" && feat === "obstinate machine-spirit") {
+            if (craft && craft !== "best") return { eligible: false, reason: "Best Craftsmanship gear only" };
+        }
+    }
+
+    return { eligible: true };
+}
+
+export function getEligiblePatternFeatures(
+    tableType: PatternTableType,
+    polarity: "positive" | "negative",
+    ctx?: PatternItemContext
+): PatternFeatureEntry[] {
+    return PATTERN_FEATURE_TABLES[tableType][polarity].filter(
+        f => getPatternFeatureEligibility(tableType, polarity, f.name, ctx).eligible
+    );
+}
+
 export function rollRandomPatternFeatures(
     tableType: PatternTableType,
     polarity: "positive" | "negative",
     count: number,
-    excludeNames: string[] = []
+    excludeNames: string[] = [],
+    ctx?: PatternItemContext
 ): PatternFeatureEntry[] {
-    const pool = [...PATTERN_FEATURE_TABLES[tableType][polarity]];
+    const eligiblePool = getEligiblePatternFeatures(tableType, polarity, ctx);
+    const pool = eligiblePool.length > 0 ? [...eligiblePool] : [...PATTERN_FEATURE_TABLES[tableType][polarity]];
     const excluded = new Set(excludeNames.map(n => n.toLowerCase()));
+    const available = pool.filter(f => !excluded.has(f.name.toLowerCase()));
     const picked: PatternFeatureEntry[] = [];
-    let guard = 0;
-    while (picked.length < count && guard < 100) {
-        guard++;
-        const cand = pool[Math.floor(Math.random() * pool.length)];
-        if (!excluded.has(cand.name.toLowerCase())) {
-            picked.push(cand);
-            excluded.add(cand.name.toLowerCase());
-        }
+    while (picked.length < count && available.length > 0) {
+        const idx = Math.floor(Math.random() * available.length);
+        picked.push(available[idx]);
+        available.splice(idx, 1);
     }
     return picked;
 }

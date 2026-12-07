@@ -132,7 +132,8 @@ export default function ArmorTab({ character, update }: Props) {
               ap: selectedArmor.ap,
               location: coveredLocations[i],
               quality: selectedArmor.quality,
-              mods: inherentMods.map(m => ({ ...m }))
+              mods: inherentMods.map(m => ({ ...m })),
+              req_mod: selectedArmor.req_mod ?? null
             });
           }
         } else {

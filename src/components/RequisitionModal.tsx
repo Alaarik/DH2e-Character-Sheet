@@ -15,6 +15,7 @@ import {
   normalizeAvailability,
   getQuantityModifier,
   getTradeInBonus,
+  computeSheetItemTradeInValue,
   getTotalSlips,
   getRecommendedSlipClass,
   calculateRequisition,
@@ -22,7 +23,9 @@ import {
 } from '../data/requisitionRules';
 import {
   PATTERN_FEATURE_TABLES,
+  PatternItemContext,
   getPatternTableForCategory,
+  getPatternFeatureEligibility,
 } from '../data/patternFeatures';
 
 interface CatalogItem {
@@ -30,6 +33,16 @@ interface CatalogItem {
   category: string;
   availability: string;
   weight?: string;
+  family?: string;
+  weaponClass?: string;
+  rof?: string;
+  magazine?: number | null;
+  damageType?: string;
+  range?: string;
+  qualities?: string[];
+  notes?: string;
+  armorType?: string;
+  armorLocation?: string;
 }
 
 interface DiscordChannel {
@@ -202,6 +215,41 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
   const patternTable = PATTERN_FEATURE_TABLES[patternTableType];
   const totalPatternCount = positiveFeatures.length + negativeFeatures.length + randomPositiveCount + randomNegativeCount;
 
+  const patternItemContext = useMemo<PatternItemContext>(() => ({
+    category,
+    craftsmanship,
+    name: matchedCatalogItem?.name || itemName.trim() || undefined,
+    family: matchedCatalogItem?.family,
+    weaponClass: matchedCatalogItem?.weaponClass,
+    rof: matchedCatalogItem?.rof,
+    magazine: matchedCatalogItem?.magazine,
+    damageType: matchedCatalogItem?.damageType,
+    range: matchedCatalogItem?.range,
+    qualities: matchedCatalogItem?.qualities,
+    notes: matchedCatalogItem?.notes,
+    armorType: matchedCatalogItem?.armorType,
+    armorLocation: matchedCatalogItem?.armorLocation,
+  }), [category, craftsmanship, matchedCatalogItem, itemName]);
+
+  const posEligibilityList = useMemo(
+    () => patternTable.positive.map(f => ({
+      feature: f,
+      ...getPatternFeatureEligibility(patternTableType, 'positive', f.name, patternItemContext),
+    })),
+    [patternTable, patternTableType, patternItemContext]
+  );
+
+  const negEligibilityList = useMemo(
+    () => patternTable.negative.map(f => ({
+      feature: f,
+      ...getPatternFeatureEligibility(patternTableType, 'negative', f.name, patternItemContext),
+    })),
+    [patternTable, patternTableType, patternItemContext]
+  );
+
+  const eligiblePosCount = posEligibilityList.filter(x => x.eligible).length;
+  const eligibleNegCount = negEligibilityList.filter(x => x.eligible).length;
+
   // Reset pattern picks if category switches to a different pattern table type
   useEffect(() => {
     setPositiveFeatures([]);
@@ -209,6 +257,20 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
     setRandomPositiveCount(0);
     setRandomNegativeCount(0);
   }, [patternTableType]);
+
+  // Automatically drop any previously chosen feature that becomes ineligible when item or Craftsmanship changes
+  useEffect(() => {
+    const nextPos = positiveFeatures.filter(name => getPatternFeatureEligibility(patternTableType, 'positive', name, patternItemContext).eligible);
+    const nextNeg = negativeFeatures.filter(name => getPatternFeatureEligibility(patternTableType, 'negative', name, patternItemContext).eligible);
+    if (nextPos.length !== positiveFeatures.length) {
+      setPositiveFeatures(nextPos);
+    }
+    if (nextNeg.length !== negativeFeatures.length) {
+      setNegativeFeatures(nextNeg);
+    }
+    setRandomPositiveCount(c => Math.min(c, Math.max(0, eligiblePosCount - nextPos.length)));
+    setRandomNegativeCount(c => Math.min(c, Math.max(0, eligibleNegCount - nextNeg.length)));
+  }, [patternTableType, patternItemContext, eligiblePosCount, eligibleNegCount, positiveFeatures, negativeFeatures]);
 
   const totalSlips = getTotalSlips(slips);
   const effectiveSlipClass: SlipClass = useMemo(() => {
@@ -337,45 +399,66 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
     for (const w of (character?.weapons || [])) {
       if (!w?.id || !w?.name) continue;
       const avail = normalizeAvailability(lookupAvail(w.name));
+      const tiVal = computeSheetItemTradeInValue({
+        baseAvailName: avail.name,
+        baseAvailMod: avail.mod,
+        reqMod: w.req_mod,
+        quality: w.quality,
+        mods: w.mods,
+      });
       items.push({
         key: `weapon:${w.id}`,
         sourceType: 'weapon',
         sourceId: Number(w.id),
         name: String(w.display_name || w.name),
         tag: 'Weapon',
-        availability: avail.name,
-        availMod: avail.mod,
-        bonus: getTradeInBonus(avail.mod),
+        availability: tiVal.label,
+        availMod: tiVal.effectiveMod,
+        bonus: tiVal.bonus,
         maxQty: 1,
       });
     }
     for (const a of (character?.armor || [])) {
       if (!a?.id || !a?.name) continue;
       const avail = normalizeAvailability(lookupAvail(a.name));
+      const tiVal = computeSheetItemTradeInValue({
+        baseAvailName: avail.name,
+        baseAvailMod: avail.mod,
+        reqMod: a.req_mod,
+        quality: a.quality,
+        mods: a.mods,
+      });
       items.push({
         key: `armor:${a.id}`,
         sourceType: 'armor',
         sourceId: Number(a.id),
         name: String(a.name),
         tag: 'Armour',
-        availability: avail.name,
-        availMod: avail.mod,
-        bonus: getTradeInBonus(avail.mod),
+        availability: tiVal.label,
+        availMod: tiVal.effectiveMod,
+        bonus: tiVal.bonus,
         maxQty: 1,
       });
     }
     for (const inv of (character?.inventory || [])) {
       if (!inv?.id || !inv?.name) continue;
       const avail = normalizeAvailability(lookupAvail(inv.name));
+      const tiVal = computeSheetItemTradeInValue({
+        baseAvailName: avail.name,
+        baseAvailMod: avail.mod,
+        reqMod: inv.req_mod,
+        quality: inv.quality,
+        description: inv.description,
+      });
       items.push({
         key: `inventory:${inv.id}`,
         sourceType: 'inventory',
         sourceId: Number(inv.id),
         name: String(inv.name),
         tag: String(inv.category || 'Gear'),
-        availability: avail.name,
-        availMod: avail.mod,
-        bonus: getTradeInBonus(avail.mod),
+        availability: tiVal.label,
+        availMod: tiVal.effectiveMod,
+        bonus: tiVal.bonus,
         maxQty: Math.max(1, Number(inv.quantity ?? 1) || 1),
       });
     }
@@ -918,20 +1001,30 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
                 <select
                   className="input"
                   value=""
-                  disabled={totalPatternCount >= 4}
+                  disabled={totalPatternCount >= 4 || eligiblePosCount === 0}
                   onChange={e => {
                     const val = e.target.value;
-                    if (val && totalPatternCount < 4 && !positiveFeatures.some(x => x.toLowerCase() === val.toLowerCase())) {
+                    if (
+                      val &&
+                      totalPatternCount < 4 &&
+                      !positiveFeatures.some(x => x.toLowerCase() === val.toLowerCase()) &&
+                      getPatternFeatureEligibility(patternTableType, 'positive', val, patternItemContext).eligible
+                    ) {
                       setPositiveFeatures(prev => [...prev, val]);
                     }
                   }}
                 >
-                  <option value="">➕ Choose Positive Feature (–20)…</option>
-                  {patternTable.positive.map(f => {
+                  <option value="">➕ Choose Positive Feature ({eligiblePosCount}/{patternTable.positive.length} eligible, –20)…</option>
+                  {posEligibilityList.map(({ feature: f, eligible, reason }) => {
                     const chosen = positiveFeatures.some(x => x.toLowerCase() === f.name.toLowerCase());
                     return (
-                      <option key={f.name} value={f.name} disabled={chosen} title={f.effect}>
-                        {chosen ? '✓ ' : ''}{f.roll}. {f.name}
+                      <option
+                        key={f.name}
+                        value={f.name}
+                        disabled={chosen || !eligible}
+                        title={eligible ? f.effect : `Ineligible: ${reason}`}
+                      >
+                        {!eligible ? `✗ ${f.roll}. ${f.name} (${reason})` : `${chosen ? '✓ ' : ''}${f.roll}. ${f.name}`}
                       </option>
                     );
                   })}
@@ -939,32 +1032,42 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
                 <select
                   className="input"
                   value=""
-                  disabled={totalPatternCount >= 4}
+                  disabled={totalPatternCount >= 4 || eligibleNegCount === 0}
                   onChange={e => {
                     const val = e.target.value;
-                    if (val && totalPatternCount < 4 && !negativeFeatures.some(x => x.toLowerCase() === val.toLowerCase())) {
+                    if (
+                      val &&
+                      totalPatternCount < 4 &&
+                      !negativeFeatures.some(x => x.toLowerCase() === val.toLowerCase()) &&
+                      getPatternFeatureEligibility(patternTableType, 'negative', val, patternItemContext).eligible
+                    ) {
                       setNegativeFeatures(prev => [...prev, val]);
                     }
                   }}
                 >
-                  <option value="">➖ Choose Negative Feature (+20)…</option>
-                  {patternTable.negative.map(f => {
+                  <option value="">➖ Choose Negative Feature ({eligibleNegCount}/{patternTable.negative.length} eligible, +20)…</option>
+                  {negEligibilityList.map(({ feature: f, eligible, reason }) => {
                     const chosen = negativeFeatures.some(x => x.toLowerCase() === f.name.toLowerCase());
                     return (
-                      <option key={f.name} value={f.name} disabled={chosen} title={f.effect}>
-                        {chosen ? '✓ ' : ''}{f.roll}. {f.name}
+                      <option
+                        key={f.name}
+                        value={f.name}
+                        disabled={chosen || !eligible}
+                        title={eligible ? f.effect : `Ineligible: ${reason}`}
+                      >
+                        {!eligible ? `✗ ${f.roll}. ${f.name} (${reason})` : `${chosen ? '✓ ' : ''}${f.roll}. ${f.name}`}
                       </option>
                     );
                   })}
                 </select>
               </div>
 
-              {/* Repeatable Random-Rolled Positive / Negative Feature slots (rolled by bot on send, duplicates rerolled) */}
+              {/* Repeatable Random-Rolled Positive / Negative Feature slots (rolled by bot on send, filtered to eligible features) */}
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                 <button
                   type="button"
                   className="btn btn--sm"
-                  disabled={totalPatternCount >= 4}
+                  disabled={totalPatternCount >= 4 || positiveFeatures.length + randomPositiveCount >= eligiblePosCount}
                   onClick={() => setRandomPositiveCount(c => (totalPatternCount < 4 ? c + 1 : c))}
                 >
                   🎲 + Random Positive (–20)
@@ -972,13 +1075,13 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
                 <button
                   type="button"
                   className="btn btn--sm"
-                  disabled={totalPatternCount >= 4}
+                  disabled={totalPatternCount >= 4 || negativeFeatures.length + randomNegativeCount >= eligibleNegCount}
                   onClick={() => setRandomNegativeCount(c => (totalPatternCount < 4 ? c + 1 : c))}
                 >
                   🎲 + Random Negative (+20)
                 </button>
                 <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
-                  2.5E limit: max 4 total (any Pos/Neg split) · random slots roll on send (duplicates rerolled)
+                  2.5E limit: max 4 total · ineligible features &amp; duplicates are automatically excluded when rolling
                 </span>
               </div>
 
@@ -1081,7 +1184,7 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
         <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.7fr', gap: 8 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
             <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block' }}>
-              Trade-In Items (2.5E: Scarce+ = |Avail|/2, Avg+ = +5 · Removed on Success)
+              Trade-In Items (2.5E: Req Mod –10 or harder = |Mod|/2, +0 or easier = +5 · Removed on Success)
             </label>
             {ownedTradeables.length > 0 && (
               <select

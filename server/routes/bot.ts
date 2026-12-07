@@ -75,7 +75,7 @@ function loadFullCharacter(charId: number, character: Record<string, unknown>) {
   `).all(charId);
 
   const inventory = db.prepare(`
-    SELECT id, name, quantity, category, quality FROM inventory_items WHERE character_id = ? ORDER BY name
+    SELECT id, name, quantity, category, quality, description, req_mod FROM inventory_items WHERE character_id = ? ORDER BY name
   `).all(charId);
 
   const armor = (db.prepare(`
@@ -274,9 +274,12 @@ router.post('/users/:discordId/characters/:name/inventory', (req: Request, res: 
   const quantity = Math.max(1, Math.trunc(Number(body.quantity ?? 1) || 1));
   const effectsJson = body.effects ? JSON.stringify(body.effects) : null;
   const usedWith = body.used_with ? String(body.used_with).trim() : null;
+  const reqMod = body.req_mod !== undefined && body.req_mod !== null && Number.isFinite(Number(body.req_mod))
+    ? Math.trunc(Number(body.req_mod))
+    : null;
   const result = db.prepare(`
-    INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality, effects, used_with)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality, effects, used_with, req_mod)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     character.id,
     itemName,
@@ -286,7 +289,8 @@ router.post('/users/:discordId/characters/:name/inventory', (req: Request, res: 
     body.category ? String(body.category).trim() : 'Gear',
     body.quality ? String(body.quality).trim() : 'Common',
     effectsJson,
-    usedWith
+    usedWith,
+    reqMod
   );
   db.prepare(`UPDATE characters SET updated_at = datetime('now') WHERE id = ?`).run(character.id);
   res.json({ ok: true, id: result.lastInsertRowid });
@@ -322,14 +326,17 @@ router.post('/users/:discordId/characters/:name/weapons', (req: Request, res: Re
   const insert = db.prepare(`
     INSERT INTO weapons (
       character_id, name, alias, display_name, category, family, weapon_class,
-      range, rof, damage, type, pen, magazine, current_ammo, qualities, weight, mods, ammo, is_equipped, quality
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)
+      range, rof, damage, type, pen, magazine, current_ammo, qualities, weight, mods, ammo, is_equipped, quality, req_mod
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?)
   `);
   const insertedIds: number[] = [];
   const tx = db.transaction(() => {
     for (const w of rawWeapons.slice(0, 10)) {
       const wName = String(w?.name || '').trim().substring(0, 150);
       if (!wName) continue;
+      const reqMod = w.req_mod !== undefined && w.req_mod !== null && Number.isFinite(Number(w.req_mod))
+        ? Math.trunc(Number(w.req_mod))
+        : null;
       const r = insert.run(
         character!.id,
         wName,
@@ -349,7 +356,8 @@ router.post('/users/:discordId/characters/:name/weapons', (req: Request, res: Re
         w.weight ? String(w.weight).trim() : null,
         JSON.stringify(Array.isArray(w.mods) ? w.mods : []),
         w.is_equipped ? 1 : 0,
-        w.quality ? String(w.quality).trim() : 'Common'
+        w.quality ? String(w.quality).trim() : 'Common',
+        reqMod
       );
       insertedIds.push(Number(r.lastInsertRowid));
     }
@@ -387,21 +395,25 @@ router.post('/users/:discordId/characters/:name/armor', (req: Request, res: Resp
   }
 
   const insert = db.prepare(`
-    INSERT INTO character_armor (character_id, location, name, ap, quality, mods)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO character_armor (character_id, location, name, ap, quality, mods, req_mod)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
   const insertedIds: number[] = [];
   const tx = db.transaction(() => {
     for (const a of rawArmors.slice(0, 30)) {
       const aName = String(a?.name || '').trim().substring(0, 150);
       if (!aName) continue;
+      const reqMod = a.req_mod !== undefined && a.req_mod !== null && Number.isFinite(Number(a.req_mod))
+        ? Math.trunc(Number(a.req_mod))
+        : null;
       const r = insert.run(
         character!.id,
         a.location ? String(a.location).trim() : 'Unequipped',
         aName,
         Math.max(0, Math.trunc(Number(a.ap) || 0)),
         a.quality ? String(a.quality).trim() : 'Common',
-        JSON.stringify(Array.isArray(a.mods) ? a.mods : [])
+        JSON.stringify(Array.isArray(a.mods) ? a.mods : []),
+        reqMod
       );
       insertedIds.push(Number(r.lastInsertRowid));
     }

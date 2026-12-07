@@ -116,7 +116,8 @@ db.exec(`
     mods TEXT,
     image_url TEXT,
     is_equipped BOOLEAN DEFAULT 0,
-    quality TEXT DEFAULT 'Common'
+    quality TEXT DEFAULT 'Common',
+    req_mod INTEGER
   );
 
   CREATE TABLE IF NOT EXISTS powers (
@@ -134,7 +135,8 @@ db.exec(`
     location TEXT,
     name TEXT NOT NULL,
     ap INTEGER NOT NULL DEFAULT 0,
-    quality TEXT DEFAULT 'Common'
+    quality TEXT DEFAULT 'Common',
+    req_mod INTEGER
   );
 
   CREATE TABLE IF NOT EXISTS inventory_items (
@@ -147,7 +149,8 @@ db.exec(`
     category TEXT DEFAULT 'Gear',
     quality TEXT DEFAULT 'Common',
     effects TEXT,
-    used_with TEXT
+    used_with TEXT,
+    req_mod INTEGER
   );
 
   CREATE TABLE IF NOT EXISTS talents (
@@ -330,9 +333,10 @@ try {
         name TEXT NOT NULL,
         ap INTEGER NOT NULL DEFAULT 0,
         quality TEXT DEFAULT 'Common',
-        mods TEXT DEFAULT '[]'
+        mods TEXT DEFAULT '[]',
+        req_mod INTEGER
       );
-      INSERT INTO character_armor_new SELECT id, character_id, location, name, ap, quality, mods FROM character_armor;
+      INSERT INTO character_armor_new (id, character_id, location, name, ap, quality, mods) SELECT id, character_id, location, name, ap, quality, mods FROM character_armor;
       DROP TABLE character_armor;
       ALTER TABLE character_armor_new RENAME TO character_armor;
     `);
@@ -340,6 +344,15 @@ try {
 } catch (e) {
   console.error("Failed to migrate armor table", e);
 }
+try {
+  db.exec(`ALTER TABLE weapons ADD COLUMN req_mod INTEGER`);
+} catch {}
+try {
+  db.exec(`ALTER TABLE character_armor ADD COLUMN req_mod INTEGER`);
+} catch {}
+try {
+  db.exec(`ALTER TABLE inventory_items ADD COLUMN req_mod INTEGER`);
+} catch {}
 
 // Idempotent migration: normalize Tested on Terra, reclassify non-trait Features, and stack Not Quite Human (X)
 try {

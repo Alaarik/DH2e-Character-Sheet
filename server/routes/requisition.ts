@@ -28,16 +28,42 @@ function cleanAvailName(raw: unknown): string {
   return 'Average';
 }
 
-function buildCatalogFromCacheObj(cache: any): Record<string, { name: string; category: string; availability: string; weight?: string }[]> {
+function buildCatalogFromCacheObj(cache: any): Record<string, Record<string, unknown>[]> {
+  const parseQuals = (raw: unknown): string[] =>
+    raw ? String(raw).split(/[,;]/).map(s => s.trim()).filter(s => s && s !== '-' && s !== '—') : [];
   const mapItems = (arr: any[], category: string) =>
     (Array.isArray(arr) ? arr : [])
       .filter(i => i && i.Name && String(i.Name).trim())
-      .map(i => ({
-        name: String(i.Name).trim(),
-        category,
-        availability: cleanAvailName(i.Availability),
-        weight: i.Weight ? String(i.Weight).trim() : undefined,
-      }));
+      .map(i => {
+        const base: Record<string, unknown> = {
+          name: String(i.Name).trim(),
+          category,
+          availability: cleanAvailName(i.Availability),
+          weight: i.Weight ? String(i.Weight).trim() : undefined,
+        };
+        if (category === 'RangedWeapon') {
+          base.family = i.Family ? String(i.Family).trim() : undefined;
+          base.weaponClass = i.Class ? String(i.Class).trim() : undefined;
+          base.rof = i.RoF ? String(i.RoF).trim() : undefined;
+          const mag = parseInt(String(i.Magazine ?? ''), 10);
+          base.magazine = Number.isFinite(mag) ? mag : null;
+          base.damageType = i.Type ? String(i.Type).trim() : undefined;
+          base.range = i.Range ? String(i.Range).trim() : undefined;
+          base.qualities = parseQuals(i['Special Qualities'] || i.WeaponQualities);
+          base.notes = i.Notes ? String(i.Notes).trim() : undefined;
+        } else if (category === 'MeleeWeapon') {
+          base.family = i.Family ? String(i.Family).trim() : undefined;
+          base.range = i.Range ? String(i.Range).trim() : undefined;
+          base.damageType = i.Type ? String(i.Type).trim() : undefined;
+          base.qualities = parseQuals(i['Special Qualities'] || i.WeaponQualities);
+          base.notes = i.Notes ? String(i.Notes).trim() : undefined;
+        } else if (category === 'Armor') {
+          base.armorType = i.Type ? String(i.Type).trim() : undefined;
+          base.armorLocation = i.Location ? String(i.Location).trim() : undefined;
+          base.notes = i.Note ? String(i.Note).trim() : (i.Notes ? String(i.Notes).trim() : undefined);
+        }
+        return base;
+      });
   return {
     RangedWeapon: mapItems(cache?.lookupRanged, 'RangedWeapon'),
     MeleeWeapon: mapItems(cache?.lookupMelee, 'MeleeWeapon'),
