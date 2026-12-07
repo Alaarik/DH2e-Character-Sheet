@@ -650,7 +650,7 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
               <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--theme-color)' }}>
                 {calc.finalTarget}{' '}
                 <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontWeight: 600 }}>
-                  ({baseStatValue} {fmt(calc.totalModifier)})
+                  ({baseStatValue} {fmt(calc.totalModifier)}{calc.modifierClamped ? `, clamped from ${fmt(calc.rawTotalModifier)}` : ''})
                 </span>
               </div>
             </div>

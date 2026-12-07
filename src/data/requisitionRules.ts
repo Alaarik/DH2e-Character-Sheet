@@ -407,7 +407,9 @@ export interface RequisitionCalcResult {
     commerceMod: number;
     sacrificeBonus: number;         // +40 per sacrifice
     fpPreRollMod: number;           // +10 when pre-roll FP is toggled on
-    totalModifier: number;
+    rawTotalModifier: number;       // Unclamped sum of all modifiers
+    totalModifier: number;          // Final test modifier clamped to [-60, +60] per DH2E
+    modifierClamped: boolean;       // True if rawTotalModifier exceeded ±60
     finalTarget: number;
     requiresDowntimeAction: boolean; // dh25.txt:271 (-30 or worse before Trade-Ins/Sacrifice)
     breakdownLines: string[];
@@ -441,11 +443,15 @@ export function calculateRequisition(input: RequisitionCalcInput): RequisitionCa
     const quantityBlocked = !quantityResult.allowed && !input.specialReqApproved;
 
     const tradeInTotal = (input.tradeIns || []).reduce((s, t) => s + (Number.isFinite(t.bonus) ? t.bonus : 0), 0);
-    const commerceMod = Number.isFinite(Number(input.commerceMod)) ? Math.trunc(Number(input.commerceMod)) : 0;
+    const commerceMod = Number.isFinite(Number(input.commerceMod))
+        ? Math.max(-60, Math.min(60, Math.trunc(Number(input.commerceMod))))
+        : 0;
     const sacrificeBonus = Math.max(0, input.sacrificeCount) * 40;
     const fpPreRollMod = input.fpPreRollBonus ? 10 : 0;
 
-    const totalModifier = preCapModifier + tradeInTotal + commerceMod + sacrificeBonus + fpPreRollMod;
+    const rawTotalModifier = preCapModifier + tradeInTotal + commerceMod + sacrificeBonus + fpPreRollMod;
+    const totalModifier = Math.max(-60, Math.min(60, rawTotalModifier));
+    const modifierClamped = rawTotalModifier !== totalModifier;
     const finalTarget = input.baseStatValue + totalModifier;
     const requiresDowntimeAction = preCapModifier <= -30;
 
@@ -498,6 +504,9 @@ export function calculateRequisition(input: RequisitionCalcInput): RequisitionCa
     if (fpPreRollMod > 0) {
         breakdownLines.push(`Fate Point (Pre-Roll): **+10** *(forgoes LoA)*`);
     }
+    if (modifierClamped) {
+        breakdownLines.push(`Test Modifier Cap (2E): **${fmt(totalModifier)}** *(raw ${fmt(rawTotalModifier)} clamped to ±60)*`);
+    }
 
     return {
         baseAvail,
@@ -518,7 +527,9 @@ export function calculateRequisition(input: RequisitionCalcInput): RequisitionCa
         commerceMod,
         sacrificeBonus,
         fpPreRollMod,
+        rawTotalModifier,
         totalModifier,
+        modifierClamped,
         finalTarget,
         requiresDowntimeAction,
         breakdownLines,
@@ -673,4 +684,85 @@ export function detectSheetRequisitionAbilities(input: {
     addIf('face_of_the_bureaucracy', hasEntry('face of the bureaucracy') || bg.includes('quartermaster') || role.includes('quartermaster'));
 
     return { hasContactNetwork, availAbilities };
+}
+
+export interface OpposedCommerceOutcome {
+    outcome: 'buyer_win' | 'vendor_win' | 'stalemate';
+    rawNetDegrees: number;
+    cappedDegrees: number;
+    buyerCap: number;
+    vendorCap: number;
+    modifier: number; // +10 per capped buyer DoS, -10 per capped vendor DoS, 0 on stalemate
+}
+
+/**
+ * Passion's 2.5E Opposed Commerce Negotiation (dh25.txt:270):
+ * - Buyer wins: +10 per net DoS, capped at ceil(Buyer IntB / 2) times.
+ * - Vendor wins: -10 per net DoS, capped at ceil(Vendor IntB / 2) times.
+ * - Both fail or tied DoS: 0 modifier (stalemate).
+ */
+export function resolveOpposedCommerceMod(input: {
+    buyerSuccess: boolean;
+    buyerDos: number;
+    buyerIntBonus: number;
+    vendorSuccess: boolean;
+    vendorDos: number;
+    vendorIntBonus: number;
+}): OpposedCommerceOutcome {
+    const buyerCap = Math.ceil(Math.max(0, Math.trunc(Number(input.buyerIntBonus) || 0)) / 2);
+    const vendorCap = Math.ceil(Math.max(0, Math.trunc(Number(input.vendorIntBonus) || 0)) / 2);
+    const bDos = Math.max(0, Math.trunc(Number(input.buyerDos) || 0));
+    const vDos = Math.max(0, Math.trunc(Number(input.vendorDos) || 0));
+
+    if (!input.buyerSuccess && !input.vendorSuccess) {
+        return { outcome: 'stalemate', rawNetDegrees: 0, cappedDegrees: 0, buyerCap, vendorCap, modifier: 0 };
+    }
+    if (input.buyerSuccess && !input.vendorSuccess) {
+        const raw = Math.max(1, bDos);
+        const capped = Math.min(raw, buyerCap);
+        const modifier = Math.max(-60, Math.min(60, capped * 10));
+        return { outcome: 'buyer_win', rawNetDegrees: raw, cappedDegrees: capped, buyerCap, vendorCap, modifier };
+    }
+    if (!input.buyerSuccess && input.vendorSuccess) {
+        const raw = Math.max(1, vDos);
+        const capped = Math.min(raw, vendorCap);
+        const modifier = Math.max(-60, Math.min(60, -(capped * 10)));
+        return { outcome: 'vendor_win', rawNetDegrees: raw, cappedDegrees: capped, buyerCap, vendorCap, modifier };
+    }
+    // Both succeeded — compare DoS
+    if (bDos > vDos) {
+        const raw = bDos - vDos;
+        const capped = Math.min(raw, buyerCap);
+        const modifier = Math.max(-60, Math.min(60, capped * 10));
+        return { outcome: 'buyer_win', rawNetDegrees: raw, cappedDegrees: capped, buyerCap, vendorCap, modifier };
+    }
+    if (vDos > bDos) {
+        const raw = vDos - bDos;
+        const capped = Math.min(raw, vendorCap);
+        const modifier = Math.max(-60, Math.min(60, -(capped * 10)));
+        return { outcome: 'vendor_win', rawNetDegrees: raw, cappedDegrees: capped, buyerCap, vendorCap, modifier };
+    }
+    return { outcome: 'stalemate', rawNetDegrees: 0, cappedDegrees: 0, buyerCap, vendorCap, modifier: 0 };
+}
+
+/**
+ * GM Influence Cost for a Commerce test (hired broker / favours):
+ * - 'flat_1': subtracts 1 Influence
+ * - 'd5_minus_1': rolls 1d5 - 1 (minimum 1) Influence
+ */
+export function rollCommerceInfluenceCost(
+    mode: 'flat_1' | 'd5_minus_1',
+    forcedD5?: number
+): { mode: 'flat_1' | 'd5_minus_1'; amount: number; d5Roll?: number; label: string } {
+    if (mode === 'flat_1') {
+        return { mode, amount: 1, label: '–1 Influence' };
+    }
+    const d5 = (forcedD5 !== undefined && Number.isFinite(forcedD5))
+        ? Math.max(1, Math.min(5, Math.trunc(forcedD5)))
+        : (Math.floor(Math.random() * 5) + 1);
+    const amount = Math.max(1, d5 - 1);
+    const label = d5 === 1
+        ? `–1 Influence (1d5[1]–1, min 1)`
+        : `–${amount} Influence (1d5[${d5}]–1)`;
+    return { mode, amount, d5Roll: d5, label };
 }
