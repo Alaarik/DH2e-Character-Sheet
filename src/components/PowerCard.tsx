@@ -5,6 +5,7 @@ interface Props {
   power: Power;
   template?: PowerTemplate;
   effectivePR: number;
+  equippedFocusBonus?: number;
   character: CharacterFull;
   onDelete?: () => void;
   onManifest?: (tn: number) => void;
@@ -19,7 +20,7 @@ function resolvePR(formula: string, pr: number): string {
   return str;
 }
 
-export default function PowerCard({ power, template, effectivePR, character, onDelete, onManifest }: Props) {
+export default function PowerCard({ power, template, effectivePR, equippedFocusBonus = 0, character, onDelete, onManifest }: Props) {
   if (!template) {
     return (
       <div className="glass-card power-card" style={{ position: 'relative' }}>
@@ -60,7 +61,7 @@ export default function PowerCard({ power, template, effectivePR, character, onD
   const modMatch = template.mod ? template.mod.match(/([+-]?\d+)/) : null;
   const modNum = modMatch ? parseInt(modMatch[0]) : 0;
   
-  const tn = baseVal + modNum + (character.psy_focus || 0) + (effectivePR * 5);
+  const tn = baseVal + modNum + (character.psy_focus || 0) + equippedFocusBonus + (effectivePR * 5);
 
   const range = resolvePR(template.range, effectivePR);
   const radius = resolvePR(template.radius, effectivePR);

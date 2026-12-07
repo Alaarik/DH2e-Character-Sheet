@@ -187,6 +187,7 @@ router.get('/:id', (req: Request, res: Response) => {
 
   const inventory = inventoryRaw.map((item: any) => ({
     ...item,
+    is_equipped: Boolean(item.is_equipped),
     effects: item.effects ? JSON.parse(item.effects) : undefined,
     usedWith: item.used_with || undefined,
   }));
@@ -354,15 +355,15 @@ router.post('/', (req: Request, res: Response) => {
     // Insert inventory if provided
     if (inventory && Array.isArray(inventory)) {
       const insertItem = db.prepare(`
-        INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality, effects, used_with, req_mod)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality, effects, used_with, req_mod, is_equipped)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const item of inventory) {
         const reqModVal = item.req_mod !== undefined && item.req_mod !== null && Number.isFinite(Number(item.req_mod)) ? Math.trunc(Number(item.req_mod)) : null;
         insertItem.run(charId, item.name, item.description || null, item.quantity || 1,
           item.weight || null, item.category || 'Gear', item.quality || 'Common',
           item.effects ? JSON.stringify(item.effects) : null,
-          item.usedWith || item.used_with || null, reqModVal);
+          item.usedWith || item.used_with || null, reqModVal, item.is_equipped ? 1 : 0);
       }
     }
 
@@ -604,18 +605,27 @@ router.put('/:id', (req: Request, res: Response) => {
     if (inventory && Array.isArray(inventory)) {
       const priorInvReqModById = new Map<number, number | null>();
       const priorInvReqModByKey = new Map<string, number | null>();
-      for (const row of db.prepare(`SELECT id, name, category, req_mod FROM inventory_items WHERE character_id = ?`).all(charId) as any[]) {
+      const priorInvEquippedById = new Map<number, number>();
+      const priorInvEquippedByKey = new Map<string, number>();
+      for (const row of db.prepare(`SELECT id, name, category, req_mod, is_equipped FROM inventory_items WHERE character_id = ?`).all(charId) as any[]) {
         const rm = row.req_mod !== undefined && row.req_mod !== null ? Number(row.req_mod) : null;
-        if (row.id) priorInvReqModById.set(Number(row.id), rm);
+        const eq = row.is_equipped ? 1 : 0;
+        if (row.id) {
+          priorInvReqModById.set(Number(row.id), rm);
+          priorInvEquippedById.set(Number(row.id), eq);
+        }
         const k = `${String(row.name).toLowerCase()}|${String(row.category || 'Gear').toLowerCase()}`;
         if (rm !== null && !priorInvReqModByKey.has(k)) {
           priorInvReqModByKey.set(k, rm);
         }
+        if (eq === 1 && !priorInvEquippedByKey.has(k)) {
+          priorInvEquippedByKey.set(k, eq);
+        }
       }
       db.prepare(`DELETE FROM inventory_items WHERE character_id = ?`).run(charId);
       const insertItem = db.prepare(`
-        INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality, effects, used_with, req_mod)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO inventory_items (character_id, name, description, quantity, weight, category, quality, effects, used_with, req_mod, is_equipped)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const item of inventory) {
         const iKey = `${String(item.name).toLowerCase()}|${String(item.category || 'Gear').toLowerCase()}`;
@@ -627,11 +637,16 @@ router.put('/:id', (req: Request, res: Response) => {
         } else {
           reqModVal = priorInvReqModByKey.has(iKey) ? priorInvReqModByKey.get(iKey)! : null;
         }
+        const equippedVal = item.is_equipped !== undefined
+          ? (item.is_equipped ? 1 : 0)
+          : (item.id && priorInvEquippedById.has(Number(item.id))
+              ? priorInvEquippedById.get(Number(item.id))!
+              : (priorInvEquippedByKey.get(iKey) ?? 0));
         insertItem.run(
           charId, item.name, item.description || null, item.quantity || 1,
           item.weight || null, item.category || 'Gear', item.quality || 'Common',
           typeof item.effects === 'string' ? item.effects : (item.effects ? JSON.stringify(item.effects) : null),
-          item.usedWith || item.used_with || null, reqModVal
+          item.usedWith || item.used_with || null, reqModVal, equippedVal
         );
       }
     }

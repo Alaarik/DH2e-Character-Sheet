@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { CharacterFull, InventoryItem, Weapon, Armor } from '../hooks/useCharacter';
-import { computeCarryCapacity } from '../data/derivedStats';
+import { computeCarryCapacity, getEquippableGearAutoEffectBadge } from '../data/derivedStats';
 import EditModal from './EditModal';
 
 interface Props {
@@ -128,6 +128,18 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
     const updated = inventory.filter(i => i.id !== editingItem.id);
     await update({ inventory: updated });
     setEditingItem(null);
+  };
+
+  const isInventoryItemEquippable = (item: InventoryItem): boolean => {
+    const cat = (item.category || 'Gear').trim().toLowerCase();
+    return !['ammo', 'consumable', 'weapon mod', 'armor mod', 'armor', 'melee', 'ranged'].includes(cat);
+  };
+
+  const handleToggleEquipItem = async (itemId: number) => {
+    const updated = inventory.map(i =>
+      i.id === itemId ? { ...i, is_equipped: !i.is_equipped } : i
+    );
+    await update({ inventory: updated });
   };
 
   const handleAddFromTemplate = async (template: any, type: 'gear' | 'weapon' | 'armor') => {
@@ -289,6 +301,30 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
                   {item._type === 'weapon' && Boolean(item.is_equipped) && (
                     <span style={{ marginLeft: '8px', color: 'var(--theme-color)', fontSize: '0.8rem' }}>[Equipped]</span>
                   )}
+                  {item._type === 'item' && Boolean(item.is_equipped) && (
+                    <span style={{ marginLeft: '8px', color: 'var(--theme-color)', fontSize: '0.8rem', fontWeight: 600 }}>[Equipped]</span>
+                  )}
+                  {item._type === 'item' && (() => {
+                    const effectBadge = getEquippableGearAutoEffectBadge(item, character.psy_rating || 0);
+                    if (!effectBadge) return null;
+                    return (
+                      <span
+                        style={{
+                          marginLeft: '8px',
+                          fontSize: '0.68rem',
+                          padding: '1px 6px',
+                          borderRadius: 10,
+                          background: item.is_equipped ? 'rgba(139, 92, 246, 0.22)' : 'rgba(255, 255, 255, 0.06)',
+                          color: item.is_equipped ? '#c4b5fd' : 'var(--text-muted)',
+                          border: item.is_equipped ? '1px solid rgba(139, 92, 246, 0.45)' : '1px solid var(--border-color)',
+                          fontWeight: 600,
+                        }}
+                        title={item.is_equipped ? 'Active while equipped' : 'Equip this item to auto-apply its effect'}
+                      >
+                        {item.is_equipped ? '⚡ ' : ''}{effectBadge}
+                      </span>
+                    );
+                  })()}
                   {item._type === 'armor' && item.location !== 'Unequipped' && item.location && (
                     <span style={{ marginLeft: '8px', color: 'var(--theme-color)', fontSize: '0.8rem' }}>[{item.location}]</span>
                   )}
@@ -298,6 +334,25 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
                     </span>
                   )}
                 </span>
+                {item._type === 'item' && isInventoryItemEquippable(item) && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{
+                      padding: '2px 8px',
+                      fontSize: '0.7rem',
+                      marginRight: '8px',
+                      borderColor: item.is_equipped ? 'var(--theme-color)' : undefined,
+                      color: item.is_equipped ? 'var(--theme-color)' : undefined,
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleEquipItem(item.id);
+                    }}
+                  >
+                    {item.is_equipped ? 'Unequip' : 'Equip'}
+                  </button>
+                )}
                 <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginRight: '8px' }}>
                   ×{item.quantity || 1}
                 </span>

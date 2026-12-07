@@ -1,4 +1,4 @@
-import { Characteristic, Talent, Armor, InventoryItem } from '../hooks/useCharacter';
+import { Characteristic, Talent, Armor, InventoryItem, Weapon } from '../hooks/useCharacter';
 
 // DH2e Core Rulebook Table 7-8: Carrying Weight by (SB + TB)
 const CARRY_TABLE: number[] = [
@@ -390,4 +390,180 @@ export function computeEffectiveMagazine(
 
   const base = magOverride !== null ? magOverride : weapon.magazine;
   return Math.max(1, Math.floor(base * modMult * ammoMult));
+}
+
+function focusBonusForCraft(quality?: string): number {
+  const q = (quality || 'Common').trim().toLowerCase();
+  if (q === 'poor') return 5;
+  if (q === 'good') return 15;
+  if (q === 'best') return 20;
+  return 10;
+}
+
+function isSpecialisedForceConduit(weapon: Weapon): boolean {
+  const hay = [
+    weapon.name || '',
+    weapon.display_name || '',
+    ...(weapon.mods || []).map(m => `${m.name || ''} ${m.effect || ''}`),
+  ].join(' ').toLowerCase();
+  return /force\s+staff/i.test(weapon.name || '') && /(?:speciali[sz]ed\s+)?(?:psychic\s+)?conduit|attuned/i.test(hay);
+}
+
+/**
+ * Passion's 2.5E Equipped Psyker Gear Focus Power Bonuses (dh25.txt:2540-2544, 2583-2587, 1674-1675):
+ * - Psy Focus (equipped): +5 Poor / +10 Common / +15 Good / +20 Best (non-cumulative across foci / Force Staff conduit)
+ * - Psychic Hood (equipped): +5 Poor / +10 Common / +15 Good / +20 Best (stacks with Psy Focus; Psykers only)
+ */
+export function computePsykerEquippedGear(
+  inventory: InventoryItem[] = [],
+  weapons: Weapon[] = [],
+  psyRating: number = 0
+): {
+  psyFocusBonus: number;
+  psyFocusLabel: string | null;
+  psychicHoodBonus: number;
+  psychicHoodLabel: string | null;
+  totalEquippedFocusBonus: number;
+  breakdown: { label: string; value: number }[];
+} {
+  if (!psyRating || psyRating <= 0) {
+    return {
+      psyFocusBonus: 0,
+      psyFocusLabel: null,
+      psychicHoodBonus: 0,
+      psychicHoodLabel: null,
+      totalEquippedFocusBonus: 0,
+      breakdown: [],
+    };
+  }
+
+  let psyFocusBonus = 0;
+  let psyFocusLabel: string | null = null;
+  let psychicHoodBonus = 0;
+  let psychicHoodLabel: string | null = null;
+
+  for (const item of inventory) {
+    if (!item.is_equipped) continue;
+    const n = (item.name || '').trim().toLowerCase();
+    const q = item.quality || 'Common';
+    if (/\bpsy[\s-]*focus\b/i.test(n) || /\bpsy[\s-]*foci\b/i.test(n)) {
+      const bonus = focusBonusForCraft(q);
+      if (bonus > psyFocusBonus) {
+        psyFocusBonus = bonus;
+        psyFocusLabel = q !== 'Common' ? `Psy Focus [${q}]` : 'Psy Focus';
+      }
+    } else if (/\bpsychic[\s-]*hood\b/i.test(n)) {
+      const bonus = focusBonusForCraft(q);
+      if (bonus > psychicHoodBonus) {
+        psychicHoodBonus = bonus;
+        psychicHoodLabel = q !== 'Common' ? `Psychic Hood [${q}]` : 'Psychic Hood';
+      }
+    }
+  }
+
+  // Specialised Force Staff Psychic Conduit counts as a Psy Focus of equivalent Craftsmanship (non-cumulative)
+  for (const w of weapons) {
+    if (!w.is_equipped) continue;
+    if (isSpecialisedForceConduit(w)) {
+      const q = w.quality || 'Common';
+      const bonus = focusBonusForCraft(q);
+      if (bonus > psyFocusBonus) {
+        psyFocusBonus = bonus;
+        psyFocusLabel = q !== 'Common' ? `Force Staff Conduit [${q}]` : 'Force Staff Conduit';
+      }
+    }
+  }
+
+  const breakdown: { label: string; value: number }[] = [];
+  if (psyFocusBonus > 0 && psyFocusLabel) {
+    breakdown.push({ label: psyFocusLabel, value: psyFocusBonus });
+  }
+  if (psychicHoodBonus > 0 && psychicHoodLabel) {
+    breakdown.push({ label: psychicHoodLabel, value: psychicHoodBonus });
+  }
+
+  return {
+    psyFocusBonus,
+    psyFocusLabel,
+    psychicHoodBonus,
+    psychicHoodLabel,
+    totalEquippedFocusBonus: psyFocusBonus + psychicHoodBonus,
+    breakdown,
+  };
+}
+
+/**
+ * Passion's 2.5E Force Weapon Effective PR (dh25.txt:1571-1576):
+ * Craftsmanship adjusts effective PR for all effects of the Force quality: Poor -1, Common 0, Good +1, Best +2.
+ */
+export function computeForceWeaponEffectivePR(
+  weapon: Pick<Weapon, 'qualities' | 'quality' | 'family' | 'mods'>,
+  basePR: number
+): { isForce: boolean; basePR: number; craftAdj: number; effectivePR: number } {
+  let quals: string[] = [];
+  if (Array.isArray(weapon.qualities)) {
+    quals = weapon.qualities.map(String);
+  } else if (typeof weapon.qualities === 'string' && weapon.qualities.trim()) {
+    try {
+      let parsed: any = JSON.parse(weapon.qualities);
+      while (typeof parsed === 'string') {
+        try {
+          const next = JSON.parse(parsed);
+          if (next === parsed) break;
+          parsed = next;
+        } catch {
+          break;
+        }
+      }
+      quals = Array.isArray(parsed) ? parsed.map(String) : [weapon.qualities];
+    } catch {
+      quals = weapon.qualities.split(',').map(s => s.trim());
+    }
+  }
+
+  const isForce =
+    (weapon.family || '').trim().toLowerCase() === 'force' ||
+    quals.some(q => /^force(?:\s*\([^)]*\))?$/i.test(q.trim()));
+
+  if (!isForce || !basePR || basePR <= 0) {
+    return { isForce, basePR: Math.max(0, basePR || 0), craftAdj: 0, effectivePR: 0 };
+  }
+
+  const qLower = (weapon.quality || 'Common').trim().toLowerCase();
+  const craftAdj = qLower === 'best' ? 2 : qLower === 'good' ? 1 : qLower === 'poor' ? -1 : 0;
+  return {
+    isForce: true,
+    basePR,
+    craftAdj,
+    effectivePR: Math.max(0, basePR + craftAdj),
+  };
+}
+
+/**
+ * Short display badge for equippable inventory gear with automatic mechanical effects (2.5E).
+ */
+export function getEquippableGearAutoEffectBadge(
+  item: Pick<InventoryItem, 'name' | 'quality'>,
+  psyRating: number = 0
+): string | null {
+  const n = (item.name || '').trim().toLowerCase();
+  const q = (item.quality || 'Common').trim().toLowerCase();
+  if (/\bpsy[\s-]*focus\b/i.test(n) || /\bpsy[\s-]*foci\b/i.test(n)) {
+    return psyRating > 0 ? `+${focusBonusForCraft(q)} Focus Power` : 'Psykers only';
+  }
+  if (/\bpsychic[\s-]*hood\b/i.test(n)) {
+    return psyRating > 0 ? `+${focusBonusForCraft(q)} Focus Power` : 'Psykers only';
+  }
+  if (/\brecoil[\s-]*glove\b/i.test(n)) {
+    if (q === 'poor') return 'Unwieldy 1H –10';
+    if (q === 'good') return 'Unwieldy 1H · Semi +10 / Full +0';
+    if (q === 'best') return 'Unwieldy 1H · Grants Recoilless';
+    return 'Negates Unwieldy 1H';
+  }
+  if (/\bvoid[\s-]*suit\b/i.test(n)) {
+    if (q === 'best') return 'No Ag Penalty (24h air)';
+    if (q === 'good') return '–5 Ag Tests (12h air)';
+    return q === 'poor' ? '–10 Ag Tests (6h air)' : '–10 Ag Tests (12h air)';
+  }
+  return null;
 }

@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { CharacterFull } from '../hooks/useCharacter';
 import PowerCard from './PowerCard';
 import EditModal from './EditModal';
 import { getKnownTechniqueTrees } from '../data/advancementEngine';
+import { computePsykerEquippedGear } from '../data/derivedStats';
 
 interface Props {
   character: CharacterFull;
@@ -91,6 +92,12 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
 
   const mainDisc = character.main_discipline || 'None';
   const knownTrees = getKnownTechniqueTrees(character, templates);
+  const equippedGearFocus = useMemo(
+    () => computePsykerEquippedGear(character.inventory || [], character.weapons || [], basePR),
+    [character.inventory, character.weapons, basePR]
+  );
+  const manualFocus = character.psy_focus || 0;
+  const totalFocusBonus = equippedGearFocus.totalEquippedFocusBonus + manualFocus;
 
   
   return (
@@ -120,12 +127,43 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
             <div style={{ fontSize: '1.2rem', fontWeight: 'bold', color: 'var(--color-primary)' }}>{mainDisc}</div>
           </div>
 
-          <div onClick={() => { setEditingField('psy_focus'); setEditValue(String(character.psy_focus || 0)); }} style={{ cursor: 'pointer' }}>
-            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Psy Focus</div>
-            <div style={{ fontSize: '1.5rem', fontWeight: 'bold' }}>+{character.psy_focus || 0}</div>
+          <div
+            onClick={() => { setEditingField('psy_focus'); setEditValue(String(manualFocus)); }}
+            style={{ cursor: 'pointer' }}
+            title={
+              equippedGearFocus.breakdown.length > 0
+                ? `Equipped Gear: ${equippedGearFocus.breakdown.map(b => `${b.label} (+${b.value})`).join(', ')}${manualFocus !== 0 ? ` · Manual Misc: ${manualFocus >= 0 ? '+' : ''}${manualFocus}` : ''}\nClick to edit Manual Misc Focus bonus.`
+                : 'Click to edit Manual Misc Focus bonus. Equip Psy Focus or Psychic Hood in Inventory to auto-apply their bonuses.'
+            }
+          >
+            <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Focus Bonus</div>
+            <div style={{ fontSize: '1.5rem', fontWeight: 'bold', color: totalFocusBonus > 0 ? 'var(--theme-color, var(--color-primary))' : undefined }}>
+              {totalFocusBonus >= 0 ? `+${totalFocusBonus}` : totalFocusBonus}
+            </div>
+            {equippedGearFocus.breakdown.length > 0 && (
+              <div style={{ fontSize: '0.65rem', color: '#c4b5fd', marginTop: 2, lineHeight: 1.25 }}>
+                {equippedGearFocus.breakdown.map(b => `${b.label} +${b.value}`).join(' · ')}
+                {manualFocus !== 0 ? ` · Misc ${manualFocus >= 0 ? '+' : ''}${manualFocus}` : ''}
+              </div>
+            )}
           </div>
 
         </div>
+
+        {equippedGearFocus.totalEquippedFocusBonus > 0 && manualFocus > 0 && (
+          <div style={{
+            marginTop: 'var(--space-xs)',
+            padding: '6px 10px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'rgba(245, 158, 11, 0.12)',
+            border: '1px solid rgba(245, 158, 11, 0.35)',
+            color: '#fcd34d',
+            fontSize: '0.72rem',
+            textAlign: 'center',
+          }}>
+            ⚠️ Equipped gear (+{equippedGearFocus.totalEquippedFocusBonus}) and manual Misc Focus (+{manualFocus}) are both active (+{totalFocusBonus} total). Click <strong>Focus Bonus</strong> above to set Misc Focus to 0 if your equipped gear replaces it.
+          </div>
+        )}
 
         <hr style={{ margin: 'var(--space-sm) 0', borderTop: '1px solid rgba(255,255,255,0.1)' }} />
 
@@ -176,6 +214,7 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
                  power={p}
                  template={tmpl}
                  effectivePR={effectivePR}
+                 equippedFocusBonus={equippedGearFocus.totalEquippedFocusBonus}
                  character={character}
                  onDelete={() => handleDeletePower(p.id)}
                  onManifest={onManifestPower ? (tn) => onManifestPower({
@@ -192,7 +231,7 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
       )}
 
       {editingField && (
-        <EditModal title={`Edit ${editingField.replace(/_/g, ' ')}`} onClose={() => setEditingField(null)}>
+        <EditModal title={editingField === 'psy_focus' ? 'Edit Manual Misc Focus Bonus' : `Edit ${editingField.replace(/_/g, ' ')}`} onClose={() => setEditingField(null)}>
           {editingField === 'psyker_type' ? (
             <select className="input" value={editValue} onChange={e => setEditValue(e.target.value)} autoFocus>
               <option value="Bound">Bound</option>

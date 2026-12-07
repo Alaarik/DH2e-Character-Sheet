@@ -638,46 +638,11 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
 
               <div className="resource-item" onClick={() => { setEditField('influence'); setEditValue(String(character.influence || 0)); }}>
                 <span className="resource-item__icon">⚔</span>
-                <div className="resource-item__info" style={{ width: '100%' }}>
-                  <div className="resource-item__label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <span>Influence</span>
-                    <button
-                      type="button"
-                      className="btn btn--sm"
-                      style={{ padding: '1px 6px', fontSize: '0.68rem', lineHeight: 1.3 }}
-                      title="Start a 2.5E Requisition Test in Discord"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setShowRequisitionModal(true);
-                      }}
-                    >
-                      📜 Req
-                    </button>
-                  </div>
+                <div className="resource-item__info">
+                  <div className="resource-item__label">Influence</div>
                   <div className="resource-item__value">{character.influence || 0}</div>
                 </div>
               </div>
-
-              {(() => {
-                const rSlips = Number(character.req_slips_reprobate ?? 0) || 0;
-                const aSlips = Number(character.req_slips_auric ?? 0) || 0;
-                const eSlips = Number(character.req_slips_exemplar ?? 0) || 0;
-                const totSlips = rSlips + aSlips + eSlips;
-                return (
-                  <div className="resource-item" onClick={() => setShowSlipsModal(true)}>
-                    <span className="resource-item__icon">🎫</span>
-                    <div className="resource-item__info" style={{ width: '100%' }}>
-                      <div className="resource-item__label">Req Slips</div>
-                      <div className="resource-item__value" style={{ color: totSlips > 0 ? undefined : '#f87171' }}>
-                        {totSlips}
-                      </div>
-                      <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: 1 }}>
-                        R:{rSlips} · A:{aSlips} · E:{eSlips}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
             </div>
           </div>
         )}
@@ -751,6 +716,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                       key={w.id} 
                       weapon={w}
                       inventory={character.inventory || []}
+                      psyRating={character.psy_rating || 0}
                       onClick={() => setEditingWeapon(w)}
                       onUpdateAmmo={(newAmmo) => handleUpdateWeaponAmmo(w.id, newAmmo)}
                       onRollAttack={() => {
@@ -845,27 +811,38 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
           <FeaturesTab character={character} update={update} />
         )}
 
-        {activeTab === 'inventory' && (
-          <>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn--sm"
-                onClick={() => setShowSlipsModal(true)}
-              >
-                🎫 Slips ({(Number(character.req_slips_reprobate ?? 0) || 0) + (Number(character.req_slips_auric ?? 0) || 0) + (Number(character.req_slips_exemplar ?? 0) || 0)})
-              </button>
-              <button
-                type="button"
-                className="btn btn--primary btn--sm"
-                onClick={() => setShowRequisitionModal(true)}
-              >
-                📜 Requisition Item (Discord)
-              </button>
-            </div>
-            <InventoryTab character={character} update={update} setEditingWeapon={setEditingWeapon} />
-          </>
-        )}
+        {activeTab === 'inventory' && (() => {
+          const rSlips = Number(character.req_slips_reprobate ?? 0) || 0;
+          const aSlips = Number(character.req_slips_auric ?? 0) || 0;
+          const eSlips = Number(character.req_slips_exemplar ?? 0) || 0;
+          const totSlips = rSlips + aSlips + eSlips;
+          return (
+            <>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 'var(--space-sm)', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn--sm"
+                  onClick={() => setShowSlipsModal(true)}
+                  title="View and manage Requisition Slips"
+                >
+                  🎫 Req Slips: <strong style={{ color: totSlips > 0 ? undefined : '#f87171' }}>{totSlips}</strong>
+                  <span style={{ color: 'var(--text-muted)', marginLeft: 6, fontSize: '0.72rem' }}>
+                    (R:{rSlips} · A:{aSlips} · E:{eSlips})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--primary btn--sm"
+                  onClick={() => setShowRequisitionModal(true)}
+                  title="Start a 2.5E Requisition Test in Discord"
+                >
+                  📜 Requisition Item (Discord)
+                </button>
+              </div>
+              <InventoryTab character={character} update={update} setEditingWeapon={setEditingWeapon} />
+            </>
+          );
+        })()}
 
         {activeTab === 'advancement' && (
           <AdvancementTab character={character} update={update} />

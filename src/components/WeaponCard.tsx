@@ -1,16 +1,17 @@
 import { Weapon, AttachedMod, LoadedAmmo, InventoryItem } from '../hooks/useCharacter';
-import { computeEffectiveMagazine } from '../data/derivedStats';
+import { computeEffectiveMagazine, computeForceWeaponEffectivePR } from '../data/derivedStats';
 
 interface Props {
   weapon: Weapon;
   inventory?: InventoryItem[];
+  psyRating?: number;
   onClick?: () => void;
   onToggleEquip?: () => void;
   onRollAttack?: () => void;
   onUpdateAmmo?: (newAmmo: number) => void;
 }
 
-export default function WeaponCard({ weapon, inventory = [], onClick, onToggleEquip, onRollAttack, onUpdateAmmo }: Props) {
+export default function WeaponCard({ weapon, inventory = [], psyRating = 0, onClick, onToggleEquip, onRollAttack, onUpdateAmmo }: Props) {
   let qualities: string[] = [];
   if (weapon.qualities) {
     try {
@@ -129,6 +130,29 @@ export default function WeaponCard({ weapon, inventory = [], onClick, onToggleEq
           {qualities.join(', ')}
         </div>
       )}
+
+      {/* Live 2.5E Force Weapon effective PR summary */}
+      {(() => {
+        const forceInfo = computeForceWeaponEffectivePR(weapon, psyRating);
+        if (!forceInfo.isForce || forceInfo.effectivePR <= 0) return null;
+        const craftNote = forceInfo.craftAdj !== 0
+          ? ` (${forceInfo.basePR}${forceInfo.craftAdj > 0 ? `+${forceInfo.craftAdj}` : forceInfo.craftAdj} ${weapon.quality || 'Common'} matrix)`
+          : '';
+        return (
+          <div style={{
+            marginTop: '6px',
+            padding: '5px 8px',
+            borderRadius: '8px',
+            background: 'rgba(139, 92, 246, 0.14)',
+            border: '1px solid rgba(139, 92, 246, 0.35)',
+            color: '#c4b5fd',
+            fontSize: '0.72rem',
+            fontWeight: 600,
+          }}>
+            ⚡ Force Active — Effective PR {forceInfo.effectivePR}{craftNote}: +{forceInfo.effectivePR} Dmg, +{forceInfo.effectivePR} Pen, Energy, +10 WS, loses Primitive
+          </div>
+        );
+      })()}
 
       {/* Live synced magazine / ammo counter (Ranged with magazine > 0) */}
       {!isMelee && (() => {

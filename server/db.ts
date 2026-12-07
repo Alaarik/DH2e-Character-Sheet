@@ -150,7 +150,8 @@ db.exec(`
     quality TEXT DEFAULT 'Common',
     effects TEXT,
     used_with TEXT,
-    req_mod INTEGER
+    req_mod INTEGER,
+    is_equipped BOOLEAN DEFAULT 0
   );
 
   CREATE TABLE IF NOT EXISTS talents (
@@ -352,6 +353,9 @@ try {
 } catch {}
 try {
   db.exec(`ALTER TABLE inventory_items ADD COLUMN req_mod INTEGER`);
+} catch {}
+try {
+  db.exec(`ALTER TABLE inventory_items ADD COLUMN is_equipped BOOLEAN DEFAULT 0`);
 } catch {}
 
 // Idempotent migration: normalize Tested on Terra, reclassify non-trait Features, stack Not Quite Human (X),

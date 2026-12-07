@@ -152,6 +152,7 @@ export interface InventoryItem {
   category: string;
   quality?: string;
   req_mod?: number | null;
+  is_equipped?: boolean;
   // Quality-specific effects (for Armor Mods)
   effects?: {
     poor: string | null;

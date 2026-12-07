@@ -19,12 +19,14 @@ type Location = typeof LOCATIONS[number];
 
 export default function ArmorTab({ character, update }: Props) {
   const [templates, setTemplates] = useState<ArmorTemplate[]>([]);
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
 
   useEffect(() => {
     fetch('/api/armor/templates', { credentials: 'include' })
       .then(res => res.json())
       .then(data => setTemplates(Array.isArray(data) ? data : []))
-      .catch(err => console.error('Failed to load armor templates', err));
+      .catch(err => console.error('Failed to load armor templates', err))
+      .finally(() => setTemplatesLoaded(true));
   }, []);
 
   // Calculate Toughness Bonus + innate Trait AP (Machine (X) / Natural Armour (X))
@@ -56,8 +58,32 @@ export default function ArmorTab({ character, update }: Props) {
       || templates.find(t => t.name.toLowerCase() === clean);
   };
 
+  // Surface any Armor items sitting in inventory_items (e.g. legacy requisitions or custom Armor items)
+  // so they are immediately selectable on the Armor tab and cleanly promoted to character_armor on equip.
+  const inventoryArmorItems = useMemo(() => {
+    return (character.inventory || []).filter(i => (i.category || '').trim().toLowerCase() === 'armor');
+  }, [character.inventory]);
+
+  const resolveInventoryArmorStats = (invItem: NonNullable<CharacterFull['inventory']>[number]) => {
+    const tmpl = findArmorTemplate(invItem.name);
+    const quality = invItem.quality || 'Common';
+    const qLower = quality.toLowerCase();
+    let ap = tmpl?.ap ?? 0;
+    const mods: Armor['mods'] = [];
+    if (qLower === 'poor') {
+      mods.push({ name: 'Poor Quality: Max Agility reduced by 10', quality: 'Poor' });
+    } else if (qLower === 'good') {
+      mods.push({ name: 'Good Quality: Weight reduced by half', quality: 'Good' });
+    } else if (qLower === 'best') {
+      ap += 1;
+      mods.push({ name: 'Best Quality: Weight halved', quality: 'Best' });
+    }
+    return { tmpl, ap, quality, mods };
+  };
+
   const handleSelectArmor = async (loc: Location, armorIdStr: string) => {
     let newArmorList = character.armor ? [...character.armor] : [];
+    let newInventoryList: CharacterFull['inventory'] | undefined = undefined;
     
     // First, unequip whatever is currently in this slot
     const existingIndex = newArmorList.findIndex(a => a.location === loc);
@@ -66,8 +92,36 @@ export default function ArmorTab({ character, update }: Props) {
     }
 
     if (armorIdStr !== '') {
-      const targetId = parseInt(armorIdStr);
-      const targetIndex = newArmorList.findIndex(a => a.id === targetId);
+      let targetIndex = -1;
+
+      if (armorIdStr.startsWith('inv:')) {
+        if (!templatesLoaded) return;
+        const invId = parseInt(armorIdStr.slice(4), 10);
+        const invItem = (character.inventory || []).find(i => i.id === invId);
+        if (invItem) {
+          const { ap, quality, mods } = resolveInventoryArmorStats(invItem);
+          const promoted: Armor = {
+            id: Date.now(),
+            name: invItem.name,
+            ap,
+            location: 'Unequipped',
+            quality,
+            mods,
+            req_mod: invItem.req_mod ?? null,
+          };
+          newArmorList.push(promoted);
+          targetIndex = newArmorList.length - 1;
+
+          // Remove 1 copy from inventory_items so it isn't duplicated for weight/listing
+          newInventoryList = (character.inventory || [])
+            .map(i => (i.id === invId ? { ...i, quantity: (i.quantity || 1) - 1 } : i))
+            .filter(i => (i.quantity || 0) > 0);
+        }
+      } else {
+        const targetId = parseInt(armorIdStr, 10);
+        targetIndex = newArmorList.findIndex(a => a.id === targetId);
+      }
+
       if (targetIndex >= 0) {
         const selectedArmor = newArmorList[targetIndex];
         const tmpl = findArmorTemplate(selectedArmor.name);
@@ -143,7 +197,11 @@ export default function ArmorTab({ character, update }: Props) {
     }
 
     try {
-      await update({ armor: newArmorList });
+      const payload: Record<string, unknown> = { armor: newArmorList };
+      if (newInventoryList !== undefined) {
+        payload.inventory = newInventoryList;
+      }
+      await update(payload);
     } catch (err) {
       console.error('Failed to save armor', err);
     }
@@ -232,6 +290,14 @@ export default function ArmorTab({ character, update }: Props) {
           {available.map(a => (
             <option key={a.id} value={a.id}>{a.quality && a.quality !== 'Common' ? `[${a.quality}] ` : ''}{a.name} (+{a.ap})</option>
           ))}
+          {inventoryArmorItems.map(inv => {
+            const { ap, quality } = resolveInventoryArmorStats(inv);
+            return (
+              <option key={`inv-${inv.id}`} value={`inv:${inv.id}`} disabled={!templatesLoaded}>
+                {quality && quality !== 'Common' ? `[${quality}] ` : ''}{inv.name} {templatesLoaded ? `(+${ap})` : '(loading...)'} [Inventory]
+              </option>
+            );
+          })}
         </select>
         
         {eq && (
@@ -344,6 +410,20 @@ export default function ArmorTab({ character, update }: Props) {
           </button>
         )}
       </div>
+      {inventoryArmorItems.length > 0 && (
+        <div style={{
+          marginBottom: 'var(--space-sm)',
+          padding: '6px 12px',
+          borderRadius: 'var(--radius-sm)',
+          background: 'rgba(99, 102, 241, 0.12)',
+          border: '1px solid rgba(99, 102, 241, 0.3)',
+          color: '#c7d2fe',
+          fontSize: '0.78rem',
+          textAlign: 'center',
+        }}>
+          🛡️ Armour in Inventory ready to equip: <strong>{inventoryArmorItems.map(i => i.name).join(', ')}</strong> — select it from any location dropdown below.
+        </div>
+      )}
       <div style={{ 
         display: 'grid', 
         gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)', 
