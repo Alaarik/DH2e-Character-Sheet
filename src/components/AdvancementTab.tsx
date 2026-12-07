@@ -98,7 +98,7 @@ export default function AdvancementTab({ character, update }: Props) {
   const [selectedTemplate, setSelectedTemplate] = useState<TalentTemplate | null>(null);
   const [selectedSpec, setSelectedSpec] = useState('');
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
-    chars: true, skills: false, talents: false, powers: false, elite: false, ledger: false
+    chars: true, psyRating: true, skills: false, talents: false, powers: false, elite: false, ledger: false
   });
   const [confirmPurchase, setConfirmPurchase] = useState<PendingCartDraft | null>(null);
   const [isFree, setIsFree] = useState(false);
@@ -684,8 +684,11 @@ export default function AdvancementTab({ character, update }: Props) {
 
       {/* Characteristic Advances */}
       <div style={{ marginBottom: 'var(--space-sm)' }}>
-        <div className="skill-category" style={{ cursor: 'pointer' }} onClick={() => toggle('chars')}>
-          {expandedSections.chars ? '▼' : '▶'} Characteristic Advances
+        <div className="skill-category-bar" style={{ cursor: 'pointer' }} onClick={() => toggle('chars')}>
+          <div className="skill-category">
+            <span className="skill-category__arrow">{expandedSections.chars ? '▼' : '▶'}</span>
+            <span>Characteristic Advances</span>
+          </div>
         </div>
         {expandedSections.chars && previewCharacter.characteristics.map(char => {
           const tierIdx = getCharAdvanceTierIndex(char.advances);
@@ -699,17 +702,17 @@ export default function AdvancementTab({ character, update }: Props) {
             <div key={char.abbrev} className="skill-row" style={{ justifyContent: 'space-between' }}>
               <span className="skill-row__name" style={{ minWidth: '100px' }}>
                 {CHAR_FULL_NAMES[char.abbrev] || char.abbrev}
-                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px' }}>
+                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px', fontVariantNumeric: 'tabular-nums' }}>
                   {char.total} (+{char.advances})
                 </span>
               </span>
               {maxed ? (
-                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Maxed</span>
+                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', minWidth: '132px', textAlign: 'right' }}>Maxed</span>
               ) : (
                 <button
                   type="button"
                   className="btn"
-                  style={{ padding: '2px 8px', fontSize: '0.75rem', opacity: unaffordable ? 0.55 : 1 }}
+                  style={{ padding: '2px 8px', fontSize: '0.75rem', minWidth: '132px', textAlign: 'center', fontVariantNumeric: 'tabular-nums', opacity: unaffordable ? 0.55 : 1 }}
                   onClick={() => buyCharAdvance(char.abbrev)}
                   title={unaffordable ? 'Insufficient XP (click to mark as Free Advance)' : undefined}
                 >
@@ -730,13 +733,19 @@ export default function AdvancementTab({ character, update }: Props) {
         const unaffordable = nextCost > xpRemaining;
         return (
           <div style={{ marginBottom: 'var(--space-sm)' }}>
-            <div className="skill-category" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Psy Rating</span>
-              <label style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 'normal' }}>
-                Potential:
+            <div className="skill-category-bar" style={{ cursor: 'pointer' }} onClick={() => toggle('psyRating')}>
+              <div className="skill-category">
+                <span className="skill-category__arrow">{expandedSections.psyRating ? '▼' : '▶'}</span>
+                <span>Psy Rating</span>
+              </div>
+              <label
+                className="skill-category-bar__meta"
+                onClick={e => e.stopPropagation()}
+              >
+                <span>Potential:</span>
                 <select
                   className="input"
-                  style={{ padding: '1px 4px', fontSize: '0.7rem', width: 'auto' }}
+                  style={{ padding: '1px 6px', fontSize: '0.7rem', width: 'auto', minHeight: 0 }}
                   value={basePotential}
                   onChange={e => {
                     if (cart.some(c => c.category === 'Psy Rating' || c.category === 'Talent')) {
@@ -752,35 +761,40 @@ export default function AdvancementTab({ character, update }: Props) {
                 </select>
               </label>
             </div>
-            <div className="skill-row" style={{ justifyContent: 'space-between' }}>
-              <span className="skill-row__name">
-                Psy Rating
-                <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px' }}>
-                  PR {currentPR} / {maxBasePR}{hasTranscendPotential ? ' (Transcended +1)' : ''}
+            {expandedSections.psyRating && (
+              <div className="skill-row" style={{ justifyContent: 'space-between' }}>
+                <span className="skill-row__name">
+                  Psy Rating
+                  <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px', fontVariantNumeric: 'tabular-nums' }}>
+                    PR {currentPR} / {maxBasePR}{hasTranscendPotential ? ' (Transcended +1)' : ''}
+                  </span>
                 </span>
-              </span>
-              {atMaxPR ? (
-                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Max PR</span>
-              ) : (
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ padding: '2px 8px', fontSize: '0.75rem', opacity: unaffordable ? 0.55 : 1 }}
-                  onClick={buyPsyRating}
-                  title={unaffordable ? 'Insufficient XP (click to mark as Free Advance)' : undefined}
-                >
-                  PR {nextPR} — {nextCost} xp
-                </button>
-              )}
-            </div>
+                {atMaxPR ? (
+                  <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', minWidth: '132px', textAlign: 'right' }}>Max PR</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '2px 8px', fontSize: '0.75rem', minWidth: '132px', textAlign: 'center', fontVariantNumeric: 'tabular-nums', opacity: unaffordable ? 0.55 : 1 }}
+                    onClick={buyPsyRating}
+                    title={unaffordable ? 'Insufficient XP (click to mark as Free Advance)' : undefined}
+                  >
+                    PR {nextPR} — {nextCost} xp
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         );
       })()}
 
       {/* Skill Advances */}
       <div style={{ marginBottom: 'var(--space-sm)' }}>
-        <div className="skill-category" style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between' }} onClick={() => toggle('skills')}>
-          <span>{expandedSections.skills ? '▼' : '▶'} Skill Advances</span>
+        <div className="skill-category-bar" style={{ cursor: 'pointer' }} onClick={() => toggle('skills')}>
+          <div className="skill-category">
+            <span className="skill-category__arrow">{expandedSections.skills ? '▼' : '▶'}</span>
+            <span>Skill Advances</span>
+          </div>
         </div>
         {expandedSections.skills && (() => {
           const mergedSkills = [...previewCharacter.skills];
@@ -825,12 +839,12 @@ export default function AdvancementTab({ character, update }: Props) {
                       <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '6px' }}>{currentLabel}</span>
                     </span>
                     {maxed ? (
-                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Maxed</span>
+                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', minWidth: '132px', textAlign: 'right' }}>Maxed</span>
                     ) : (
                       <button
                         type="button"
                         className="btn"
-                        style={{ padding: '2px 8px', fontSize: '0.75rem', opacity: unaffordable ? 0.55 : 1 }}
+                        style={{ padding: '2px 8px', fontSize: '0.75rem', minWidth: '132px', textAlign: 'center', fontVariantNumeric: 'tabular-nums', opacity: unaffordable ? 0.55 : 1 }}
                         onClick={() => buySkillAdvance(skill.name)}
                         title={unaffordable ? 'Insufficient XP (click to mark as Free Advance)' : undefined}
                       >
@@ -906,8 +920,11 @@ export default function AdvancementTab({ character, update }: Props) {
 
       {/* Talent Advances */}
       <div style={{ marginBottom: 'var(--space-sm)' }}>
-        <div className="skill-category" style={{ cursor: 'pointer' }} onClick={() => toggle('talents')}>
-          {expandedSections.talents ? '▼' : '▶'} Talents ({(previewCharacter.talents || []).length})
+        <div className="skill-category-bar" style={{ cursor: 'pointer' }} onClick={() => toggle('talents')}>
+          <div className="skill-category">
+            <span className="skill-category__arrow">{expandedSections.talents ? '▼' : '▶'}</span>
+            <span>Talents ({(previewCharacter.talents || []).length})</span>
+          </div>
         </div>
         {expandedSections.talents && (
           <>
@@ -937,10 +954,16 @@ export default function AdvancementTab({ character, update }: Props) {
 
       {/* Powers */}
       <div style={{ marginBottom: 'var(--space-sm)' }}>
-        <div className="skill-category" style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }} onClick={() => toggle('powers')}>
-          <span>{expandedSections.powers ? '▼' : '▶'} Powers ({(previewCharacter.powers || []).length})</span>
+        <div className="skill-category-bar" style={{ cursor: 'pointer' }} onClick={() => toggle('powers')}>
+          <div className="skill-category">
+            <span className="skill-category__arrow">{expandedSections.powers ? '▼' : '▶'}</span>
+            <span>Powers ({(previewCharacter.powers || []).length})</span>
+          </div>
           {basePR > 0 && (
-            <span style={{ fontSize: '0.7rem', color: canLearnNewTree ? 'var(--color-success, #22c55e)' : 'var(--text-muted)', fontWeight: 600 }}>
+            <span
+              className="skill-category-bar__meta"
+              style={{ color: canLearnNewTree ? 'var(--color-success, #22c55e)' : 'var(--text-muted)' }}
+            >
               Techniques: {knownTreesList.length} / {basePR}
             </span>
           )}
@@ -1041,9 +1064,12 @@ export default function AdvancementTab({ character, update }: Props) {
       </div>
 
       {/* Elite Advances (Auric-Class, Exemplar-Class, Psyker, Sister, Veteran, etc.) */}
-      <div style={{ marginBottom: 'var(--space-md)' }}>
-        <div className="skill-category" style={{ cursor: 'pointer' }} onClick={() => toggle('elite')}>
-          {expandedSections.elite ? '▼' : '▶'} Elite Advances ({(previewCharacter.elite_advances || []).length})
+      <div style={{ marginBottom: 'var(--space-sm)' }}>
+        <div className="skill-category-bar" style={{ cursor: 'pointer' }} onClick={() => toggle('elite')}>
+          <div className="skill-category">
+            <span className="skill-category__arrow">{expandedSections.elite ? '▼' : '▶'}</span>
+            <span>Elite Advances ({(previewCharacter.elite_advances || []).length})</span>
+          </div>
         </div>
         {expandedSections.elite && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px' }}>
@@ -1149,8 +1175,11 @@ export default function AdvancementTab({ character, update }: Props) {
 
       {/* XP Ledger */}
       <div>
-        <div className="skill-category" style={{ cursor: 'pointer' }} onClick={() => toggle('ledger')}>
-          {expandedSections.ledger ? '▼' : '▶'} XP Ledger ({savedPurchases.length})
+        <div className="skill-category-bar" style={{ cursor: 'pointer' }} onClick={() => toggle('ledger')}>
+          <div className="skill-category">
+            <span className="skill-category__arrow">{expandedSections.ledger ? '▼' : '▶'}</span>
+            <span>XP Ledger ({savedPurchases.length})</span>
+          </div>
         </div>
         {expandedSections.ledger && (
           <div style={{ maxHeight: '300px', overflowY: 'auto' }}>

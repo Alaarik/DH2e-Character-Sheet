@@ -220,15 +220,9 @@ export default function SkillList({ skills, characteristics, onUpdateSkills, onR
                 {skill.name}
               </span>
               <span
+                className="skill-row__pips"
                 title={rankLabel}
                 aria-label={rankLabel}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  marginRight: 10,
-                  flexShrink: 0,
-                }}
               >
                 {[1, 2, 3, 4].map(pip => {
                   const filled = pip <= rank;
@@ -240,6 +234,7 @@ export default function SkillList({ skills, characteristics, onUpdateSkills, onR
                         height: 8,
                         borderRadius: '50%',
                         display: 'inline-block',
+                        flexShrink: 0,
                         background: filled ? 'var(--theme-color, var(--color-accent))' : 'transparent',
                         border: filled
                           ? '1.5px solid var(--theme-color, var(--color-accent))'
@@ -252,25 +247,15 @@ export default function SkillList({ skills, characteristics, onUpdateSkills, onR
                 })}
               </span>
               <span className="skill-row__char">{skill.characteristic}</span>
-              <span className="skill-row__value" style={{ opacity: skill.trained ? 1 : 0.55 }}>{skill.total}</span>
+              <span className="skill-row__value skill-row__value--stat" style={{ opacity: skill.trained ? 1 : 0.55 }}>{skill.total}</span>
               {onRoll && (
                 <button
                   type="button"
+                  className="skill-row__roll"
                   title={`Roll ${skill.name} to Discord`}
                   onClick={e => {
                     e.stopPropagation();
                     onRoll(skill);
-                  }}
-                  style={{
-                    marginLeft: 8,
-                    background: 'rgba(197, 160, 89, 0.14)',
-                    border: '1px solid rgba(197, 160, 89, 0.35)',
-                    borderRadius: 4,
-                    padding: '2px 6px',
-                    fontSize: '0.75rem',
-                    lineHeight: 1.2,
-                    cursor: 'pointer',
-                    color: 'var(--text-primary)',
                   }}
                 >
                   🎲

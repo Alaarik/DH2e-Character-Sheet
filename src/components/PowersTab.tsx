@@ -3,7 +3,7 @@ import { CharacterFull } from '../hooks/useCharacter';
 import PowerCard from './PowerCard';
 import EditModal from './EditModal';
 import { getKnownTechniqueTrees } from '../data/advancementEngine';
-import { computePsykerEquippedGear } from '../data/derivedStats';
+import { computePsykerEquippedGear, computeForceWeaponEffectivePR } from '../data/derivedStats';
 
 interface Props {
   character: CharacterFull;
@@ -98,6 +98,17 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
   );
   const manualFocus = character.psy_focus || 0;
   const totalFocusBonus = equippedGearFocus.totalEquippedFocusBonus + manualFocus;
+  const equippedForceWeapon = useMemo(
+    () => (character.weapons || []).find(w => w.is_equipped && computeForceWeaponEffectivePR(w, basePR).isForce),
+    [character.weapons, basePR]
+  );
+  const hasExoticForce = useMemo(
+    () => (character.talents || []).some(t => {
+      const s = (t.specialisation ? `${t.name} (${t.specialisation})` : t.name).toLowerCase();
+      return (s.includes('exotic weapon training') && s.includes('force')) || s.includes('weapon training (force)');
+    }),
+    [character.talents]
+  );
 
   
   return (
@@ -162,6 +173,21 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
             textAlign: 'center',
           }}>
             ⚠️ Equipped gear (+{equippedGearFocus.totalEquippedFocusBonus}) and manual Misc Focus (+{manualFocus}) are both active (+{totalFocusBonus} total). Click <strong>Focus Bonus</strong> above to set Misc Focus to 0 if your equipped gear replaces it.
+          </div>
+        )}
+
+        {equippedForceWeapon && hasExoticForce && (
+          <div style={{
+            marginTop: 'var(--space-xs)',
+            padding: '5px 10px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'rgba(139, 92, 246, 0.14)',
+            border: '1px solid rgba(139, 92, 246, 0.35)',
+            color: '#c4b5fd',
+            fontSize: '0.72rem',
+            textAlign: 'center',
+          }}>
+            ⚡ <strong>Exotic Weapon Training (Force)</strong> + <strong>{equippedForceWeapon.display_name || equippedForceWeapon.name}</strong>: Unfettered never triggers Phenomena · Push only triggers Phenomena on doubles.
           </div>
         )}
 

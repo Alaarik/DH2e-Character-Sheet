@@ -341,7 +341,9 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
                     style={{
                       padding: '2px 8px',
                       fontSize: '0.7rem',
-                      marginRight: '8px',
+                      minWidth: '64px',
+                      textAlign: 'center',
+                      flexShrink: 0,
                       borderColor: item.is_equipped ? 'var(--theme-color)' : undefined,
                       color: item.is_equipped ? 'var(--theme-color)' : undefined,
                     }}
@@ -353,12 +355,12 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
                     {item.is_equipped ? 'Unequip' : 'Equip'}
                   </button>
                 )}
-                <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginRight: '8px' }}>
+                <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', minWidth: '28px', textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
                   ×{item.quantity || 1}
                 </span>
-                {item.weight && (
-                  <span className="skill-row__value">{item.weight.toString().includes('kg') ? item.weight : `${item.weight} kg`}</span>
-                )}
+                <span className="skill-row__value" style={{ minWidth: '54px' }}>
+                  {item.weight ? (item.weight.toString().includes('kg') ? item.weight : `${item.weight} kg`) : '—'}
+                </span>
               </div>
             ))}
           </div>
