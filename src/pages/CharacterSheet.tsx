@@ -818,25 +818,27 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
           const totSlips = rSlips + aSlips + eSlips;
           return (
             <>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 'var(--space-sm)', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'stretch', gap: 'var(--space-sm)', marginBottom: 'var(--space-sm)' }}>
                 <button
                   type="button"
-                  className="btn btn--sm"
+                  className="btn"
+                  style={{ flex: 1, minWidth: 0, padding: '6px 10px', fontSize: '0.78rem', whiteSpace: 'nowrap' }}
                   onClick={() => setShowSlipsModal(true)}
                   title="View and manage Requisition Slips"
                 >
-                  🎫 Req Slips: <strong style={{ color: totSlips > 0 ? undefined : '#f87171' }}>{totSlips}</strong>
-                  <span style={{ color: 'var(--text-muted)', marginLeft: 6, fontSize: '0.72rem' }}>
+                  🎫 Slips: <strong style={{ color: totSlips > 0 ? undefined : '#f87171' }}>{totSlips}</strong>
+                  <span style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>
                     (R:{rSlips} · A:{aSlips} · E:{eSlips})
                   </span>
                 </button>
                 <button
                   type="button"
-                  className="btn btn--primary btn--sm"
+                  className="btn btn--primary"
+                  style={{ flex: 1, minWidth: 0, padding: '6px 10px', fontSize: '0.78rem', whiteSpace: 'nowrap' }}
                   onClick={() => setShowRequisitionModal(true)}
                   title="Start a 2.5E Requisition Test in Discord"
                 >
-                  📜 Requisition Item (Discord)
+                  📜 Requisition Item
                 </button>
               </div>
               <InventoryTab character={character} update={update} setEditingWeapon={setEditingWeapon} />
