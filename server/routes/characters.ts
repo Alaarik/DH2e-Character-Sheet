@@ -168,6 +168,7 @@ router.get('/:id', (req: Request, res: Response) => {
   weapons.forEach(w => {
     w.mods = w.mods ? (() => { try { return JSON.parse(w.mods); } catch { return []; } })() : [];
     w.ammo = w.ammo ? (() => { try { return JSON.parse(w.ammo); } catch { return []; } })() : [];
+    w.magazines = w.magazines ? (() => { try { const parsed = JSON.parse(w.magazines); return Array.isArray(parsed) ? parsed : []; } catch { return []; } })() : [];
   });
 
   const powers = db.prepare(`
@@ -260,6 +261,16 @@ router.post('/', (req: Request, res: Response) => {
   }
 
   try {
+    const canAuthorEffects = isGmOrAdmin(req.user!.role);
+    const incomingTraits = Array.isArray(traits)
+      ? (canAuthorEffects
+          ? traits
+          : traits.map((t: any) => {
+              if (!t || typeof t !== 'object') return t;
+              const { effects: _stripped, ...rest } = t;
+              return rest;
+            }))
+      : [];
     const initWounds = wounds ?? null;
     const initWoundsMax = wounds_max ?? initWounds;
     const result = db.prepare(`
@@ -274,7 +285,7 @@ router.post('/', (req: Request, res: Response) => {
       initWounds,
       initWoundsMax,
       psy_rating || null,
-      JSON.stringify(normalizeCharacterTraits(Array.isArray(traits) ? traits : []).traits),
+      JSON.stringify(normalizeCharacterTraits(incomingTraits).traits),
       JSON.stringify(elite_advances || []),
       influence || 0,
       req.body.insanity_points || 0,
@@ -322,8 +333,8 @@ router.post('/', (req: Request, res: Response) => {
     // Insert weapons if provided
     if (weapons && Array.isArray(weapons)) {
       const insertWeapon = db.prepare(`
-        INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, qualities, weight, mods, ammo, image_url, is_equipped, quality, req_mod)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, qualities, weight, mods, ammo, magazines, image_url, is_equipped, quality, req_mod)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const w of weapons) {
         const reqModVal = w.req_mod !== undefined && w.req_mod !== null && Number.isFinite(Number(w.req_mod)) ? Math.trunc(Number(w.req_mod)) : null;
@@ -334,6 +345,7 @@ router.post('/', (req: Request, res: Response) => {
           w.weight || null,
           Array.isArray(w.mods) ? JSON.stringify(w.mods) : '[]',
           Array.isArray(w.ammo) ? JSON.stringify(w.ammo) : '[]',
+          Array.isArray(w.magazines) ? JSON.stringify(w.magazines) : '[]',
           w.image_url || null, w.is_equipped ? 1 : 0, w.quality || 'Common', reqModVal);
       }
     }
@@ -387,9 +399,9 @@ router.put('/:id', (req: Request, res: Response) => {
 
   // Verify ownership (or GM/Admin privilege)
   const existing = (canAccessAll
-    ? db.prepare(`SELECT id, portrait_url FROM characters WHERE id = ?`).get(charId)
-    : db.prepare(`SELECT id, portrait_url FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, userId)) as
-    | { id: number; portrait_url: string | null }
+    ? db.prepare(`SELECT id, portrait_url, traits FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id, portrait_url, traits FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, userId)) as
+    | { id: number; portrait_url: string | null; traits: string | null }
     | undefined;
   if (!existing) {
     res.status(404).json({ error: 'Character not found' });
@@ -418,6 +430,36 @@ router.put('/:id', (req: Request, res: Response) => {
     }
   }
 
+  // Security: only GM/Admin accounts may author or edit automated `effects[]` on Features/Traits.
+  // Non-GM saves preserve any existing GM-authored `effects[]` (matched by feature name) and strip unauthorized edits.
+  let sanitizedTraitsJson: string | undefined = undefined;
+  if (Array.isArray(traits)) {
+    let incoming = traits;
+    if (!canAccessAll) {
+      const priorEffectsByName = new Map<string, unknown[]>();
+      if (existing.traits) {
+        try {
+          const priorArr = JSON.parse(existing.traits);
+          if (Array.isArray(priorArr)) {
+            for (const p of priorArr) {
+              if (p && typeof p === 'object' && p.name && Array.isArray(p.effects) && p.effects.length > 0) {
+                priorEffectsByName.set(String(p.name).trim().toLowerCase(), p.effects);
+              }
+            }
+          }
+        } catch {}
+      }
+      incoming = traits.map((t: any) => {
+        if (!t || typeof t !== 'object') return t;
+        const { effects: _stripped, ...rest } = t;
+        const key = String(t.name || '').trim().toLowerCase();
+        const priorEff = priorEffectsByName.get(key);
+        return priorEff ? { ...rest, effects: priorEff } : rest;
+      });
+    }
+    sanitizedTraitsJson = JSON.stringify(normalizeCharacterTraits(incoming).traits);
+  }
+
   // Update character base fields
   const updates: string[] = [];
   const values: any[] = [];
@@ -435,7 +477,7 @@ router.put('/:id', (req: Request, res: Response) => {
     insanity_tests: Array.isArray(insanity_tests) ? JSON.stringify(insanity_tests) : undefined,
     total_xp,
     aptitudes: Array.isArray(aptitudes) ? JSON.stringify(aptitudes) : undefined,
-    traits: Array.isArray(traits) ? JSON.stringify(normalizeCharacterTraits(traits).traits) : undefined,
+    traits: sanitizedTraitsJson,
     elite_advances: Array.isArray(elite_advances) ? JSON.stringify(elite_advances) : undefined,
     cybernetics: Array.isArray(cybernetics) ? JSON.stringify(cybernetics) : undefined
   };
@@ -508,14 +550,18 @@ router.put('/:id', (req: Request, res: Response) => {
 
     // Update weapons if provided (replace all)
     if (weapons && Array.isArray(weapons)) {
-      // current_ammo and req_mod are owned by the live session / bot requisition flow. Preserve server values
-      // for weapons that still exist so a browser holding stale data can't roll back spent rounds or wipe req_mod.
+      // current_ammo, magazines, and req_mod are owned by the live session / bot flow. Preserve server values
+      // for weapons that still exist so a browser holding stale data can't roll back spent rounds, mag swaps, or wipe req_mod.
       const priorAmmo = new Map<string, number | null>();
+      const priorMagazines = new Map<string, string>();
       const priorWeaponReqModById = new Map<number, number | null>();
       const priorWeaponReqModByKey = new Map<string, number | null>();
-      for (const row of db.prepare(`SELECT id, name, alias, current_ammo, req_mod FROM weapons WHERE character_id = ?`).all(charId) as any[]) {
+      for (const row of db.prepare(`SELECT id, name, alias, current_ammo, magazines, req_mod FROM weapons WHERE character_id = ?`).all(charId) as any[]) {
         const key = `${String(row.name).toLowerCase()}|${String(row.alias || '').toLowerCase()}`;
         priorAmmo.set(key, row.current_ammo);
+        if (typeof row.magazines === 'string' && row.magazines.trim()) {
+          priorMagazines.set(key, row.magazines);
+        }
         const rm = row.req_mod !== undefined && row.req_mod !== null ? Number(row.req_mod) : null;
         if (row.id) priorWeaponReqModById.set(Number(row.id), rm);
         if (rm !== null && !priorWeaponReqModByKey.has(key)) {
@@ -524,8 +570,8 @@ router.put('/:id', (req: Request, res: Response) => {
       }
       db.prepare(`DELETE FROM weapons WHERE character_id = ?`).run(charId);
       const insertWeapon = db.prepare(`
-        INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, current_ammo, qualities, weight, mods, ammo, image_url, is_equipped, quality, req_mod)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, current_ammo, qualities, weight, mods, ammo, magazines, image_url, is_equipped, quality, req_mod)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const w of weapons) {
         const mag = w.magazine ?? null;
@@ -536,6 +582,9 @@ router.put('/:id', (req: Request, res: Response) => {
           ? prior
           : (w.current_ammo !== undefined && w.current_ammo !== null ? Number(w.current_ammo) : mag);
         if (curAmmo !== null && curAmmo < 0) curAmmo = 0;
+        const magsStr = priorMagazines.has(ammoKey)
+          ? priorMagazines.get(ammoKey)!
+          : (Array.isArray(w.magazines) ? JSON.stringify(w.magazines) : (typeof w.magazines === 'string' ? w.magazines : '[]'));
         let reqModVal: number | null;
         if (w.req_mod !== undefined) {
           reqModVal = w.req_mod !== null && Number.isFinite(Number(w.req_mod)) ? Math.trunc(Number(w.req_mod)) : null;
@@ -554,6 +603,7 @@ router.put('/:id', (req: Request, res: Response) => {
           w.weight || null,
           Array.isArray(w.mods) ? JSON.stringify(w.mods) : (typeof w.mods === 'string' ? w.mods : '[]'),
           Array.isArray(w.ammo) ? JSON.stringify(w.ammo) : (typeof w.ammo === 'string' ? w.ammo : '[]'),
+          magsStr,
           w.image_url || null, w.is_equipped ? 1 : 0, w.quality || 'Common', reqModVal);
       }
     }
@@ -771,16 +821,18 @@ router.delete('/:id/portrait', (req: Request, res: Response) => {
   res.json({ ok: true, portrait_url: null });
 });
 
-// PATCH /api/characters/:id/weapons/:weaponId/ammo — Live-synced ammo adjustment / reload from Web Sheet
+// PATCH /api/characters/:id/weapons/:weaponId/ammo — Live-synced ammo & magazine adjustment / tactical swap from Web Sheet
 router.patch('/:id/weapons/:weaponId/ammo', (req: Request, res: Response) => {
   const userId = req.user!.discord_id;
   const canEditAll = isGmOrAdmin(req.user!.role);
   const charId = parseInt(req.params.id as string, 10);
   const weaponId = parseInt(req.params.weaponId as string, 10);
-  const { current_ammo } = req.body;
+  const { current_ammo, magazines } = req.body;
 
-  if (typeof current_ammo !== 'number' || Number.isNaN(current_ammo)) {
-    res.status(400).json({ error: 'current_ammo must be a number' });
+  const hasMags = Array.isArray(magazines);
+  const hasAmmoNum = typeof current_ammo === 'number' && !Number.isNaN(current_ammo);
+  if (!hasAmmoNum && !hasMags) {
+    res.status(400).json({ error: 'current_ammo (number) or magazines (array) is required' });
     return;
   }
 
@@ -793,16 +845,62 @@ router.patch('/:id/weapons/:weaponId/ammo', (req: Request, res: Response) => {
     return;
   }
 
-  const weapon = db.prepare(`SELECT id FROM weapons WHERE id = ? AND character_id = ?`).get(weaponId, charId) as { id: number } | undefined;
+  const weapon = db.prepare(`SELECT id, magazines FROM weapons WHERE id = ? AND character_id = ?`).get(weaponId, charId) as { id: number; magazines?: string | null } | undefined;
   if (!weapon) {
     res.status(404).json({ error: 'Weapon not found' });
     return;
   }
 
-  const clamped = Math.max(0, Math.floor(current_ammo));
-  db.prepare(`UPDATE weapons SET current_ammo = ? WHERE id = ?`).run(clamped, weapon.id);
+  let sanitizedMags: Array<{ id: string; rounds: number; capacity: number; ammoType: string; loaded: boolean; weight?: number }> | null = null;
+  if (hasMags) {
+    let seenLoaded = false;
+    sanitizedMags = (magazines as any[]).slice(0, 60).map((m, idx) => {
+      const cap = Math.max(1, Math.min(9999, Math.floor(Number(m?.capacity) || 1)));
+      const rounds = Math.max(0, Math.min(cap, Math.floor(Number(m?.rounds) || 0)));
+      const isLoaded = Boolean(m?.loaded) && !seenLoaded;
+      if (isLoaded) seenLoaded = true;
+      const weightNum = m?.weight !== undefined && m?.weight !== null && m?.weight !== '' && Number.isFinite(Number(m.weight))
+        ? Math.max(0, Math.round(Number(m.weight) * 100) / 100)
+        : undefined;
+      return {
+        id: typeof m?.id === 'string' && m.id.trim() ? m.id.trim().substring(0, 64) : `mag_${Date.now()}_${idx}`,
+        rounds,
+        capacity: cap,
+        ammoType: typeof m?.ammoType === 'string' && m.ammoType.trim() ? m.ammoType.trim().substring(0, 80) : 'Standard',
+        loaded: isLoaded,
+        ...(weightNum !== undefined ? { weight: weightNum } : {}),
+      };
+    });
+    if (sanitizedMags.length > 0 && !seenLoaded) {
+      sanitizedMags[0].loaded = true;
+    }
+  } else if (hasAmmoNum && weapon.magazines) {
+    // Keep existing loaded magazine's rounds in sync on legacy current_ammo-only PATCH
+    try {
+      const parsed = JSON.parse(weapon.magazines);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const clampedLegacy = Math.max(0, Math.floor(current_ammo));
+        const loadedIdx = parsed.findIndex((m: any) => m?.loaded);
+        const idx = loadedIdx >= 0 ? loadedIdx : 0;
+        const cap = Math.max(1, Math.floor(Number(parsed[idx]?.capacity) || 1));
+        parsed[idx] = { ...parsed[idx], loaded: true, rounds: Math.min(cap, clampedLegacy) };
+        sanitizedMags = parsed;
+      }
+    } catch {}
+  }
+
+  const loadedMag = sanitizedMags?.find(m => m.loaded);
+  const clamped = loadedMag !== undefined
+    ? loadedMag.rounds
+    : Math.max(0, Math.floor(current_ammo));
+
+  if (sanitizedMags !== null) {
+    db.prepare(`UPDATE weapons SET current_ammo = ?, magazines = ? WHERE id = ?`).run(clamped, JSON.stringify(sanitizedMags), weapon.id);
+  } else {
+    db.prepare(`UPDATE weapons SET current_ammo = ? WHERE id = ?`).run(clamped, weapon.id);
+  }
   db.prepare(`UPDATE characters SET updated_at = datetime('now') WHERE id = ?`).run(charId);
-  res.json({ ok: true, weaponId: weapon.id, current_ammo: clamped });
+  res.json({ ok: true, weaponId: weapon.id, current_ammo: clamped, ...(sanitizedMags !== null ? { magazines: sanitizedMags } : {}) });
 });
 
 // DELETE /api/characters/:id (owner or Admin)

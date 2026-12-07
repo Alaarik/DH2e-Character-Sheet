@@ -1,16 +1,25 @@
 import { useState, useRef, useEffect } from 'react';
 import { CharacterFull, Cybernetic, AppliedBonuses } from '../hooks/useCharacter';
+import { AuthUser } from '../hooks/useAuth';
 import EditModal from './EditModal';
 import OperativeFlairBadge from './OperativeFlairBadge';
 import { resolveOperativeFlair } from '../data/operativeFlair';
 import { CYBERNETICS_DATA, CYBERNETICS_BY_NAME, IMPL_LOC } from '../data/cybernetics';
+import {
+  CustomFeatureEffect,
+  CustomFeatureEffectType,
+  formatCustomFeatureEffect,
+  sanitizeCustomFeatureEffects,
+} from '../data/customFeatures';
 
 interface Props {
   character: CharacterFull;
   update: (updates: Record<string, unknown>) => Promise<void>;
+  currentUser?: AuthUser;
 }
 
-export default function FeaturesTab({ character, update }: Props) {
+export default function FeaturesTab({ character, update, currentUser }: Props) {
+  const isGmOrAdmin = currentUser?.role === 'gm' || currentUser?.role === 'admin';
   const [talentTemplates, setTalentTemplates] = useState<any[]>([]);
 
   useEffect(() => {
@@ -34,7 +43,12 @@ export default function FeaturesTab({ character, update }: Props) {
     name: string;
     source: string;
     description: string;
+    effects: CustomFeatureEffect[];
   } | null>(null);
+  const [effectsJsonMode, setEffectsJsonMode] = useState(false);
+  const [effectsJsonDraft, setEffectsJsonDraft] = useState('');
+  const [effectsJsonError, setEffectsJsonError] = useState<string | null>(null);
+  const [newEffectType, setNewEffectType] = useState<CustomFeatureEffectType>('skill_bonus');
   const [savingEntry, setSavingEntry] = useState(false);
   const [editingCyber, setEditingCyber] = useState<Partial<Cybernetic> | null>(null);
   const [savingCyber, setSavingCyber] = useState(false);
@@ -314,17 +328,38 @@ export default function FeaturesTab({ character, update }: Props) {
         }
       }
 
+      let finalEffects = editingEntry.effects || [];
+      if (isGmOrAdmin && effectsJsonMode) {
+        try {
+          const parsed = effectsJsonDraft.trim() ? JSON.parse(effectsJsonDraft) : [];
+          if (!Array.isArray(parsed)) {
+            setEffectsJsonError('JSON must be an array of effect objects (e.g. [ { "type": "skill_bonus", ... } ]).');
+            setSavingEntry(false);
+            return;
+          }
+          finalEffects = sanitizeCustomFeatureEffects(parsed);
+        } catch (err: any) {
+          setEffectsJsonError(`Invalid JSON: ${err?.message || 'Parse error'}`);
+          setSavingEntry(false);
+          return;
+        }
+      } else {
+        finalEffects = sanitizeCustomFeatureEffects(finalEffects);
+      }
+
       const nextObj: any = targetKind === 'feature'
         ? {
             name: finalName,
             description: finalDesc,
             type: 'ability',
             source: editingEntry.source.trim() || 'Unique / GM Granted',
+            ...(finalEffects.length > 0 ? { effects: finalEffects } : {}),
           }
         : {
             name: finalName,
             description: finalDesc,
             ...(editingEntry.source.trim() ? { source: editingEntry.source.trim() } : {}),
+            ...(finalEffects.length > 0 ? { effects: finalEffects } : {}),
           };
 
       if (editingEntry.origIndex !== null && editingEntry.origIndex >= 0 && editingEntry.origIndex < rawList.length) {
@@ -461,7 +496,12 @@ export default function FeaturesTab({ character, update }: Props) {
           </span>
           <button
             className="btn btn--primary"
-            onClick={() => setEditingEntry({ origIndex: null, kind: 'feature', name: '', source: 'GM Granted', description: '' })}
+            onClick={() => {
+              setEffectsJsonMode(false);
+              setEffectsJsonError(null);
+              setEffectsJsonDraft('[]');
+              setEditingEntry({ origIndex: null, kind: 'feature', name: '', source: 'GM Granted', description: '', effects: [] });
+            }}
             id="add-feature-btn"
             style={{ fontSize: '0.75rem', padding: '3px 10px', textTransform: 'none', letterSpacing: 0 }}
           >
@@ -485,6 +525,26 @@ export default function FeaturesTab({ character, update }: Props) {
                         {feat.source}
                       </div>
                     )}
+                    {Array.isArray(feat.effects) && feat.effects.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                        {feat.effects.map((eff: CustomFeatureEffect, idx: number) => (
+                          <span
+                            key={idx}
+                            style={{
+                              fontSize: '0.64rem',
+                              padding: '1px 6px',
+                              borderRadius: 10,
+                              background: eff.condition || eff.type === 'reminder' ? 'rgba(245, 158, 11, 0.14)' : 'rgba(139, 92, 246, 0.18)',
+                              color: eff.condition || eff.type === 'reminder' ? '#fcd34d' : '#c4b5fd',
+                              border: eff.condition || eff.type === 'reminder' ? '1px solid rgba(245, 158, 11, 0.35)' : '1px solid rgba(139, 92, 246, 0.4)',
+                              fontWeight: 600,
+                            }}
+                          >
+                            ⚡ {formatCustomFeatureEffect(eff)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                     <button
@@ -492,12 +552,17 @@ export default function FeaturesTab({ character, update }: Props) {
                       className="btn"
                       onClick={e => {
                         e.stopPropagation();
+                        const effs = Array.isArray(feat.effects) ? feat.effects : [];
+                        setEffectsJsonMode(false);
+                        setEffectsJsonError(null);
+                        setEffectsJsonDraft(JSON.stringify(effs, null, 2));
                         setEditingEntry({
                           origIndex,
                           kind: 'feature',
                           name: feat.name || '',
                           source: feat.source || '',
                           description: feat.description || '',
+                          effects: effs,
                         });
                       }}
                       style={{ fontSize: '0.68rem', padding: '2px 7px' }}
@@ -560,7 +625,12 @@ export default function FeaturesTab({ character, update }: Props) {
           </span>
           <button
             className="btn btn--primary"
-            onClick={() => setEditingEntry({ origIndex: null, kind: 'trait', name: '', source: '', description: '' })}
+            onClick={() => {
+              setEffectsJsonMode(false);
+              setEffectsJsonError(null);
+              setEffectsJsonDraft('[]');
+              setEditingEntry({ origIndex: null, kind: 'trait', name: '', source: '', description: '', effects: [] });
+            }}
             id="add-trait-btn"
             style={{ fontSize: '0.75rem', padding: '3px 10px', textTransform: 'none', letterSpacing: 0 }}
           >
@@ -584,6 +654,26 @@ export default function FeaturesTab({ character, update }: Props) {
                     {trait.source && (
                       <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 1 }}>
                         {trait.source}
+                      </div>
+                    )}
+                    {Array.isArray(trait.effects) && trait.effects.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 5 }}>
+                        {trait.effects.map((eff: CustomFeatureEffect, eIdx: number) => (
+                          <span
+                            key={eIdx}
+                            style={{
+                              fontSize: '0.68rem',
+                              padding: '1px 7px',
+                              borderRadius: 10,
+                              background: eff.condition ? 'rgba(245,158,11,0.14)' : 'rgba(139,92,246,0.16)',
+                              color: eff.condition ? '#fbbf24' : '#c4b5fd',
+                              border: eff.condition ? '1px solid rgba(245,158,11,0.35)' : '1px solid rgba(139,92,246,0.35)',
+                              fontWeight: 600,
+                            }}
+                          >
+                            ⚡ {formatCustomFeatureEffect(eff)}
+                          </span>
+                        ))}
                       </div>
                     )}
                   </div>
@@ -612,12 +702,17 @@ export default function FeaturesTab({ character, update }: Props) {
                       className="btn"
                       onClick={e => {
                         e.stopPropagation();
+                        const effs = Array.isArray(trait.effects) ? trait.effects : [];
+                        setEffectsJsonMode(false);
+                        setEffectsJsonError(null);
+                        setEffectsJsonDraft(JSON.stringify(effs, null, 2));
                         setEditingEntry({
                           origIndex,
                           kind: 'trait',
                           name: trait.name || '',
                           source: trait.source || '',
                           description: trait.description || '',
+                          effects: effs,
                         });
                       }}
                       style={{ fontSize: '0.68rem', padding: '2px 7px' }}
@@ -704,6 +799,230 @@ export default function FeaturesTab({ character, update }: Props) {
                 style={{ resize: 'vertical', fontFamily: 'inherit', fontSize: '0.85rem' }}
               />
             </label>
+
+            {/* GM / Admin-only Data-Driven Mechanical Automation Rules (stored on character sheet — zero code bloat!) */}
+            {isGmOrAdmin && (
+              <div style={{
+                marginTop: 4,
+                padding: '10px',
+                borderRadius: 'var(--radius-sm)',
+                background: 'rgba(139, 92, 246, 0.08)',
+                border: '1px solid rgba(139, 92, 246, 0.3)',
+              }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 6 }}>
+                  <span style={{ fontSize: '0.74rem', fontWeight: 700, color: '#c4b5fd', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    ⚙️ Automated Rules (GM / Admin)
+                  </span>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ fontSize: '0.66rem', padding: '2px 7px' }}
+                    onClick={() => {
+                      if (!effectsJsonMode) {
+                        setEffectsJsonDraft(JSON.stringify(editingEntry.effects || [], null, 2));
+                        setEffectsJsonError(null);
+                        setEffectsJsonMode(true);
+                      } else {
+                        try {
+                          const parsed = effectsJsonDraft.trim() ? JSON.parse(effectsJsonDraft) : [];
+                          if (!Array.isArray(parsed)) throw new Error('Must be a JSON array');
+                          setEditingEntry({ ...editingEntry, effects: sanitizeCustomFeatureEffects(parsed) });
+                          setEffectsJsonError(null);
+                          setEffectsJsonMode(false);
+                        } catch (err: any) {
+                          setEffectsJsonError(`Invalid JSON: ${err?.message || 'Parse error'}`);
+                        }
+                      }
+                    }}
+                  >
+                    {effectsJsonMode ? '← Builder View' : '📋 Paste / Edit JSON'}
+                  </button>
+                </div>
+
+                {effectsJsonMode ? (
+                  <div>
+                    <textarea
+                      className="input"
+                      rows={6}
+                      value={effectsJsonDraft}
+                      onChange={e => { setEffectsJsonDraft(e.target.value); setEffectsJsonError(null); }}
+                      placeholder='[{"type":"skill_bonus","skills":["Awareness"],"value":10}]'
+                      style={{ fontFamily: 'monospace', fontSize: '0.74rem', resize: 'vertical' }}
+                    />
+                    {effectsJsonError && (
+                      <div style={{ color: '#f87171', fontSize: '0.7rem', marginTop: 4 }}>{effectsJsonError}</div>
+                    )}
+                    <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)', marginTop: 4 }}>
+                      Types: <code>skill_bonus</code>, <code>char_bonus</code>, <code>attack_bonus</code>, <code>power_bonus</code>, <code>init_bonus</code>, <code>fatigue_bonus</code>, <code>ap_bonus</code>, <code>req_bonus</code>, <code>reminder</code>.
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {(editingEntry.effects || []).map((eff, idx) => {
+                      const updateEff = (patch: Partial<CustomFeatureEffect>) => {
+                        const next = [...editingEntry.effects];
+                        next[idx] = { ...next[idx], ...patch };
+                        setEditingEntry({ ...editingEntry, effects: next });
+                      };
+                      const removeEff = () => {
+                        setEditingEntry({ ...editingEntry, effects: editingEntry.effects.filter((_, i) => i !== idx) });
+                      };
+                      return (
+                        <div key={idx} style={{
+                          padding: '6px 8px',
+                          borderRadius: 6,
+                          background: 'rgba(0,0,0,0.22)',
+                          border: '1px solid var(--border-color)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 5,
+                        }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                            <strong style={{ fontSize: '0.72rem', color: '#c4b5fd' }}>⚡ {formatCustomFeatureEffect(eff)}</strong>
+                            <button type="button" className="btn btn--danger" style={{ padding: '1px 6px', fontSize: '0.65rem' }} onClick={removeEff}>✕</button>
+                          </div>
+
+                          {eff.type === 'skill_bonus' && (
+                            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 4 }}>
+                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Skills (comma, or *)" value={(eff.skills || []).join(', ')} onChange={e => updateEff({ skills: e.target.value.split(',').map(s => s.trim()).filter(Boolean) })} />
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Mod (±)" value={eff.value ?? 0} onChange={e => updateEff({ value: parseInt(e.target.value, 10) || 0 })} />
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="+DoS" value={eff.dosBonus ?? ''} onChange={e => updateEff({ dosBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                            </div>
+                          )}
+                          {eff.type === 'char_bonus' && (
+                            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 4 }}>
+                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Chars (WP, PER, or *)" value={(eff.chars || []).join(', ')} onChange={e => updateEff({ chars: e.target.value.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) })} />
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Mod (±)" value={eff.value ?? 0} onChange={e => updateEff({ value: parseInt(e.target.value, 10) || 0 })} />
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="+DoS" value={eff.dosBonus ?? ''} onChange={e => updateEff({ dosBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                            </div>
+                          )}
+                          {eff.type === 'attack_bonus' && (
+                            <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1fr 1fr', gap: 4 }}>
+                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Scope (all/melee/ranged/las)" value={eff.scope || 'all'} onChange={e => updateEff({ scope: e.target.value })} />
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Hit ±" value={eff.hitMod ?? ''} onChange={e => updateEff({ hitMod: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Dmg ±" value={eff.dmgBonus ?? ''} onChange={e => updateEff({ dmgBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Pen ±" value={eff.penBonus ?? ''} onChange={e => updateEff({ penBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                            </div>
+                          )}
+                          {eff.type === 'power_bonus' && (
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1.3fr', gap: 4 }}>
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Focus ±" value={eff.focusMod ?? ''} onChange={e => updateEff({ focusMod: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="PR ±" value={eff.prAdjust ?? ''} onChange={e => updateEff({ prAdjust: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Phenom ±" value={eff.phenomenaMod ?? ''} onChange={e => updateEff({ phenomenaMod: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Discipline (opt)" value={eff.discipline || ''} onChange={e => updateEff({ discipline: e.target.value || undefined })} />
+                            </div>
+                          )}
+                          {eff.type === 'init_bonus' && (
+                            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px', width: 90 }} placeholder="Init ±" value={eff.value ?? 0} onChange={e => updateEff({ value: parseInt(e.target.value, 10) || 0 })} />
+                              <label style={{ fontSize: '0.72rem', display: 'flex', alignItems: 'center', gap: 4 }}>
+                                <input type="checkbox" checked={Boolean(eff.rollTwoKeepHighest)} onChange={e => updateEff({ rollTwoKeepHighest: e.target.checked })} />
+                                Roll 2d10 keep highest
+                              </label>
+                            </div>
+                          )}
+                          {eff.type === 'fatigue_bonus' && (
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Ignore Fatigue lvls" value={eff.ignoreLevels ?? ''} onChange={e => updateEff({ ignoreLevels: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Threshold +" value={eff.thresholdBonus ?? ''} onChange={e => updateEff({ thresholdBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                            </div>
+                          )}
+                          {eff.type === 'ap_bonus' && (
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 4 }}>
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="AP ±" value={eff.value ?? 1} onChange={e => updateEff({ value: parseInt(e.target.value, 10) || 0 })} />
+                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Locations (blank = All, or Head, Body)" value={(eff.locations || []).join(', ')} onChange={e => updateEff({ locations: e.target.value.split(',').map(s => s.trim()).filter(Boolean) })} />
+                            </div>
+                          )}
+                          {eff.type === 'req_bonus' && (
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 4 }}>
+                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Req Mod ±" value={eff.value ?? 10} onChange={e => updateEff({ value: parseInt(e.target.value, 10) || 0 })} />
+                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Category (blank = All)" value={eff.category || ''} onChange={e => updateEff({ category: e.target.value || undefined })} />
+                            </div>
+                          )}
+                          {eff.type === 'reminder' && (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Reminder text shown on rolls…" value={eff.text || ''} onChange={e => updateEff({ text: e.target.value })} />
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', fontSize: '0.68rem' }}>
+                                {(['test', 'attack', 'power', 'init', 'req'] as const).map(trig => {
+                                  const active = (eff.triggers || []).includes(trig);
+                                  return (
+                                    <label key={trig} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={active}
+                                        onChange={e => {
+                                          const cur = eff.triggers || [];
+                                          const next = e.target.checked ? [...cur, trig] : cur.filter(t => t !== trig);
+                                          updateEff({ triggers: next.length ? next : ['test'] });
+                                        }}
+                                      />
+                                      {trig}
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          {eff.type !== 'reminder' && eff.type !== 'fatigue_bonus' && (
+                            <input
+                              className="input"
+                              style={{ fontSize: '0.7rem', padding: '2px 6px' }}
+                              placeholder="Optional condition (if set, displays as reminder instead of blind flat mod — e.g. 'vs Fear', 'Sight only')"
+                              value={eff.condition || ''}
+                              onChange={e => updateEff({ condition: e.target.value || undefined })}
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
+                      <select
+                        className="input"
+                        style={{ flex: 1, fontSize: '0.74rem', padding: '3px 6px' }}
+                        value={newEffectType}
+                        onChange={e => setNewEffectType(e.target.value as CustomFeatureEffectType)}
+                      >
+                        <option value="skill_bonus">Skill Bonus (±Mod / +DoS)</option>
+                        <option value="char_bonus">Characteristic Bonus (±Mod / +DoS)</option>
+                        <option value="attack_bonus">Attack Bonus (Hit / Dmg / Pen / Quality)</option>
+                        <option value="power_bonus">Psyker Bonus (Focus / PR / Phenom)</option>
+                        <option value="init_bonus">Initiative Bonus (± / 2d10kh1)</option>
+                        <option value="fatigue_bonus">Fatigue (Ignore / Threshold)</option>
+                        <option value="ap_bonus">Armour Points (+AP)</option>
+                        <option value="req_bonus">Requisition Bonus (±Mod)</option>
+                        <option value="reminder">Roll Reminder Note</option>
+                      </select>
+                      <button
+                        type="button"
+                        className="btn btn--primary"
+                        style={{ fontSize: '0.72rem', padding: '3px 10px' }}
+                        onClick={() => {
+                          const defaults: Record<CustomFeatureEffectType, CustomFeatureEffect> = {
+                            skill_bonus: { type: 'skill_bonus', skills: ['Awareness'], value: 10 },
+                            char_bonus: { type: 'char_bonus', chars: ['WP'], value: 10 },
+                            attack_bonus: { type: 'attack_bonus', scope: 'all', hitMod: 5 },
+                            power_bonus: { type: 'power_bonus', focusMod: 10 },
+                            init_bonus: { type: 'init_bonus', value: 2 },
+                            fatigue_bonus: { type: 'fatigue_bonus', ignoreLevels: 1 },
+                            ap_bonus: { type: 'ap_bonus', value: 1 },
+                            req_bonus: { type: 'req_bonus', value: 10 },
+                            reminder: { type: 'reminder', triggers: ['test'], text: 'Once per session: ...' },
+                          };
+                          setEditingEntry({
+                            ...editingEntry,
+                            effects: [...(editingEntry.effects || []), defaults[newEffectType]],
+                          });
+                        }}
+                      >
+                        + Add Rule
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="modal-sheet__actions" style={{ marginTop: 'var(--space-md)', flexWrap: 'wrap', gap: 6 }}>

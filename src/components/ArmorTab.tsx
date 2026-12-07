@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { CharacterFull, Armor } from '../hooks/useCharacter';
 import { computeTraitArmorBonus, computeArmorSlotEffects } from '../data/derivedStats';
+import { computeCustomFeatureArmorBonus } from '../data/customFeatures';
 
 interface Props {
   character: CharacterFull;
@@ -253,7 +254,9 @@ export default function ArmorTab({ character, update }: Props) {
     const eq = equipped.get(loc);
     const tmpl = eq ? findArmorTemplate(eq.name) : undefined;
     const slotEffects = computeArmorSlotEffects(eq, tmpl?.maxAg ?? null, character.inventory || [], armourMongerActive);
-    const apValue = (eq?.ap || 0) + slotEffects.modFlatAp + tb + traitArmor.bonusAp;
+    const customFeatAp = computeCustomFeatureArmorBonus(character.traits, loc);
+    const apValue = (eq?.ap || 0) + slotEffects.modFlatAp + customFeatAp.flatAp + tb + traitArmor.bonusAp;
+    const allSlotBadges = [...slotEffects.conditionalBadges, ...customFeatAp.badges];
     
     // Available armors: either currently unequipped or equipped in THIS exact slot
     const available = character.armor ? character.armor.filter(a => a.location === 'Unequipped' || a.location === loc || !a.location) : [];
@@ -264,16 +267,18 @@ export default function ArmorTab({ character, update }: Props) {
         <div style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--theme-color, var(--color-accent))' }}>
           {apValue} <span style={{fontSize: '0.8rem', fontWeight: 'normal', color: 'var(--text-secondary)'}}>AP</span>
         </div>
-        {(slotEffects.modFlatAp > 0 || slotEffects.effectiveMaxAg !== null) && (
+        {(slotEffects.modFlatAp > 0 || customFeatAp.flatAp !== 0 || slotEffects.effectiveMaxAg !== null) && (
           <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '-4px' }}>
             {slotEffects.modFlatAp > 0 && <span>Mod +{slotEffects.modFlatAp} AP</span>}
-            {slotEffects.modFlatAp > 0 && slotEffects.effectiveMaxAg !== null && <span> · </span>}
+            {slotEffects.modFlatAp > 0 && customFeatAp.flatAp !== 0 && <span> · </span>}
+            {customFeatAp.flatAp !== 0 && <span>Feature {customFeatAp.flatAp > 0 ? `+${customFeatAp.flatAp}` : customFeatAp.flatAp} AP</span>}
+            {(slotEffects.modFlatAp > 0 || customFeatAp.flatAp !== 0) && slotEffects.effectiveMaxAg !== null && <span> · </span>}
             {slotEffects.effectiveMaxAg !== null && <span>Max Ag {slotEffects.effectiveMaxAg}</span>}
           </div>
         )}
-        {slotEffects.conditionalBadges.length > 0 && (
+        {allSlotBadges.length > 0 && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px', justifyContent: 'center' }}>
-            {slotEffects.conditionalBadges.map((badge, idx) => (
+            {allSlotBadges.map((badge, idx) => (
               <span key={idx} style={{ fontSize: '0.6rem', padding: '2px 6px', borderRadius: 10, background: 'rgba(99,102,241,0.16)', color: '#a5b4fc', border: '1px solid rgba(99,102,241,0.3)' }}>
                 {badge}
               </span>

@@ -117,7 +117,8 @@ db.exec(`
     image_url TEXT,
     is_equipped BOOLEAN DEFAULT 0,
     quality TEXT DEFAULT 'Common',
-    req_mod INTEGER
+    req_mod INTEGER,
+    magazines TEXT DEFAULT '[]'
   );
 
   CREATE TABLE IF NOT EXISTS powers (
@@ -289,6 +290,9 @@ try {
 } catch {}
 try {
   db.exec(`ALTER TABLE weapons ADD COLUMN current_ammo INTEGER`);
+} catch {}
+try {
+  db.exec(`ALTER TABLE weapons ADD COLUMN magazines TEXT DEFAULT '[]'`);
 } catch {}
 try {
   db.exec(`ALTER TABLE users ADD COLUMN role TEXT DEFAULT 'player'`);

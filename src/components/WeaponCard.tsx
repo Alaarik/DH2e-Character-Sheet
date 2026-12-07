@@ -1,5 +1,13 @@
-import { Weapon, AttachedMod, LoadedAmmo, InventoryItem } from '../hooks/useCharacter';
+import { Weapon, AttachedMod, LoadedAmmo, InventoryItem, WeaponMagazine } from '../hooks/useCharacter';
 import { computeEffectiveMagazine, computeForceWeaponEffectivePR } from '../data/derivedStats';
+import {
+  ensureInitializedMagazines,
+  createMagazine,
+  adjustLoadedMagRounds,
+  tacticalSwapToMagazine,
+  getDefaultMagWeight,
+  getActiveAmmoLabel,
+} from '../data/magazineUtils';
 
 interface Props {
   weapon: Weapon;
@@ -9,9 +17,10 @@ interface Props {
   onToggleEquip?: () => void;
   onRollAttack?: () => void;
   onUpdateAmmo?: (newAmmo: number) => void;
+  onUpdateMagazines?: (magazines: WeaponMagazine[]) => void;
 }
 
-export default function WeaponCard({ weapon, inventory = [], psyRating = 0, onClick, onToggleEquip, onRollAttack, onUpdateAmmo }: Props) {
+export default function WeaponCard({ weapon, inventory = [], psyRating = 0, onClick, onToggleEquip, onRollAttack, onUpdateAmmo, onUpdateMagazines }: Props) {
   let qualities: string[] = [];
   if (weapon.qualities) {
     try {
@@ -154,56 +163,171 @@ export default function WeaponCard({ weapon, inventory = [], psyRating = 0, onCl
         );
       })()}
 
-      {/* Live synced magazine / ammo counter (Ranged with magazine > 0) */}
+      {/* Live synced magazine / ammo counter & tactical mag pouch (Ranged with magazine > 0) */}
       {!isMelee && (() => {
         const effMag = computeEffectiveMagazine(weapon, inventory);
         if (!effMag) return null;
-        const curAmmo = weapon.current_ammo !== null && weapon.current_ammo !== undefined
-          ? Math.min(Math.max(0, weapon.current_ammo), effMag)
-          : effMag;
-        const pct = effMag > 0 ? curAmmo / effMag : 0;
+
+        const mags = Array.isArray(weapon.magazines) ? weapon.magazines : [];
+        const hasTrackedMags = mags.length > 0;
+        const loadedMag = hasTrackedMags ? (mags.find(m => m.loaded) || mags[0]) : null;
+        const displayCap = loadedMag ? loadedMag.capacity : effMag;
+        const curAmmo = loadedMag
+          ? Math.min(Math.max(0, loadedMag.rounds), displayCap)
+          : (weapon.current_ammo !== null && weapon.current_ammo !== undefined
+            ? Math.min(Math.max(0, weapon.current_ammo), effMag)
+            : effMag);
+
+        const pct = displayCap > 0 ? curAmmo / displayCap : 0;
         const ammoColor = curAmmo === 0 ? '#ef4444' : pct <= 0.25 ? '#f59e0b' : '#4ade80';
         const ammoBg = curAmmo === 0 ? 'rgba(239,68,68,0.12)' : pct <= 0.25 ? 'rgba(245,158,11,0.12)' : 'rgba(74,222,128,0.1)';
+
+        const spareWithRounds = hasTrackedMags
+          ? mags.filter(m => m.id !== loadedMag!.id && m.rounds > 0)
+          : [];
+        const fullestSpare = spareWithRounds.length > 0
+          ? [...spareWithRounds].sort((a, b) => b.rounds - a.rounds)[0]
+          : null;
+
+        const handleSetRounds = (nextRounds: number) => {
+          if (hasTrackedMags && onUpdateMagazines) {
+            onUpdateMagazines(adjustLoadedMagRounds(mags, nextRounds));
+          } else if (onUpdateAmmo) {
+            onUpdateAmmo(nextRounds);
+          }
+        };
+
+        const handleInitMags = () => {
+          if (!onUpdateMagazines) return;
+          const initial = ensureInitializedMagazines(weapon, effMag);
+          const spare = createMagazine(effMag, getActiveAmmoLabel(weapon), effMag, false, getDefaultMagWeight(weapon));
+          onUpdateMagazines([...initial, spare]);
+        };
+
+        const handleSwapTo = (targetId?: string) => {
+          if (!onUpdateMagazines || !hasTrackedMags) return;
+          const res = tacticalSwapToMagazine(mags, targetId);
+          if (res.ok) onUpdateMagazines(res.magazines);
+        };
+
         return (
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px',
-              marginTop: '8px', padding: '5px 8px', borderRadius: '8px',
+              display: 'flex', flexDirection: 'column', gap: '6px',
+              marginTop: '8px', padding: '6px 8px', borderRadius: '8px',
               background: ammoBg, border: `1px solid ${ammoColor}44`,
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, color: ammoColor }}>
-              <span>🔫 Ammo:</span>
-              <span>{curAmmo} / {effMag}</span>
-              {curAmmo === 0 && <span style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>EMPTY</span>}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, color: ammoColor }}>
+                <span>🔫 {hasTrackedMags ? 'Mag:' : 'Ammo:'}</span>
+                <span>{curAmmo} / {displayCap}</span>
+                {loadedMag && loadedMag.ammoType && loadedMag.ammoType !== 'Standard' && (
+                  <span style={{ fontSize: '0.68rem', color: '#fde68a', fontWeight: 600 }}>· {loadedMag.ammoType}</span>
+                )}
+                {curAmmo === 0 && <span style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>EMPTY</span>}
+              </div>
+              {(onUpdateAmmo || onUpdateMagazines) && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '1px 7px', fontSize: '0.72rem', minWidth: 24 }}
+                    disabled={curAmmo <= 0}
+                    onClick={() => handleSetRounds(Math.max(0, curAmmo - 1))}
+                    title="Spend 1 round"
+                  >−</button>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '1px 7px', fontSize: '0.72rem', minWidth: 24 }}
+                    disabled={curAmmo >= displayCap}
+                    onClick={() => handleSetRounds(Math.min(displayCap, curAmmo + 1))}
+                    title="Add 1 round"
+                  >+</button>
+                  {hasTrackedMags && onUpdateMagazines ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '1px 8px', fontSize: '0.7rem' }}
+                      disabled={!fullestSpare}
+                      onClick={() => handleSwapTo()}
+                      title={fullestSpare
+                        ? `Tactical Swap: stow current (${curAmmo}/${displayCap}) and load fullest spare (${fullestSpare.rounds}/${fullestSpare.capacity} ${fullestSpare.ammoType})`
+                        : 'No loaded spare magazines in pouch (manage in Gear → Ammo & Magazines)'}
+                    >🔄 Swap Mag</button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '1px 8px', fontSize: '0.7rem' }}
+                        disabled={curAmmo >= effMag}
+                        onClick={() => onUpdateAmmo?.(effMag)}
+                        title={`Reload to full (${effMag})`}
+                      >🔄 Reload</button>
+                      {onUpdateMagazines && (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: '1px 7px', fontSize: '0.68rem', color: 'var(--text-secondary)' }}
+                          onClick={handleInitMags}
+                          title="Enable tactical magazine/clip pouch tracking (starts with current mag + 1 spare)"
+                        >+ Mags</button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
-            {onUpdateAmmo && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ padding: '1px 7px', fontSize: '0.72rem', minWidth: 24 }}
-                  disabled={curAmmo <= 0}
-                  onClick={() => onUpdateAmmo(Math.max(0, curAmmo - 1))}
-                  title="Spend 1 round"
-                >−</button>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ padding: '1px 7px', fontSize: '0.72rem', minWidth: 24 }}
-                  disabled={curAmmo >= effMag}
-                  onClick={() => onUpdateAmmo(Math.min(effMag, curAmmo + 1))}
-                  title="Add 1 round"
-                >+</button>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ padding: '1px 8px', fontSize: '0.7rem' }}
-                  disabled={curAmmo >= effMag}
-                  onClick={() => onUpdateAmmo(effMag)}
-                  title={`Reload to full (${effMag})`}
-                >🔄 Reload</button>
+
+            {hasTrackedMags && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', alignItems: 'center' }}>
+                {mags.map((m, idx) => {
+                  const isLoaded = m.id === loadedMag?.id;
+                  const isFull = m.rounds >= m.capacity;
+                  const isEmpty = m.rounds <= 0;
+                  const pillColor = isLoaded
+                    ? '#4ade80'
+                    : isEmpty
+                      ? '#f87171'
+                      : isFull
+                        ? '#86efac'
+                        : '#fbbf24';
+                  const pillBg = isLoaded
+                    ? 'rgba(74, 222, 128, 0.2)'
+                    : isEmpty
+                      ? 'rgba(239, 68, 68, 0.12)'
+                      : isFull
+                        ? 'rgba(34, 197, 94, 0.1)'
+                        : 'rgba(245, 158, 11, 0.14)';
+                  const typeTag = m.ammoType && m.ammoType !== 'Standard' ? ` ${m.ammoType}` : '';
+                  return (
+                    <button
+                      key={m.id || idx}
+                      type="button"
+                      disabled={isLoaded || !onUpdateMagazines}
+                      onClick={() => handleSwapTo(m.id)}
+                      title={isLoaded
+                        ? `Currently loaded (${m.rounds}/${m.capacity} ${m.ammoType})`
+                        : `Click to swap in this mag (${m.rounds}/${m.capacity} ${m.ammoType}) — stows current (${curAmmo}/${displayCap})`}
+                      style={{
+                        fontSize: '0.66rem',
+                        fontWeight: isLoaded ? 700 : 600,
+                        padding: '2px 7px',
+                        borderRadius: '10px',
+                        border: `1px solid ${pillColor}${isLoaded ? 'aa' : '55'}`,
+                        background: pillBg,
+                        color: pillColor,
+                        cursor: isLoaded || !onUpdateMagazines ? 'default' : 'pointer',
+                        lineHeight: 1.3,
+                      }}
+                    >
+                      {isLoaded ? '● ' : ''}{m.rounds}/{m.capacity}{typeTag}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

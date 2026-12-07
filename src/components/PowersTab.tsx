@@ -4,6 +4,7 @@ import PowerCard from './PowerCard';
 import EditModal from './EditModal';
 import { getKnownTechniqueTrees } from '../data/advancementEngine';
 import { computePsykerEquippedGear, computeForceWeaponEffectivePR } from '../data/derivedStats';
+import { computeCustomFeaturePowerBonus } from '../data/customFeatures';
 
 interface Props {
   character: CharacterFull;
@@ -96,8 +97,14 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
     () => computePsykerEquippedGear(character.inventory || [], character.weapons || [], basePR),
     [character.inventory, character.weapons, basePR]
   );
+  const customPowerFocus = useMemo(
+    () => computeCustomFeaturePowerBonus(character.traits || []),
+    [character.traits]
+  );
   const manualFocus = character.psy_focus || 0;
-  const totalFocusBonus = equippedGearFocus.totalEquippedFocusBonus + manualFocus;
+  const combinedAutoFocus = equippedGearFocus.totalEquippedFocusBonus + customPowerFocus.focusMod;
+  const combinedFocusBreakdown = [...equippedGearFocus.breakdown, ...customPowerFocus.breakdown];
+  const totalFocusBonus = combinedAutoFocus + manualFocus;
   const equippedForceWeapon = useMemo(
     () => (character.weapons || []).find(w => w.is_equipped && computeForceWeaponEffectivePR(w, basePR).isForce),
     [character.weapons, basePR]
@@ -142,8 +149,8 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
             onClick={() => { setEditingField('psy_focus'); setEditValue(String(manualFocus)); }}
             style={{ cursor: 'pointer' }}
             title={
-              equippedGearFocus.breakdown.length > 0
-                ? `Equipped Gear: ${equippedGearFocus.breakdown.map(b => `${b.label} (+${b.value})`).join(', ')}${manualFocus !== 0 ? ` · Manual Misc: ${manualFocus >= 0 ? '+' : ''}${manualFocus}` : ''}\nClick to edit Manual Misc Focus bonus.`
+              combinedFocusBreakdown.length > 0
+                ? `Auto Bonuses: ${combinedFocusBreakdown.map(b => `${b.label} (${b.value >= 0 ? '+' : ''}${b.value})`).join(', ')}${manualFocus !== 0 ? ` · Manual Misc: ${manualFocus >= 0 ? '+' : ''}${manualFocus}` : ''}\nClick to edit Manual Misc Focus bonus.`
                 : 'Click to edit Manual Misc Focus bonus. Equip Psy Focus or Psychic Hood in Inventory to auto-apply their bonuses.'
             }
           >
@@ -151,9 +158,9 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
             <div style={{ fontSize: '1.5rem', fontWeight: 'bold', color: totalFocusBonus > 0 ? 'var(--theme-color, var(--color-primary))' : undefined }}>
               {totalFocusBonus >= 0 ? `+${totalFocusBonus}` : totalFocusBonus}
             </div>
-            {equippedGearFocus.breakdown.length > 0 && (
+            {combinedFocusBreakdown.length > 0 && (
               <div style={{ fontSize: '0.65rem', color: '#c4b5fd', marginTop: 2, lineHeight: 1.25 }}>
-                {equippedGearFocus.breakdown.map(b => `${b.label} +${b.value}`).join(' · ')}
+                {combinedFocusBreakdown.map(b => `${b.label} ${b.value >= 0 ? '+' : ''}${b.value}`).join(' · ')}
                 {manualFocus !== 0 ? ` · Misc ${manualFocus >= 0 ? '+' : ''}${manualFocus}` : ''}
               </div>
             )}
@@ -239,8 +246,8 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
                  key={p.id}
                  power={p}
                  template={tmpl}
-                 effectivePR={effectivePR}
-                 equippedFocusBonus={equippedGearFocus.totalEquippedFocusBonus}
+                 effectivePR={Math.max(basePR > 0 ? 1 : 0, effectivePR + customPowerFocus.prAdjust)}
+                 equippedFocusBonus={combinedAutoFocus}
                  character={character}
                  onDelete={() => handleDeletePower(p.id)}
                  onManifest={onManifestPower ? (tn) => onManifestPower({

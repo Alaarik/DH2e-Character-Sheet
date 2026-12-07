@@ -1,19 +1,40 @@
 import { useState, useEffect } from 'react';
-import { CharacterFull, InventoryItem, Weapon, Armor } from '../hooks/useCharacter';
-import { computeCarryCapacity, getEquippableGearAutoEffectBadge } from '../data/derivedStats';
+import { CharacterFull, InventoryItem, Weapon, Armor, WeaponMagazine } from '../hooks/useCharacter';
+import { computeCarryCapacity, computeEffectiveMagazine, getEquippableGearAutoEffectBadge } from '../data/derivedStats';
+import {
+  createMagazine,
+  ensureInitializedMagazines,
+  tacticalSwapToMagazine,
+  canConsolidateMagazines,
+  consolidatePartialMagazines,
+  resupplyAllMagazines,
+  computeMagazinesWeight,
+  getDefaultMagWeight,
+  getActiveAmmoLabel,
+  isLasWeaponFamily,
+  getMagazineSummary,
+} from '../data/magazineUtils';
 import EditModal from './EditModal';
 
 interface Props {
   character: CharacterFull;
   update: (updates: Record<string, unknown>) => Promise<void>;
   setEditingWeapon: (w: Partial<Weapon> | null) => void;
+  onUpdateMagazines?: (weaponId: number, magazines: WeaponMagazine[]) => Promise<void> | void;
 }
 
 const CATEGORIES = ['Gear', 'Tool', 'Consumable', 'Ammo', 'Weapon Mod', 'Armor Mod', 'Misc', 'Armor', 'Melee', 'Ranged'];
 
-export default function InventoryTab({ character, update, setEditingWeapon }: Props) {
+export default function InventoryTab({ character, update, setEditingWeapon, onUpdateMagazines }: Props) {
   const [editingItem, setEditingItem] = useState<Partial<InventoryItem> | null>(null);
   const [isNew, setIsNew] = useState(false);
+
+  // Inline "+ Add Mag" form state keyed by weapon.id
+  const [addingMagForWeaponId, setAddingMagForWeaponId] = useState<number | null>(null);
+  const [newMagAmmoType, setNewMagAmmoType] = useState('Standard');
+  const [newMagCapacity, setNewMagCapacity] = useState<number>(30);
+  const [newMagWeight, setNewMagWeight] = useState<string>('0.5');
+  const [newMagQty, setNewMagQty] = useState<number>(1);
 
   // Template fetching
   const [showTemplateModal, setShowTemplateModal] = useState(false);
@@ -66,8 +87,9 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
     groups[cat].push(item);
   }
 
-  // Calculate total weight and DH2e Carry Capacity (with Beast of Burden +1 SB/TB, Compact half weight, Good/Best Suspensors half weight rounded down)
-  const totalWeight = items.reduce((sum, item) => {
+  // Calculate total weight (including tracked weapon magazines) and DH2e Carry Capacity
+  // (with Beast of Burden +1 SB/TB, Compact half weight, Good/Best Suspensors half weight rounded down)
+  const itemsWeight = items.reduce((sum, item) => {
     let w = parseFloat(item.weight || '0') || 0;
     if (item._type === 'weapon' && Array.isArray(item.mods)) {
       const hasGoodOrBestSuspensors = item.mods.some((m: any) => {
@@ -86,8 +108,40 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
     const q = item.quantity || 1;
     return sum + w * q;
   }, 0);
+  const magsWeight = computeMagazinesWeight(weapons);
+  const totalMagCount = weapons.reduce((sum, w) => sum + (Array.isArray(w.magazines) ? w.magazines.length : 0), 0);
+  const totalWeight = itemsWeight + magsWeight;
   const carryCap = computeCarryCapacity(character.characteristics, character.talents);
   const isOverEncumbered = totalWeight > carryCap.maxCarryKg;
+
+  const rangedWeaponsWithMag = weapons.filter(
+    w => w.category === 'Ranged' && (computeEffectiveMagazine(w, inventory) || 0) > 0
+  );
+
+  const openAddMagForm = (w: Weapon, effMag: number) => {
+    setAddingMagForWeaponId(w.id);
+    setNewMagAmmoType(getActiveAmmoLabel(w));
+    setNewMagCapacity(effMag);
+    setNewMagWeight(String(getDefaultMagWeight(w)));
+    setNewMagQty(1);
+  };
+
+  const handleConfirmAddMag = async (w: Weapon, effMag: number) => {
+    if (!onUpdateMagazines) return;
+    const base = Array.isArray(w.magazines) && w.magazines.length > 0
+      ? w.magazines.map(m => ({ ...m }))
+      : ensureInitializedMagazines(w, effMag);
+    const cap = Math.max(1, Math.floor(Number(newMagCapacity) || effMag));
+    const wt = parseFloat(newMagWeight);
+    const weightVal = Number.isFinite(wt) && wt >= 0 ? wt : undefined;
+    const qty = Math.max(1, Math.min(10, Math.floor(Number(newMagQty) || 1)));
+    const added: WeaponMagazine[] = [];
+    for (let i = 0; i < qty; i++) {
+      added.push(createMagazine(cap, newMagAmmoType || 'Standard', cap, false, weightVal));
+    }
+    await onUpdateMagazines(w.id, [...base, ...added]);
+    setAddingMagForWeaponId(null);
+  };
 
   const handleAddCustom = () => {
     setIsNew(true);
@@ -256,6 +310,11 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
           <div style={{ fontSize: '1.25rem', fontWeight: 700, color: isOverEncumbered ? 'var(--color-red)' : 'var(--text-primary)' }}>
             {totalWeight.toFixed(1)} kg <span style={{ fontSize: '0.85rem', fontWeight: 500, color: 'var(--text-secondary)' }}>/ {carryCap.maxCarryKg} kg max</span>
           </div>
+          {magsWeight > 0 && (
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+              Includes {magsWeight.toFixed(1)} kg across {totalMagCount} carried magazine{totalMagCount !== 1 ? 's' : ''}
+            </div>
+          )}
           {carryCap.hasBeastOfBurden && (
             <div style={{ fontSize: '0.7rem', color: 'var(--theme-color)', marginTop: '2px' }}>
               Beast of Burden (+1 SB &amp; +1 TB → Carry Rating {carryCap.effectiveSum})
@@ -275,6 +334,317 @@ export default function InventoryTab({ character, update, setEditingWeapon }: Pr
           + Custom Item
         </button>
       </div>
+
+      {/* Dedicated Ammo & Magazines Pouch Section (tracks loaded + spare clips & weight) */}
+      {rangedWeaponsWithMag.length > 0 && (
+        <div style={{ marginBottom: 'var(--space-md)' }}>
+          <div className="skill-category">Ammo &amp; Magazines</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
+            {rangedWeaponsWithMag.map(w => {
+              const effMag = computeEffectiveMagazine(w, inventory) || w.magazine || 1;
+              const mags = Array.isArray(w.magazines) ? w.magazines : [];
+              const hasTracked = mags.length > 0;
+              const summary = getMagazineSummary(mags);
+              const isLasOrEnergy = isLasWeaponFamily(w);
+              const canConsolidate = hasTracked && canConsolidateMagazines(mags, isLasOrEnergy);
+              const hasAnySpent = hasTracked && mags.some(m => m.rounds < m.capacity);
+              const hasSpareWithAmmo = summary.spareMags.some(m => m.rounds > 0);
+              const curLegacyAmmo = w.current_ammo !== null && w.current_ammo !== undefined
+                ? Math.min(Math.max(0, w.current_ammo), effMag)
+                : effMag;
+
+              // Collect known ammo type suggestions for this weapon
+              const ammoSuggestions = Array.from(new Set([
+                'Standard',
+                ...(w.ammo || []).map(a => a.quality && a.quality !== 'Common' ? `${a.name} (${a.quality})` : a.name),
+                ...inventory
+                  .filter(i => (i.category || '').toLowerCase() === 'ammo')
+                  .map(i => i.quality && i.quality !== 'Common' ? `${i.name} (${i.quality})` : i.name),
+              ]));
+
+              return (
+                <div
+                  key={`mags-${w.id}`}
+                  className="glass-card"
+                  style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}
+                >
+                  {/* Weapon header row */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
+                        🔫 {w.display_name || w.name}
+                      </span>
+                      {Boolean(w.is_equipped) && (
+                        <span style={{ fontSize: '0.7rem', color: 'var(--theme-color)', fontWeight: 600 }}>[Equipped]</span>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '0.76rem', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                      {hasTracked ? (
+                        <>
+                          <span>
+                            <strong style={{ color: summary.totalRounds > 0 ? 'var(--text-primary)' : '#f87171' }}>
+                              {summary.totalRounds}
+                            </strong> / {summary.totalCapacity} rds ({mags.length} mag{mags.length !== 1 ? 's' : ''})
+                          </span>
+                          {summary.totalWeight > 0 && (
+                            <span style={{ color: 'var(--text-muted)' }}>{summary.totalWeight.toFixed(1)} kg</span>
+                          )}
+                        </>
+                      ) : (
+                        <span>{curLegacyAmmo} / {effMag} rds (single mag)</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Magazine pills or quick-start button */}
+                  {!hasTracked ? (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
+                        Enable magazine tracking to track partial mags, spare clips &amp; mag weight.
+                      </span>
+                      {onUpdateMagazines && (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: '3px 10px', fontSize: '0.72rem' }}
+                          onClick={() => {
+                            const initial = ensureInitializedMagazines(w, effMag);
+                            const spare = createMagazine(effMag, getActiveAmmoLabel(w), effMag, false, getDefaultMagWeight(w));
+                            onUpdateMagazines(w.id, [...initial, spare]);
+                          }}
+                        >
+                          + Start Tracking Mags
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      {/* Mag pills */}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                        {mags.map((m, idx) => {
+                          const isLoaded = m.id === summary.loadedMag?.id;
+                          const isFull = m.rounds >= m.capacity;
+                          const isEmpty = m.rounds <= 0;
+                          const color = isLoaded
+                            ? '#4ade80'
+                            : isEmpty
+                              ? '#f87171'
+                              : isFull
+                                ? '#86efac'
+                                : '#fbbf24';
+                          const bg = isLoaded
+                            ? 'rgba(74, 222, 128, 0.18)'
+                            : isEmpty
+                              ? 'rgba(239, 68, 68, 0.12)'
+                              : isFull
+                                ? 'rgba(34, 197, 94, 0.1)'
+                                : 'rgba(245, 158, 11, 0.14)';
+                          return (
+                            <div
+                              key={m.id || idx}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px',
+                                padding: '3px 8px',
+                                borderRadius: '12px',
+                                background: bg,
+                                border: `1px solid ${color}${isLoaded ? 'aa' : '55'}`,
+                                fontSize: '0.72rem',
+                                color,
+                                fontWeight: isLoaded ? 700 : 600,
+                              }}
+                            >
+                              <button
+                                type="button"
+                                disabled={isLoaded || !onUpdateMagazines}
+                                onClick={() => {
+                                  if (!onUpdateMagazines) return;
+                                  const res = tacticalSwapToMagazine(mags, m.id);
+                                  if (res.ok) onUpdateMagazines(w.id, res.magazines);
+                                }}
+                                title={isLoaded
+                                  ? `Loaded in weapon (${m.rounds}/${m.capacity} ${m.ammoType})`
+                                  : `Swap into weapon — stows current mag (${summary.loadedMag?.rounds}/${summary.loadedMag?.capacity})`}
+                                style={{
+                                  background: 'none',
+                                  border: 'none',
+                                  padding: 0,
+                                  color: 'inherit',
+                                  font: 'inherit',
+                                  cursor: isLoaded || !onUpdateMagazines ? 'default' : 'pointer',
+                                }}
+                              >
+                                {isLoaded ? '● ' : ''}{m.rounds}/{m.capacity}
+                                {m.ammoType && m.ammoType !== 'Standard' ? ` · ${m.ammoType}` : ''}
+                                {m.weight !== undefined && m.weight > 0 ? ` (${m.weight}kg)` : ''}
+                              </button>
+                              {onUpdateMagazines && (!isLoaded || mags.length === 1) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = mags.filter(x => x.id !== m.id);
+                                    onUpdateMagazines(w.id, next);
+                                  }}
+                                  title={mags.length === 1 ? 'Disable magazine tracking for this weapon' : 'Remove this spare magazine'}
+                                  style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    padding: '0 2px',
+                                    color: 'var(--text-muted)',
+                                    cursor: 'pointer',
+                                    fontSize: '0.78rem',
+                                    lineHeight: 1,
+                                  }}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Trust-based Action Bar */}
+                      {onUpdateMagazines && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ padding: '2px 9px', fontSize: '0.7rem' }}
+                            onClick={() => addingMagForWeaponId === w.id ? setAddingMagForWeaponId(null) : openAddMagForm(w, effMag)}
+                          >
+                            + Add Mag
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ padding: '2px 9px', fontSize: '0.7rem' }}
+                            disabled={!hasSpareWithAmmo}
+                            onClick={() => {
+                              const res = tacticalSwapToMagazine(mags);
+                              if (res.ok) onUpdateMagazines(w.id, res.magazines);
+                            }}
+                            title="Tactical swap: stow loaded mag (keeping partial rounds) and load fullest spare mag"
+                          >
+                            🔄 Swap Fullest
+                          </button>
+                          {canConsolidate && (
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '2px 9px', fontSize: '0.7rem' }}
+                              onClick={() => onUpdateMagazines(w.id, consolidatePartialMagazines(mags, isLasOrEnergy))}
+                              title="Combine loose rounds from partial magazines of the same ammo type"
+                            >
+                              ♻️ Consolidate
+                            </button>
+                          )}
+                          {hasAnySpent && (
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '2px 9px', fontSize: '0.7rem' }}
+                              onClick={() => onUpdateMagazines(w.id, resupplyAllMagazines(mags))}
+                              title="Refill all magazines for this weapon to full capacity"
+                            >
+                              ⚡ Resupply All
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Inline Add Mag Mini-Form */}
+                      {addingMagForWeaponId === w.id && (
+                        <div
+                          style={{
+                            padding: '8px',
+                            borderRadius: '8px',
+                            background: 'rgba(0,0,0,0.28)',
+                            border: '1px solid var(--border-color)',
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))',
+                            gap: '8px',
+                            alignItems: 'end',
+                          }}
+                        >
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '0.7rem', color: 'var(--text-secondary)', gridColumn: 'span 2' }}>
+                            Ammo Type
+                            <input
+                              className="input"
+                              list={`ammo-list-${w.id}`}
+                              value={newMagAmmoType}
+                              onChange={e => setNewMagAmmoType(e.target.value)}
+                              placeholder="Standard"
+                              style={{ padding: '4px 8px', fontSize: '0.76rem' }}
+                            />
+                            <datalist id={`ammo-list-${w.id}`}>
+                              {ammoSuggestions.map(s => <option key={s} value={s} />)}
+                            </datalist>
+                          </label>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                            Capacity
+                            <input
+                              className="input"
+                              type="number"
+                              min={1}
+                              value={newMagCapacity}
+                              onChange={e => setNewMagCapacity(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                              style={{ padding: '4px 8px', fontSize: '0.76rem' }}
+                            />
+                          </label>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                            Weight (kg)
+                            <input
+                              className="input"
+                              type="number"
+                              step="0.05"
+                              min={0}
+                              value={newMagWeight}
+                              onChange={e => setNewMagWeight(e.target.value)}
+                              style={{ padding: '4px 8px', fontSize: '0.76rem' }}
+                            />
+                          </label>
+                          <label style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                            Qty
+                            <input
+                              className="input"
+                              type="number"
+                              min={1}
+                              max={10}
+                              value={newMagQty}
+                              onChange={e => setNewMagQty(Math.max(1, Math.min(10, parseInt(e.target.value, 10) || 1)))}
+                              style={{ padding: '4px 8px', fontSize: '0.76rem' }}
+                            />
+                          </label>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <button
+                              type="button"
+                              className="btn btn--primary"
+                              style={{ padding: '4px 10px', fontSize: '0.72rem', flex: 1 }}
+                              onClick={() => handleConfirmAddMag(w, effMag)}
+                            >
+                              Add
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '4px 8px', fontSize: '0.72rem' }}
+                              onClick={() => setAddingMagForWeaponId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Items by Category */}
       {sortedCategories.length === 0 ? (

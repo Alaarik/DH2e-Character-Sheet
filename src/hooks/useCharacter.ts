@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import type { CustomFeatureEffect } from '../data/customFeatures';
 
 export interface ChargenResourceLog {
   method: 'rolled' | 'manual' | 'default';
@@ -101,6 +102,15 @@ export interface LoadedAmmo {
   active: boolean;
 }
 
+export interface WeaponMagazine {
+  id: string;
+  rounds: number;
+  capacity: number;
+  ammoType: string;
+  loaded: boolean;
+  weight?: number;
+}
+
 export interface Weapon {
   id: number;
   name: string;
@@ -117,6 +127,7 @@ export interface Weapon {
   pen: number | null;
   magazine: number | null;
   current_ammo?: number | null;
+  magazines?: WeaponMagazine[];
   qualities: string | null; // JSON string
   weight: string | null;
   mods: AttachedMod[];
@@ -244,7 +255,7 @@ export interface CharacterFull {
   xp_purchases: XpPurchase[];
   total_xp: number;
   aptitudes: string[];
-  traits: { name: string; description: string }[];
+  traits: { name: string; description: string; type?: string; source?: string; effects?: CustomFeatureEffect[] }[];
   cybernetics: Cybernetic[];
   elite_advances: string[];
   chargen_log?: ChargenLog | null;

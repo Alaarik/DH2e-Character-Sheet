@@ -63,6 +63,7 @@ function loadFullCharacter(charId: number, character: Record<string, unknown>) {
     ...w,
     mods: safeJsonParse(w.mods, []),
     ammo: safeJsonParse(w.ammo, []),
+    magazines: safeJsonParse(w.magazines, []),
     qualities: safeJsonParse(w.qualities, w.qualities ? [w.qualities] : []),
   }));
 
@@ -197,10 +198,11 @@ router.patch('/users/:discordId/characters/:name/ammo', (req: Request, res: Resp
   const { discordId, name } = req.params;
   // Only the loaded round count is writable by the bot. The weapon's magazine stat is owned by
   // the web sheet; ammo-type effects (Hot-Shot, etc.) are applied by the bot at roll time.
-  const { weaponName, alias, currentAmmo } = req.body as {
+  const { weaponName, alias, currentAmmo, magazines } = req.body as {
     weaponName?: string;
     alias?: string;
     currentAmmo?: number;
+    magazines?: unknown[];
   };
 
   if (!weaponName || typeof currentAmmo !== 'number' || Number.isNaN(currentAmmo)) {
@@ -208,10 +210,16 @@ router.patch('/users/:discordId/characters/:name/ammo', (req: Request, res: Resp
     return;
   }
 
-  const character = db.prepare(`
+  let character = db.prepare(`
     SELECT id FROM characters
     WHERE discord_user_id = ? AND LOWER(name) = LOWER(?)
   `).get(discordId, name) as { id: number } | undefined;
+  if (!character) {
+    const callerRole = resolveUserRole(String(discordId));
+    if (callerRole === 'gm' || callerRole === 'admin') {
+      character = db.prepare(`SELECT id FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1`).get(name) as { id: number } | undefined;
+    }
+  }
 
   if (!character) {
     res.status(404).json({ error: 'Character not found' });
@@ -237,7 +245,11 @@ router.patch('/users/:discordId/characters/:name/ammo', (req: Request, res: Resp
   }
 
   const value = Math.max(0, Math.floor(currentAmmo));
-  db.prepare(`UPDATE weapons SET current_ammo = ? WHERE id = ?`).run(value, weapon.id);
+  if (Array.isArray(magazines)) {
+    db.prepare(`UPDATE weapons SET current_ammo = ?, magazines = ? WHERE id = ?`).run(value, JSON.stringify(magazines), weapon.id);
+  } else {
+    db.prepare(`UPDATE weapons SET current_ammo = ? WHERE id = ?`).run(value, weapon.id);
+  }
   db.prepare(`UPDATE characters SET updated_at = datetime('now') WHERE id = ?`).run(character.id);
   res.json({ ok: true, weaponId: weapon.id, current_ammo: value });
 });

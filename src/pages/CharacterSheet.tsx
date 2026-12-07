@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { AuthUser } from '../hooks/useAuth';
-import { useCharacter, Characteristic, Weapon } from '../hooks/useCharacter';
+import { useCharacter, Characteristic, Weapon, WeaponMagazine } from '../hooks/useCharacter';
 import TabBar from '../components/TabBar';
 import StatGrid from '../components/StatGrid';
 import SkillList from '../components/SkillList';
@@ -264,6 +264,29 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
     }
   };
 
+  const handleUpdateWeaponMagazines = async (weaponId: number, magazines: WeaponMagazine[]) => {
+    if (!character) return;
+    const loaded = magazines.find(m => m.loaded) || magazines[0];
+    const existingWeapon = character.weapons.find(w => w.id === weaponId);
+    const existingLoaded = existingWeapon?.magazines?.find(m => m.loaded) || existingWeapon?.magazines?.[0];
+    // If clearing magazine tracking (magazines = []), preserve the current round count instead of resetting to 0
+    const currentAmmo = loaded
+      ? loaded.rounds
+      : (existingLoaded?.rounds ?? existingWeapon?.current_ammo ?? existingWeapon?.magazine ?? 0);
+    try {
+      const res = await fetch(`/api/characters/${character.id}/weapons/${weaponId}/ammo`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current_ammo: currentAmmo, magazines }),
+      });
+      if (!res.ok) throw new Error('Failed');
+      await reload();
+    } catch {
+      toast.error('Failed to update magazines');
+    }
+  };
+
   if (!character || character.id !== characterId) {
     return (
       <div className="page">
@@ -511,7 +534,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
               </div>
 
               {(() => {
-                const fat = computeFatigueSummary(character.characteristics, character.talents, character.fatigue || 0);
+                const fat = computeFatigueSummary(character.characteristics, character.talents, character.fatigue || 0, character.traits);
                 return (
                   <div className="resource-item" onClick={() => { setEditField('fatigue'); setEditValue(String(character.fatigue || 0)); }}>
                     <span className="resource-item__icon">▼</span>
@@ -536,8 +559,8 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
               })()}
 
               {(() => {
-                const init = computeInitiativeSummary(character.characteristics, character.talents, false);
-                const initWithFormation = computeInitiativeSummary(character.characteristics, character.talents, true);
+                const init = computeInitiativeSummary(character.characteristics, character.talents, false, character.traits);
+                const initWithFormation = computeInitiativeSummary(character.characteristics, character.talents, true, character.traits);
                 return (
                   <div
                     className="resource-item"
@@ -719,6 +742,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                       psyRating={character.psy_rating || 0}
                       onClick={() => setEditingWeapon(w)}
                       onUpdateAmmo={(newAmmo) => handleUpdateWeaponAmmo(w.id, newAmmo)}
+                      onUpdateMagazines={(mags) => handleUpdateWeaponMagazines(w.id, mags)}
                       onRollAttack={() => {
                         const isMelee = w.category === 'Melee';
                         const attackStat = character.characteristics.find(c => c.abbrev === (isMelee ? 'WS' : 'BS'));
@@ -808,7 +832,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
         )}
 
         {activeTab === 'features' && (
-          <FeaturesTab character={character} update={update} />
+          <FeaturesTab character={character} update={update} currentUser={currentUser} />
         )}
 
         {activeTab === 'inventory' && (() => {
@@ -841,7 +865,12 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                   📜 Requisition Item
                 </button>
               </div>
-              <InventoryTab character={character} update={update} setEditingWeapon={setEditingWeapon} />
+              <InventoryTab
+                character={character}
+                update={update}
+                setEditingWeapon={setEditingWeapon}
+                onUpdateMagazines={handleUpdateWeaponMagazines}
+              />
             </>
           );
         })()}

@@ -1,4 +1,9 @@
 import { Characteristic, Talent, Armor, InventoryItem, Weapon } from '../hooks/useCharacter';
+import {
+  CharacterTraitEntry,
+  computeCustomFeatureFatigueBonus,
+  computeCustomFeatureInitBonus,
+} from './customFeatures';
 
 // DH2e Core Rulebook Table 7-8: Carrying Weight by (SB + TB)
 const CARRY_TABLE: number[] = [
@@ -28,7 +33,8 @@ function getCharBonus(characteristics: Characteristic[], abbrev: string): number
 export function computeFatigueSummary(
   characteristics: Characteristic[],
   talents: Talent[] = [],
-  currentFatigue: number = 0
+  currentFatigue: number = 0,
+  traits: CharacterTraitEntry[] = []
 ): {
   ignoredLevels: number;
   threshold: number;
@@ -41,13 +47,15 @@ export function computeFatigueSummary(
   const list = getTalentStrings(talents);
   const hasBeast = hasTalent(list, 'beast of burden');
   const hasTireless = hasTalent(list, 'tireless');
+  const customFat = computeCustomFeatureFatigueBonus(traits);
 
   // 2.5E Tireless: ignores ceil(max(TB, WPB) / 2) levels & adds +1 to both TB and WPB (+2) for Fatigue Threshold
   const tirelessIgnored = hasTireless ? Math.ceil(Math.max(tb, wpb) / 2) : 0;
   const beastIgnored = hasBeast ? 1 : 0;
-  const ignoredLevels = Math.max(tirelessIgnored, beastIgnored);
-  const threshold = tb + wpb + (hasTireless ? 2 : 0);
-  const sourceLabel = hasTireless ? 'Tireless' : (hasBeast ? 'Beast of Burden' : '');
+  const ignoredLevels = Math.max(tirelessIgnored, beastIgnored) + customFat.extraIgnored;
+  const threshold = tb + wpb + (hasTireless ? 2 : 0) + customFat.extraThreshold;
+  const baseSource = hasTireless ? 'Tireless' : (hasBeast ? 'Beast of Burden' : '');
+  const sourceLabel = [baseSource, ...customFat.sources].filter(Boolean).join(' + ');
 
   return {
     ignoredLevels,
@@ -80,7 +88,8 @@ export function computeCarryCapacity(characteristics: Characteristic[], talents:
 export function computeInitiativeSummary(
   characteristics: Characteristic[],
   talents: Talent[] = [],
-  useCombatFormation: boolean = false
+  useCombatFormation: boolean = false,
+  traits: CharacterTraitEntry[] = []
 ): {
   formula: string;
   charAbbrev: 'AG' | 'INT' | 'PER';
@@ -131,16 +140,24 @@ export function computeInitiativeSummary(
     flatMod += 1;
     notes.push(hasCombatFormation ? 'Combat Formation +1' : 'Combat Formation +1 (ally)');
   }
+  const customInit = computeCustomFeatureInitBonus(traits);
+  if (customInit.flatBonus !== 0) {
+    flatMod += customInit.flatBonus;
+  }
+  if (customInit.notes.length > 0) {
+    notes.push(...customInit.notes);
+  }
 
   const totalBonus = best.bonus + flatMod;
-  const dieStr = best.rollTwo ? '2d10kh1' : '1d10';
+  const rollTwo = best.rollTwo || customInit.rollTwoKeepHighest;
+  const dieStr = rollTwo ? '2d10kh1' : '1d10';
   const formula = `${dieStr} + ${totalBonus}`;
 
   return {
     formula,
     charAbbrev: best.char,
     totalBonus,
-    rollTwoKeepHighest: best.rollTwo,
+    rollTwoKeepHighest: rollTwo,
     notes,
     hasCombatFormation,
   };
