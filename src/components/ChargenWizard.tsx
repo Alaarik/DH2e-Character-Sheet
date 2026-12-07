@@ -620,7 +620,11 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     }
 
     // Apply Elite Advance effects + Inquisitorial Task Force G-1289 Special Rules
-    const charTraits: { name: string; description: string }[] = [...REGIMENT_SPECIAL_RULES];
+    const charTraits: { name: string; description: string; type?: string; source?: string }[] = REGIMENT_SPECIAL_RULES.map(r => ({
+      ...r,
+      type: 'ability',
+      source: 'Inquisitorial Task Force G-1289',
+    }));
     let finalPsyRating: number | null = null;
     let finalInfluence = finalStats.INF || 0;
 

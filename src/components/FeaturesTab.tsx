@@ -228,6 +228,22 @@ export default function FeaturesTab({ character, update }: Props) {
     origIndex,
   }));
   const features = allTraitEntries.filter(e => e.item.type === 'ability' || e.item.type === 'feature');
+  const MANDATORY_G1289_FEATURES = new Set([
+    'prepared contingency',
+    'independent execution',
+    'hive acclimation',
+    'war without fronts',
+    'expendable attachment',
+    'presumption of fault',
+    'outstanding debt',
+  ]);
+  const isEditingMandatoryFeature = Boolean(
+    editingEntry &&
+    editingEntry.origIndex !== null &&
+    MANDATORY_G1289_FEATURES.has(
+      String((character.traits || [])[editingEntry.origIndex]?.name || editingEntry.name || '').trim().toLowerCase()
+    )
+  );
   const divinations = allTraitEntries.filter(e => e.item.type === 'divination');
   const traits = allTraitEntries.filter(e => e.item.type !== 'ability' && e.item.type !== 'feature' && e.item.type !== 'divination');
   const talents = (character.talents || []).filter(t => !t.source?.startsWith('cyber:'));
@@ -692,24 +708,30 @@ export default function FeaturesTab({ character, update }: Props) {
 
           <div className="modal-sheet__actions" style={{ marginTop: 'var(--space-md)', flexWrap: 'wrap', gap: 6 }}>
             {editingEntry.origIndex !== null && (
-              <>
-                <button
-                  type="button"
-                  className="btn btn--danger"
-                  onClick={handleDeleteEntry}
-                  disabled={savingEntry}
-                  style={{ fontSize: '0.78rem', padding: '6px 10px' }}
-                >Delete</button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => handleSaveEntry(editingEntry.kind === 'feature' ? 'trait' : 'feature')}
-                  disabled={savingEntry || !editingEntry.name.trim()}
-                  style={{ fontSize: '0.75rem', padding: '6px 10px' }}
-                >
-                  {editingEntry.kind === 'feature' ? '→ Move to Traits' : '→ Move to Features'}
-                </button>
-              </>
+              isEditingMandatoryFeature ? (
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', alignSelf: 'center' }}>
+                  🔒 Mandatory G-1289 Feature
+                </span>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn--danger"
+                    onClick={handleDeleteEntry}
+                    disabled={savingEntry}
+                    style={{ fontSize: '0.78rem', padding: '6px 10px' }}
+                  >Delete</button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => handleSaveEntry(editingEntry.kind === 'feature' ? 'trait' : 'feature')}
+                    disabled={savingEntry || !editingEntry.name.trim()}
+                    style={{ fontSize: '0.75rem', padding: '6px 10px' }}
+                  >
+                    {editingEntry.kind === 'feature' ? '→ Move to Traits' : '→ Move to Features'}
+                  </button>
+                </>
+              )
             )}
             <div style={{ flex: 1 }} />
             <button type="button" className="btn" onClick={() => setEditingEntry(null)} disabled={savingEntry}>Cancel</button>

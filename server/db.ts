@@ -354,23 +354,25 @@ try {
   db.exec(`ALTER TABLE inventory_items ADD COLUMN req_mod INTEGER`);
 } catch {}
 
-// Idempotent migration: normalize Tested on Terra, reclassify non-trait Features, and stack Not Quite Human (X)
+// Idempotent migration: normalize Tested on Terra, reclassify non-trait Features, stack Not Quite Human (X),
+// and ensure all 7 mandatory G-1289 character generation Features exist on every Character Sheet
 try {
-  const rows = db.prepare(`SELECT id, traits FROM characters WHERE traits IS NOT NULL AND traits != ''`).all() as { id: number; traits: string }[];
+  const rows = db.prepare(`SELECT id, traits FROM characters`).all() as { id: number; traits: string | null }[];
   const updateTraits = db.prepare(`UPDATE characters SET traits = ? WHERE id = ?`);
 
   for (const row of rows) {
-    let parsed: any[];
-    try {
-      const p = JSON.parse(row.traits);
-      if (!Array.isArray(p)) continue;
-      parsed = p;
-    } catch {
-      continue;
+    let parsed: any[] = [];
+    if (row.traits && row.traits.trim()) {
+      try {
+        const p = JSON.parse(row.traits);
+        if (Array.isArray(p)) parsed = p;
+      } catch {
+        continue;
+      }
     }
 
     const { traits: normalized, changed } = normalizeCharacterTraits(parsed);
-    if (changed) {
+    if (changed || !row.traits || !row.traits.trim()) {
       updateTraits.run(JSON.stringify(normalized), row.id);
     }
   }

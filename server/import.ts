@@ -4,6 +4,7 @@
  * to work with the web app's SQLite database.
  */
 import db from './db.js';
+import { normalizeCharacterTraits } from './traitUtils.js';
 
 interface ImportedCharacter {
   id: number;
@@ -216,14 +217,23 @@ export async function importFromGoogleSheet(sheetUrl: string, discordUserId: str
     if (existing) {
       // Update existing
       charId = existing.id;
+      const existingTraitsRow = db.prepare(`SELECT traits FROM characters WHERE id = ?`).get(charId) as { traits?: string | null } | undefined;
+      let existingTraits: any[] = [];
+      if (existingTraitsRow?.traits) {
+        try {
+          const p = JSON.parse(existingTraitsRow.traits);
+          if (Array.isArray(p)) existingTraits = p;
+        } catch {}
+      }
+      const normalizedTraits = JSON.stringify(normalizeCharacterTraits(existingTraits).traits);
       db.prepare(`
         UPDATE characters SET
           portrait_url = ?, psy_rating = ?, psyker_type = ?, psy_focus = ?,
           wounds = ?, wounds_max = COALESCE(wounds_max, ?), fate_points_current = ?, fate_points_max = ?,
-          fatigue = ?, corruption = ?, insanity_points = ?, updated_at = datetime('now')
+          fatigue = ?, corruption = ?, insanity_points = ?, traits = ?, updated_at = datetime('now')
         WHERE id = ?
       `).run(portraitUrl, psyRating, psykerType, psyFocus, wounds, wounds,
-        fatePointsCurrent, fatePointsMax, fatigue, corruption, insanityPoints, charId);
+        fatePointsCurrent, fatePointsMax, fatigue, corruption, insanityPoints, normalizedTraits, charId);
 
       // Clear old sub-data
       db.prepare(`DELETE FROM characteristics WHERE character_id = ?`).run(charId);
@@ -231,13 +241,14 @@ export async function importFromGoogleSheet(sheetUrl: string, discordUserId: str
       db.prepare(`DELETE FROM weapons WHERE character_id = ?`).run(charId);
       db.prepare(`DELETE FROM powers WHERE character_id = ?`).run(charId);
     } else {
-      // Insert new
+      // Insert new (seeded with mandatory G-1289 character generation Features)
+      const defaultTraits = JSON.stringify(normalizeCharacterTraits([]).traits);
       const result = db.prepare(`
         INSERT INTO characters (discord_user_id, name, portrait_url, psy_rating, psyker_type, psy_focus,
-          wounds, wounds_max, fate_points_current, fate_points_max, fatigue, corruption, insanity_points)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          wounds, wounds_max, fate_points_current, fate_points_max, fatigue, corruption, insanity_points, traits)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(discordUserId, charName, portraitUrl, psyRating, psykerType, psyFocus,
-        wounds, wounds, fatePointsCurrent, fatePointsMax, fatigue, corruption, insanityPoints);
+        wounds, wounds, fatePointsCurrent, fatePointsMax, fatigue, corruption, insanityPoints, defaultTraits);
       charId = result.lastInsertRowid as number;
     }
 
