@@ -169,7 +169,8 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
         }
         if (chRes.ok) {
           const chData = await chRes.json();
-          const chList: DiscordChannelOption[] = Array.isArray(chData.channels) ? chData.channels : [];
+          const chList: DiscordChannelOption[] = (Array.isArray(chData.channels) ? chData.channels : [])
+            .filter((c: DiscordChannelOption) => !c.isThread);
           setChannels(chList);
           const reqChannel = chList.find(c => c.name.trim().toLowerCase() === 'requisitions-tests');
           const defId = reqChannel?.id || chData.defaultChannelId || '';

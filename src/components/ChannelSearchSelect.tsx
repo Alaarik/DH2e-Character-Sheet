@@ -5,6 +5,8 @@ export interface DiscordChannelOption {
   name: string;
   guildId: string;
   guildName: string;
+  isThread?: boolean;
+  parentChannelName?: string;
 }
 
 interface Props {
@@ -45,8 +47,11 @@ export default function ChannelSearchSelect({
     [channels]
   );
 
+  const formatChannelName = (ch: DiscordChannelOption) =>
+    ch.isThread ? ch.name : `#${ch.name}`;
+
   const formatBase = (ch: DiscordChannelOption) =>
-    multipleGuilds || ch.guildName ? `#${ch.name} (${ch.guildName})` : `#${ch.name}`;
+    multipleGuilds || ch.guildName ? `${formatChannelName(ch)} (${ch.guildName})` : formatChannelName(ch);
 
   const defaultObj = useMemo(
     () => (defaultChannelId ? channels.find(c => c.id === defaultChannelId) || null : null),
@@ -248,7 +253,7 @@ export default function ChannelSearchSelect({
             >
               <strong>
                 {(!value || value === defaultChannelId) ? '✓ ' : ''}
-                {defaultObj ? `#${defaultObj.name}` : `Default (${defaultChannelId})`}
+                {defaultObj ? formatChannelName(defaultObj) : `Default (${defaultChannelId})`}
               </strong>
               <span style={{ fontSize: '0.7rem', color: '#4ade80', whiteSpace: 'nowrap' }}>
                 {defaultObj?.guildName ? `${defaultObj.guildName} · ` : ''}{defaultLabelSuffix}
@@ -283,7 +288,7 @@ export default function ChannelSearchSelect({
                 }}
               >
                 <span>
-                  <strong>{isSelected ? '✓ ' : ''}#{ch.name}</strong>
+                  <strong>{isSelected ? '✓ ' : ''}{formatChannelName(ch)}</strong>
                   {overrideSuffix && (
                     <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: 5 }}>
                       {overrideSuffix}

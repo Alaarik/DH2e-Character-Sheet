@@ -24,11 +24,13 @@ function getDefaultRollChannelId(): string | null {
   return row?.value || process.env.DEFAULT_ROLL_CHANNEL_ID || null;
 }
 
-// GET /api/rolls/channels — List Discord channels the bot can post to + server default channel
-router.get('/channels', async (_req: Request, res: Response) => {
+// GET /api/rolls/channels — List Discord channels (+ visible active combat threads) the bot can post to + server default channel
+router.get('/channels', async (req: Request, res: Response) => {
   const defaultChannelId = getDefaultRollChannelId();
   try {
-    const botRes = await fetch(`${getBotInternalUrl()}/internal/channels`, {
+    const userId = encodeURIComponent(req.user!.discord_id);
+    const canViewAll = isGmOrAdmin(req.user!.role) ? '1' : '0';
+    const botRes = await fetch(`${getBotInternalUrl()}/internal/channels?userId=${userId}&canViewAll=${canViewAll}`, {
       headers: getBotHeaders(),
     });
     if (!botRes.ok) {

@@ -39,6 +39,9 @@ interface TurnSlot {
 interface EncounterData {
   channelId: string;
   channelName: string;
+  isThread?: boolean;
+  parentChannelId?: string;
+  parentChannelName?: string;
   guildName: string;
   title: string;
   round: number;
@@ -168,6 +171,7 @@ export default function CombatConsole({ toast }: Props) {
   const [startTitle, setStartTitle] = useState<string>('');
   const [startPresetId, setStartPresetId] = useState<string>('');
   const [startRerollInit, setStartRerollInit] = useState<boolean>(false);
+  const [startUseThread, setStartUseThread] = useState<boolean>(true);
   const [confirmEndChannelId, setConfirmEndChannelId] = useState<string | null>(null);
   const [savePresetName, setSavePresetName] = useState<string>('');
   const [showSavePresetInput, setShowSavePresetInput] = useState(false);
@@ -325,13 +329,17 @@ export default function CombatConsole({ toast }: Props) {
       title: startTitle.trim() || undefined,
       presetId: startPresetId || undefined,
       rerollInit: startRerollInit,
+      useThread: startUseThread,
     });
     if (data?.encounter) {
       updateEncounterInState(data.encounter);
       setShowStartPanel(false);
       setStartTitle('');
       setStartPresetId('');
-      toast.success(`Started "${data.encounter.title}" in #${data.encounter.channelName}`);
+      const where = data.encounter.isThread
+        ? `thread "${data.encounter.channelName}"${data.encounter.parentChannelName ? ` (in #${data.encounter.parentChannelName})` : ''}`
+        : `#${data.encounter.channelName}`;
+      toast.success(`Started "${data.encounter.title}" in ${where}`);
     }
   };
 
@@ -672,7 +680,7 @@ export default function CombatConsole({ toast }: Props) {
                     setConfirmEndChannelId(null);
                   }}
                 >
-                  #{enc.channelName} — {enc.title} (R{enc.round})
+                  {enc.isThread ? `🧵 ${enc.title}` : `#${enc.channelName} — ${enc.title}`} (R{enc.round})
                 </button>
               ))}
               <button
@@ -692,7 +700,7 @@ export default function CombatConsole({ toast }: Props) {
                 <div className="combat-field">
                   <label>Discord Channel</label>
                   <ChannelSearchSelect
-                    channels={channels}
+                    channels={channels.filter(c => !(c as any).isThread)}
                     value={startChannelId}
                     onChange={setStartChannelId}
                     allowEmptyOption
@@ -720,6 +728,10 @@ export default function CombatConsole({ toast }: Props) {
                 </div>
               </div>
               <div className="combat-form-actions">
+                <label className="combat-checkbox" title="Posts a launch card in the channel and runs the encounter inside a dedicated thread that auto-archives on Combat End">
+                  <input type="checkbox" checked={startUseThread} onChange={e => setStartUseThread(e.target.checked)} />
+                  🧵 Create dedicated Combat Thread
+                </label>
                 {startPresetId && (
                   <label className="combat-checkbox">
                     <input type="checkbox" checked={startRerollInit} onChange={e => setStartRerollInit(e.target.checked)} />
@@ -739,7 +751,11 @@ export default function CombatConsole({ toast }: Props) {
               <div className="combat-card combat-turn-bar">
                 <div className="combat-turn-bar__title">
                   <strong>{activeEnc.title}</strong>
-                  <span className="combat-pill">#{activeEnc.channelName}</span>
+                  <span className="combat-pill">
+                    {activeEnc.isThread
+                      ? `🧵 ${activeEnc.channelName}${activeEnc.parentChannelName ? ` (in #${activeEnc.parentChannelName})` : ''}`
+                      : `#${activeEnc.channelName}`}
+                  </span>
                   <span className="combat-pill combat-pill--accent">
                     {activeEnc.combatStarted ? `Round ${activeEnc.round}` : 'Rolling Initiative'}
                   </span>
