@@ -11,6 +11,7 @@ import {
   CANONICAL_STATUS_CONDITIONS,
   CANONICAL_SELF_CONDITIONS,
   formatCustomFeatureEffect,
+  parseCustomFeatureJson,
   sanitizeCustomFeatureEffects,
 } from '../data/customFeatures';
 
@@ -285,11 +286,15 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
   };
 
   const handleSaveEntry = async (overrideKind?: 'feature' | 'trait') => {
-    if (!editingEntry || !editingEntry.name.trim()) return;
+    if (!editingEntry) return;
+    const jsonMetaName = isGmOrAdmin && effectsJsonMode
+      ? parseCustomFeatureJson(effectsJsonDraft).featureMeta?.name
+      : undefined;
+    if (!editingEntry.name.trim() && !jsonMetaName) return;
     setSavingEntry(true);
     try {
       const targetKind = overrideKind || editingEntry.kind;
-      let finalName = editingEntry.name.trim();
+      let finalName = editingEntry.name.trim() || jsonMetaName || '';
       let finalDesc = editingEntry.description.trim();
 
       // Normalize Not Quite Human to always carry a stack number, and auto-stack with existing if adding new
@@ -331,19 +336,22 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
       }
 
       let finalEffects = editingEntry.effects || [];
+      let resolvedName = finalName;
+      let resolvedDesc = finalDesc;
+      let resolvedSource = editingEntry.source.trim();
+
       if (isGmOrAdmin && effectsJsonMode) {
-        try {
-          const parsed = effectsJsonDraft.trim() ? JSON.parse(effectsJsonDraft) : [];
-          if (!Array.isArray(parsed)) {
-            setEffectsJsonError('JSON must be an array of effect objects (e.g. [ { "type": "skill_bonus", ... } ]).');
-            setSavingEntry(false);
-            return;
-          }
-          finalEffects = sanitizeCustomFeatureEffects(parsed);
-        } catch (err: any) {
-          setEffectsJsonError(`Invalid JSON: ${err?.message || 'Parse error'}`);
+        const parsedRes = parseCustomFeatureJson(effectsJsonDraft);
+        if (parsedRes.error) {
+          setEffectsJsonError(parsedRes.error);
           setSavingEntry(false);
           return;
+        }
+        finalEffects = parsedRes.effects;
+        if (!resolvedName && parsedRes.featureMeta?.name) resolvedName = parsedRes.featureMeta.name;
+        if (!resolvedDesc && parsedRes.featureMeta?.description) resolvedDesc = parsedRes.featureMeta.description;
+        if ((!resolvedSource || resolvedSource === 'GM Granted') && parsedRes.featureMeta?.source) {
+          resolvedSource = parsedRes.featureMeta.source;
         }
       } else {
         finalEffects = sanitizeCustomFeatureEffects(finalEffects);
@@ -351,16 +359,16 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
 
       const nextObj: any = targetKind === 'feature'
         ? {
-            name: finalName,
-            description: finalDesc,
+            name: resolvedName,
+            description: resolvedDesc,
             type: 'ability',
-            source: editingEntry.source.trim() || 'Unique / GM Granted',
+            source: resolvedSource || 'Unique / GM Granted',
             ...(finalEffects.length > 0 ? { effects: finalEffects } : {}),
           }
         : {
-            name: finalName,
-            description: finalDesc,
-            ...(editingEntry.source.trim() ? { source: editingEntry.source.trim() } : {}),
+            name: resolvedName,
+            description: resolvedDesc,
+            ...(resolvedSource ? { source: resolvedSource } : {}),
             ...(finalEffects.length > 0 ? { effects: finalEffects } : {}),
           };
 
@@ -825,14 +833,21 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
                         setEffectsJsonError(null);
                         setEffectsJsonMode(true);
                       } else {
-                        try {
-                          const parsed = effectsJsonDraft.trim() ? JSON.parse(effectsJsonDraft) : [];
-                          if (!Array.isArray(parsed)) throw new Error('Must be a JSON array');
-                          setEditingEntry({ ...editingEntry, effects: sanitizeCustomFeatureEffects(parsed) });
+                        const parsedRes = parseCustomFeatureJson(effectsJsonDraft);
+                        if (parsedRes.error) {
+                          setEffectsJsonError(parsedRes.error);
+                        } else {
+                          setEditingEntry({
+                            ...editingEntry,
+                            name: editingEntry.name.trim() ? editingEntry.name : (parsedRes.featureMeta?.name || editingEntry.name),
+                            description: editingEntry.description.trim() ? editingEntry.description : (parsedRes.featureMeta?.description || editingEntry.description),
+                            source: (!editingEntry.source.trim() || editingEntry.source.trim() === 'GM Granted') && parsedRes.featureMeta?.source
+                              ? parsedRes.featureMeta.source
+                              : editingEntry.source,
+                            effects: parsedRes.effects,
+                          });
                           setEffectsJsonError(null);
                           setEffectsJsonMode(false);
-                        } catch (err: any) {
-                          setEffectsJsonError(`Invalid JSON: ${err?.message || 'Parse error'}`);
                         }
                       }
                     }}
@@ -841,24 +856,61 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
                   </button>
                 </div>
 
-                {effectsJsonMode ? (
-                  <div>
-                    <textarea
-                      className="input"
-                      rows={6}
-                      value={effectsJsonDraft}
-                      onChange={e => { setEffectsJsonDraft(e.target.value); setEffectsJsonError(null); }}
-                      placeholder='[{"type":"skill_bonus","skills":["Awareness"],"value":10}]'
-                      style={{ fontFamily: 'monospace', fontSize: '0.74rem', resize: 'vertical' }}
-                    />
-                    {effectsJsonError && (
-                      <div style={{ color: '#f87171', fontSize: '0.7rem', marginTop: 4 }}>{effectsJsonError}</div>
-                    )}
-                    <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)', marginTop: 4 }}>
-                      Types: <code>skill_bonus</code>, <code>char_bonus</code>, <code>attack_bonus</code>, <code>power_bonus</code>, <code>init_bonus</code>, <code>fatigue_bonus</code>, <code>ap_bonus</code>, <code>req_bonus</code>, <code>reminder</code>.
+                {effectsJsonMode ? (() => {
+                  const liveParsed = parseCustomFeatureJson(effectsJsonDraft);
+                  const displayError = effectsJsonError || liveParsed.error;
+                  return (
+                    <div>
+                      <textarea
+                        className="input"
+                        rows={6}
+                        value={effectsJsonDraft}
+                        onChange={e => { setEffectsJsonDraft(e.target.value); setEffectsJsonError(null); }}
+                        placeholder='[{"type":"power_bonus","dmgBonus":2,"targetCondition":"On Fire"}]'
+                        style={{ fontFamily: 'monospace', fontSize: '0.74rem', resize: 'vertical' }}
+                      />
+                      {displayError && (
+                        <div style={{ color: '#f87171', fontSize: '0.7rem', marginTop: 4 }}>❌ {displayError}</div>
+                      )}
+                      {!displayError && liveParsed.warnings.length > 0 && (
+                        <div style={{ color: '#fbbf24', fontSize: '0.68rem', marginTop: 4 }}>
+                          ⚠️ {liveParsed.warnings.join(' · ')}
+                        </div>
+                      )}
+                      {!displayError && liveParsed.effects.length > 0 && (
+                        <div style={{
+                          marginTop: 6,
+                          padding: '6px 8px',
+                          borderRadius: 6,
+                          background: 'rgba(34, 197, 94, 0.1)',
+                          border: '1px solid rgba(34, 197, 94, 0.35)',
+                        }}>
+                          <div style={{ fontSize: '0.68rem', color: '#86efac', fontWeight: 600, marginBottom: 4 }}>
+                            ✅ {liveParsed.effects.length} automated rule{liveParsed.effects.length === 1 ? '' : 's'} ready — click Save to apply directly (no manual Builder rule needed):
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                            {liveParsed.effects.map((eff, i) => (
+                              <span key={i} style={{
+                                fontSize: '0.66rem',
+                                padding: '1px 6px',
+                                borderRadius: 10,
+                                background: 'rgba(139, 92, 246, 0.22)',
+                                color: '#ddd6fe',
+                                border: '1px solid rgba(139, 92, 246, 0.45)',
+                                fontWeight: 600,
+                              }}>
+                                ⚡ {formatCustomFeatureEffect(eff)}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      <div style={{ fontSize: '0.66rem', color: 'var(--text-muted)', marginTop: 4 }}>
+                        Accepts an effect object, an array of effects, or a full feature JSON with <code>"effects": [...]</code>. Saving automatically creates the rules.
+                      </div>
                     </div>
-                  </div>
-                ) : (
+                  );
+                })() : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {(editingEntry.effects || []).map((eff, idx) => {
                       const updateEff = (patch: Partial<CustomFeatureEffect>) => {
@@ -1038,6 +1090,11 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
                       {CANONICAL_SELF_CONDITIONS.map(c => <option key={c} value={c} />)}
                     </datalist>
 
+                    {(editingEntry.effects || []).length === 0 && (
+                      <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                        No automated rules yet — pick a rule type below and click <strong>+ Add Rule</strong> before saving.
+                      </div>
+                    )}
                     <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
                       <select
                         className="input"
@@ -1063,8 +1120,8 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
                           const defaults: Record<CustomFeatureEffectType, CustomFeatureEffect> = {
                             skill_bonus: { type: 'skill_bonus', skills: ['Awareness'], value: 10 },
                             char_bonus: { type: 'char_bonus', chars: ['WP'], value: 10 },
-                            attack_bonus: { type: 'attack_bonus', scope: 'all', hitMod: 5 },
-                            power_bonus: { type: 'power_bonus', focusMod: 10 },
+                            attack_bonus: { type: 'attack_bonus', scope: 'all' },
+                            power_bonus: { type: 'power_bonus' },
                             init_bonus: { type: 'init_bonus', value: 2 },
                             fatigue_bonus: { type: 'fatigue_bonus', ignoreLevels: 1 },
                             ap_bonus: { type: 'ap_bonus', value: 1 },
@@ -1119,7 +1176,7 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
               type="button"
               className="btn btn--primary"
               onClick={() => handleSaveEntry()}
-              disabled={savingEntry || !editingEntry.name.trim()}
+              disabled={savingEntry || (!editingEntry.name.trim() && !(isGmOrAdmin && effectsJsonMode && parseCustomFeatureJson(effectsJsonDraft).featureMeta?.name))}
             >
               {savingEntry ? 'Saving…' : 'Save'}
             </button>
