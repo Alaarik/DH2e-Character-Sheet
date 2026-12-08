@@ -126,7 +126,7 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
   const [range, setRange] = useState<string>('');
   const [selectedActions, setSelectedActions] = useState<string[]>([]);
   const [selectedMods, setSelectedMods] = useState<string[]>([]);
-  const [selectedTarget, setSelectedTarget] = useState<string>('');
+  const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
   const defaultActiveAmmo = roll.loadedAmmoOptions?.find(a => a.active)?.value || 'Standard';
   const [selectedAmmo, setSelectedAmmo] = useState<string>(defaultActiveAmmo);
   const [focus, setFocus] = useState<'fettered' | 'unfettered' | 'push'>(roll.defaultFocus || 'unfettered');
@@ -181,7 +181,7 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
 
   const defaultChannelObj = channels.find(c => c.id === defaultChannelId) || null;
   const effectiveChannelId = overrideChannelId || defaultChannelId || '';
-  useEffect(() => { setSelectedTarget(''); }, [effectiveChannelId]);
+  useEffect(() => { setSelectedTargets([]); }, [effectiveChannelId]);
   const multipleGuilds = new Set(channels.map(c => c.guildId)).size > 1;
   const isSprayAttack = roll.type === 'attack' && Boolean(roll.isSpray);
   const sprayActionList = (() => {
@@ -238,7 +238,7 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
                 : undefined,
           mod: roll.type === 'attack' && selectedMods.length > 0 ? selectedMods.join(', ') : undefined,
           ammo: roll.type === 'attack' && roll.weaponCategory === 'Ranged' && selectedAmmo ? selectedAmmo : undefined,
-          target: (roll.type === 'attack' || roll.type === 'power') && selectedTarget ? selectedTarget : undefined,
+          target: (roll.type === 'attack' || roll.type === 'power') && selectedTargets.length > 0 ? selectedTargets.join(', ') : undefined,
           bonus: roll.type === 'init' && initBonusOverride.trim() !== '' ? parseInt(initBonusOverride, 10) : undefined,
           combatFormation: roll.type === 'init' ? combatFormation : undefined,
           label: roll.type !== 'attack' && roll.type !== 'power' && customLabel.trim() ? customLabel.trim() : undefined,
@@ -431,31 +431,84 @@ export default function SendRollModal({ roll, onClose, onRollSuccess, toast }: P
           </div>
         )}
 
-        {/* Attack & Power: Active Combat Target Picker (enables 2.5E Damage Confirmation & target-status custom features!) */}
-        {(roll.type === 'attack' || roll.type === 'power') && selectedCombat && (selectedCombat.combatants?.length ?? 0) > 0 && (
-          <div>
-            <label htmlFor="attack-target-select" style={{ fontSize: '0.75rem', color: '#f87171', fontWeight: 600, display: 'block', marginBottom: 4 }}>
-              🎯 Combat Target — {selectedCombat.title} (Round {selectedCombat.round})
-            </label>
-            <select
-              id="attack-target-select"
-              className="input"
-              value={selectedTarget}
-              onChange={e => setSelectedTarget(e.target.value)}
-            >
-              <option value="">— No target (can still pick target in Discord after rolling) —</option>
-              {(selectedCombat.combatants || []).map(t => {
-                const tag = !t.isNpc ? 'PC' : t.isAlly ? 'Ally' : (t.hidden ? 'Hidden NPC' : 'NPC');
-                const conds = t.conditions?.length ? ` · ${t.conditions.join(', ')}` : '';
-                return (
-                  <option key={t.id} value={t.id}>
-                    {t.hidden ? '🕵️ ' : ''}{t.name} ({tag}){t.group ? ` [${t.group}]` : ''}{conds}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-        )}
+        {/* Attack & Power: Multi-Target Combat Picker (supports Blast, Spray, AoE & single targets!) */}
+        {(roll.type === 'attack' || roll.type === 'power') && selectedCombat && (selectedCombat.combatants?.length ?? 0) > 0 && (() => {
+          const allTargets = selectedCombat.combatants || [];
+          const enemyIds = allTargets.filter(t => t.isNpc && !t.isAlly).map(t => t.id);
+          const toggleTarget = (id: string) => {
+            setSelectedTargets(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+          };
+          return (
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '0.75rem', color: '#f87171', fontWeight: 600 }}>
+                  🎯 Combat Target(s) — {selectedCombat.title} (R{selectedCombat.round})
+                  {selectedTargets.length > 0 && (
+                    <span style={{ marginLeft: 6, color: 'var(--text-primary)' }}>· {selectedTargets.length} selected</span>
+                  )}
+                </span>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {enemyIds.length >= 2 && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '1px 7px', fontSize: '0.68rem' }}
+                      onClick={() => setSelectedTargets(enemyIds)}
+                      title="Select all visible enemy NPCs (Blast / Spray / AoE)"
+                    >
+                      💥 All Enemies ({enemyIds.length})
+                    </button>
+                  )}
+                  {selectedTargets.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '1px 7px', fontSize: '0.68rem' }}
+                      onClick={() => setSelectedTargets([])}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {allTargets.map(t => {
+                  const isPicked = selectedTargets.includes(t.id);
+                  const tag = !t.isNpc ? 'PC' : t.isAlly ? 'Ally' : (t.hidden ? 'Hidden' : 'NPC');
+                  const conds = t.conditions?.length ? ` · ${t.conditions.join(', ')}` : '';
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => toggleTarget(t.id)}
+                      style={{
+                        padding: '4px 9px',
+                        fontSize: '0.72rem',
+                        borderRadius: '14px',
+                        cursor: 'pointer',
+                        fontWeight: isPicked ? 700 : 500,
+                        border: isPicked ? '1px solid #f87171' : '1px solid var(--border-color)',
+                        background: isPicked ? 'rgba(239, 68, 68, 0.22)' : 'rgba(255, 255, 255, 0.04)',
+                        color: isPicked ? '#fecaca' : 'var(--text-primary)',
+                        transition: 'background 0.12s, border-color 0.12s',
+                      }}
+                    >
+                      {isPicked ? '✓ ' : ''}{t.hidden ? '🕵️ ' : ''}{t.name}
+                      <span style={{ opacity: 0.72, fontSize: '0.66rem', marginLeft: 4 }}>
+                        ({tag}){t.group ? ` [${t.group}]` : ''}{conds}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {selectedTargets.length === 0 && (
+                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: 4 }}>
+                  Click one or more targets above (or leave blank to pick in Discord after rolling).
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Attack-only controls: Range & Combat Actions */}
         {roll.type === 'attack' && roll.weaponCategory === 'Ranged' && (
