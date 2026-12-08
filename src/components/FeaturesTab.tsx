@@ -8,6 +8,8 @@ import { CYBERNETICS_DATA, CYBERNETICS_BY_NAME, IMPL_LOC } from '../data/cyberne
 import {
   CustomFeatureEffect,
   CustomFeatureEffectType,
+  CANONICAL_STATUS_CONDITIONS,
+  CANONICAL_SELF_CONDITIONS,
   formatCustomFeatureEffect,
   sanitizeCustomFeatureEffects,
 } from '../data/customFeatures';
@@ -883,33 +885,76 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
                           </div>
 
                           {eff.type === 'skill_bonus' && (
-                            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 4 }}>
-                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Skills (comma, or *)" value={(eff.skills || []).join(', ')} onChange={e => updateEff({ skills: e.target.value.split(',').map(s => s.trim()).filter(Boolean) })} />
-                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Mod (±)" value={eff.value ?? 0} onChange={e => updateEff({ value: parseInt(e.target.value, 10) || 0 })} />
-                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="+DoS" value={eff.dosBonus ?? ''} onChange={e => updateEff({ dosBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 4 }}>
+                                <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Skills (comma, or *)" value={(eff.skills || []).join(', ')} onChange={e => updateEff({ skills: e.target.value.split(',').map(s => s.trim()).filter(Boolean) })} />
+                                <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Mod (±)" value={eff.value ?? 0} onChange={e => updateEff({ value: parseInt(e.target.value, 10) || 0 })} />
+                                <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="+DoS" value={eff.dosBonus ?? ''} onChange={e => updateEff({ dosBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                              </div>
+                              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                <input className="input" list="cf-self-conds" style={{ flex: 1, fontSize: '0.7rem', padding: '2px 6px' }} placeholder="Auto self status (opt: Injured, Fatigued, Prone…)" value={eff.selfCondition || ''} onChange={e => updateEff({ selfCondition: e.target.value || undefined })} />
+                                <label style={{ fontSize: '0.7rem', display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap' }}>
+                                  <input type="checkbox" checked={Boolean(eff.reroll)} onChange={e => updateEff({ reroll: e.target.checked || undefined })} />
+                                  ↻ Reroll note
+                                </label>
+                              </div>
                             </div>
                           )}
                           {eff.type === 'char_bonus' && (
-                            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 4 }}>
-                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Chars (WP, PER, or *)" value={(eff.chars || []).join(', ')} onChange={e => updateEff({ chars: e.target.value.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) })} />
-                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Mod (±)" value={eff.value ?? 0} onChange={e => updateEff({ value: parseInt(e.target.value, 10) || 0 })} />
-                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="+DoS" value={eff.dosBonus ?? ''} onChange={e => updateEff({ dosBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr', gap: 4 }}>
+                                <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Chars (WP, PER, or *)" value={(eff.chars || []).join(', ')} onChange={e => updateEff({ chars: e.target.value.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) })} />
+                                <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Mod (±)" value={eff.value ?? 0} onChange={e => updateEff({ value: parseInt(e.target.value, 10) || 0 })} />
+                                <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="+DoS" value={eff.dosBonus ?? ''} onChange={e => updateEff({ dosBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                              </div>
+                              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                <input className="input" list="cf-self-conds" style={{ flex: 1, fontSize: '0.7rem', padding: '2px 6px' }} placeholder="Auto self status (opt: Injured, Fatigued, Prone…)" value={eff.selfCondition || ''} onChange={e => updateEff({ selfCondition: e.target.value || undefined })} />
+                                <label style={{ fontSize: '0.7rem', display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap' }}>
+                                  <input type="checkbox" checked={Boolean(eff.reroll)} onChange={e => updateEff({ reroll: e.target.checked || undefined })} />
+                                  ↻ Reroll note
+                                </label>
+                              </div>
                             </div>
                           )}
                           {eff.type === 'attack_bonus' && (
-                            <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1fr 1fr', gap: 4 }}>
-                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Scope (all/melee/ranged/las)" value={eff.scope || 'all'} onChange={e => updateEff({ scope: e.target.value })} />
-                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Hit ±" value={eff.hitMod ?? ''} onChange={e => updateEff({ hitMod: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
-                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Dmg ±" value={eff.dmgBonus ?? ''} onChange={e => updateEff({ dmgBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
-                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Pen ±" value={eff.penBonus ?? ''} onChange={e => updateEff({ penBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1fr 1fr', gap: 4 }}>
+                                <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Scope (all/melee/ranged/las)" value={eff.scope || 'all'} onChange={e => updateEff({ scope: e.target.value })} />
+                                <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Hit ±" value={eff.hitMod ?? ''} onChange={e => updateEff({ hitMod: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                                <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Dmg ±" value={eff.dmgBonus ?? ''} onChange={e => updateEff({ dmgBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                                <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Pen ±" value={eff.penBonus ?? ''} onChange={e => updateEff({ penBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                              </div>
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.3fr 1.3fr', gap: 4 }}>
+                                <input className="input" type="number" style={{ fontSize: '0.7rem', padding: '2px 6px' }} placeholder="+DoS" value={eff.dosBonus ?? ''} onChange={e => updateEff({ dosBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                                <input className="input" style={{ fontSize: '0.7rem', padding: '2px 6px' }} placeholder="Add Quality (e.g. Reliable)" value={eff.addQuality || ''} onChange={e => updateEff({ addQuality: e.target.value || undefined })} />
+                                <input className="input" list="cf-target-conds" style={{ fontSize: '0.7rem', padding: '2px 6px' }} placeholder="Target status (On Fire, Stunned…)" value={eff.targetCondition || ''} onChange={e => updateEff({ targetCondition: e.target.value || undefined })} />
+                              </div>
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
+                                <input className="input" style={{ fontSize: '0.7rem', padding: '2px 6px' }} placeholder="Range (Point Blank, Long…)" value={eff.rangeBand || ''} onChange={e => updateEff({ rangeBand: e.target.value || undefined })} />
+                                <input className="input" style={{ fontSize: '0.7rem', padding: '2px 6px' }} placeholder="Mode (semi, full, aim, charge)" value={eff.fireMode || ''} onChange={e => updateEff({ fireMode: e.target.value || undefined })} />
+                                <input className="input" list="cf-self-conds" style={{ fontSize: '0.7rem', padding: '2px 6px' }} placeholder="Self status (opt)" value={eff.selfCondition || ''} onChange={e => updateEff({ selfCondition: e.target.value || undefined })} />
+                              </div>
                             </div>
                           )}
                           {eff.type === 'power_bonus' && (
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1.3fr', gap: 4 }}>
-                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Focus ±" value={eff.focusMod ?? ''} onChange={e => updateEff({ focusMod: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
-                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="PR ±" value={eff.prAdjust ?? ''} onChange={e => updateEff({ prAdjust: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
-                              <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Phenom ±" value={eff.phenomenaMod ?? ''} onChange={e => updateEff({ phenomenaMod: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
-                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Discipline (opt)" value={eff.discipline || ''} onChange={e => updateEff({ discipline: e.target.value || undefined })} />
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 4 }}>
+                                <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Focus ±" value={eff.focusMod ?? ''} onChange={e => updateEff({ focusMod: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                                <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="PR ±" value={eff.prAdjust ?? ''} onChange={e => updateEff({ prAdjust: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                                <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Dmg ±" value={eff.dmgBonus ?? ''} onChange={e => updateEff({ dmgBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                                <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Pen ±" value={eff.penBonus ?? ''} onChange={e => updateEff({ penBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                              </div>
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1.3fr 1.3fr', gap: 4 }}>
+                                <input className="input" type="number" style={{ fontSize: '0.7rem', padding: '2px 6px' }} placeholder="+DoS" value={eff.dosBonus ?? ''} onChange={e => updateEff({ dosBonus: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                                <input className="input" type="number" style={{ fontSize: '0.7rem', padding: '2px 6px' }} placeholder="Phenom ±" value={eff.phenomenaMod ?? ''} onChange={e => updateEff({ phenomenaMod: e.target.value ? parseInt(e.target.value, 10) : undefined })} />
+                                <input className="input" style={{ fontSize: '0.7rem', padding: '2px 6px' }} placeholder="Discipline (Pyromancy…)" value={eff.discipline || ''} onChange={e => updateEff({ discipline: e.target.value || undefined })} />
+                                <input className="input" list="cf-target-conds" style={{ fontSize: '0.7rem', padding: '2px 6px' }} placeholder="Target status (On Fire…)" value={eff.targetCondition || ''} onChange={e => updateEff({ targetCondition: e.target.value || undefined })} />
+                              </div>
+                              <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: 4 }}>
+                                <input className="input" style={{ fontSize: '0.7rem', padding: '2px 6px' }} placeholder="Power name filter (opt)" value={eff.powerName || ''} onChange={e => updateEff({ powerName: e.target.value || undefined })} />
+                                <input className="input" style={{ fontSize: '0.7rem', padding: '2px 6px' }} placeholder="Focus (fettered/push)" value={eff.focusMode || ''} onChange={e => updateEff({ focusMode: e.target.value || undefined })} />
+                                <input className="input" list="cf-self-conds" style={{ fontSize: '0.7rem', padding: '2px 6px' }} placeholder="Self status (opt)" value={eff.selfCondition || ''} onChange={e => updateEff({ selfCondition: e.target.value || undefined })} />
+                              </div>
                             </div>
                           )}
                           {eff.type === 'init_bonus' && (
@@ -928,9 +973,10 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
                             </div>
                           )}
                           {eff.type === 'ap_bonus' && (
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 4 }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: '0.8fr 1.6fr 1.2fr', gap: 4 }}>
                               <input className="input" type="number" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="AP ±" value={eff.value ?? 1} onChange={e => updateEff({ value: parseInt(e.target.value, 10) || 0 })} />
-                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Locations (blank = All, or Head, Body)" value={(eff.locations || []).join(', ')} onChange={e => updateEff({ locations: e.target.value.split(',').map(s => s.trim()).filter(Boolean) })} />
+                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Locations (blank = All)" value={(eff.locations || []).join(', ')} onChange={e => updateEff({ locations: e.target.value.split(',').map(s => s.trim()).filter(Boolean) })} />
+                              <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="vs Type (Energy, Flame…)" value={eff.damageType || ''} onChange={e => updateEff({ damageType: e.target.value || undefined })} />
                             </div>
                           )}
                           {eff.type === 'req_bonus' && (
@@ -943,7 +989,7 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
                             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                               <input className="input" style={{ fontSize: '0.72rem', padding: '3px 6px' }} placeholder="Reminder text shown on rolls…" value={eff.text || ''} onChange={e => updateEff({ text: e.target.value })} />
                               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', fontSize: '0.68rem' }}>
-                                {(['test', 'attack', 'power', 'init', 'req'] as const).map(trig => {
+                                {(['test', 'attack', 'power', 'init', 'req', 'damage'] as const).map(trig => {
                                   const active = (eff.triggers || []).includes(trig);
                                   return (
                                     <label key={trig} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
@@ -961,6 +1007,14 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
                                   );
                                 })}
                               </div>
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                                <input className="input" style={{ fontSize: '0.68rem', padding: '2px 6px' }} placeholder="Filter skills (opt: Stealth, Awareness)" value={(eff.skills || []).join(', ')} onChange={e => updateEff({ skills: e.target.value.split(',').map(s => s.trim()).filter(Boolean) })} />
+                                <input className="input" style={{ fontSize: '0.68rem', padding: '2px 6px' }} placeholder="Filter discipline/scope (opt)" value={eff.discipline || eff.scope || ''} onChange={e => {
+                                  const v = e.target.value || undefined;
+                                  if ((eff.triggers || []).includes('power')) updateEff({ discipline: v });
+                                  else updateEff({ scope: v });
+                                }} />
+                              </div>
                             </div>
                           )}
 
@@ -968,7 +1022,7 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
                             <input
                               className="input"
                               style={{ fontSize: '0.7rem', padding: '2px 6px' }}
-                              placeholder="Optional condition (if set, displays as reminder instead of blind flat mod — e.g. 'vs Fear', 'Sight only')"
+                              placeholder="Optional free-text condition (always reminds instead of blind flat mod — e.g. 'vs Fear', 'in darkness')"
                               value={eff.condition || ''}
                               onChange={e => updateEff({ condition: e.target.value || undefined })}
                             />
@@ -977,6 +1031,13 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
                       );
                     })}
 
+                    <datalist id="cf-target-conds">
+                      {CANONICAL_STATUS_CONDITIONS.map(c => <option key={c} value={c} />)}
+                    </datalist>
+                    <datalist id="cf-self-conds">
+                      {CANONICAL_SELF_CONDITIONS.map(c => <option key={c} value={c} />)}
+                    </datalist>
+
                     <div style={{ display: 'flex', gap: 6, marginTop: 2 }}>
                       <select
                         className="input"
@@ -984,15 +1045,15 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
                         value={newEffectType}
                         onChange={e => setNewEffectType(e.target.value as CustomFeatureEffectType)}
                       >
-                        <option value="skill_bonus">Skill Bonus (±Mod / +DoS)</option>
-                        <option value="char_bonus">Characteristic Bonus (±Mod / +DoS)</option>
-                        <option value="attack_bonus">Attack Bonus (Hit / Dmg / Pen / Quality)</option>
-                        <option value="power_bonus">Psyker Bonus (Focus / PR / Phenom)</option>
+                        <option value="skill_bonus">Skill Bonus (±Mod / +DoS / Reroll)</option>
+                        <option value="char_bonus">Characteristic Bonus (±Mod / +DoS / Reroll)</option>
+                        <option value="attack_bonus">Attack Bonus (Hit / Dmg / Pen / Quality / Status)</option>
+                        <option value="power_bonus">Psyker Bonus (Focus / PR / Dmg / Pen / Status)</option>
                         <option value="init_bonus">Initiative Bonus (± / 2d10kh1)</option>
                         <option value="fatigue_bonus">Fatigue (Ignore / Threshold)</option>
-                        <option value="ap_bonus">Armour Points (+AP)</option>
+                        <option value="ap_bonus">Armour Points (+AP / vs Type)</option>
                         <option value="req_bonus">Requisition Bonus (±Mod)</option>
-                        <option value="reminder">Roll Reminder Note</option>
+                        <option value="reminder">Scoped Roll Reminder Note</option>
                       </select>
                       <button
                         type="button"

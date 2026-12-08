@@ -15,28 +15,72 @@ export type CustomFeatureEffectType =
   | 'req_bonus'
   | 'reminder';
 
+export type CustomFeatureTrigger = 'test' | 'attack' | 'power' | 'init' | 'req' | 'damage';
+
+export const CANONICAL_STATUS_CONDITIONS = [
+  'On Fire',
+  'Stunned',
+  'Surprised',
+  'Prone',
+  'Pinned',
+  'Blood Loss',
+  'Helpless',
+  'Unconscious',
+  'Blinded',
+  'Deafened',
+  'Grappled',
+  'Cold Exposure',
+  'Heat Exposure',
+  'Delayed',
+] as const;
+
+export const CANONICAL_SELF_CONDITIONS = [
+  ...CANONICAL_STATUS_CONDITIONS,
+  'Injured',
+  'Lightly Injured',
+  'Heavily Injured',
+  'Critically Injured',
+  'Fatigued',
+] as const;
+
 export interface CustomFeatureEffect {
   type: CustomFeatureEffectType;
-  /** Optional condition (e.g. "Sight only", "vs Fear"). Conditional effects display as reminders instead of blindly adding flat mods. */
+  /** Optional free-text condition (e.g. "Sight only", "vs Fear"). Always renders as a reminder instead of blindly adding flat mods. */
   condition?: string;
-  // skill_bonus
+  /** Optional Combat Tracker target status matcher (e.g. "On Fire", "Stunned, Prone"). Auto-applies when target has status; reminds if no target selected. */
+  targetCondition?: string;
+  /** Optional acting character status/health matcher (e.g. "Injured", "Heavily Injured", "Fatigued", "On Fire", "Prone"). */
+  selfCondition?: string;
+  // skill_bonus (and optional reminder filter)
   skills?: string[];         // e.g. ['Awareness', 'Scrutiny'] or ['*']
-  // char_bonus
+  // char_bonus (and optional reminder filter)
   chars?: string[];          // e.g. ['WP', 'PER']
   // shared numeric value (skill_bonus, char_bonus, init_bonus, ap_bonus, req_bonus)
   value?: number;
   dosBonus?: number;
-  // attack_bonus
+  /** Optional reroll reminder flag on skill_bonus / char_bonus (e.g. once-per-encounter reroll). */
+  reroll?: boolean;
+  // attack_bonus (and optional reminder filter)
   scope?: string;            // 'all' | 'melee' | 'ranged' | weapon family/name (e.g. 'las', 'bolt', 'force')
   hitMod?: number;
   dmgBonus?: number;
   penBonus?: number;
   addQuality?: string;
-  // power_bonus
+  /** Optional damage type filter on attack_bonus / ap_bonus (e.g. 'Energy', 'Impact', 'Rending', 'Explosive', 'Flame'). */
+  damageType?: string;
+  /** Optional range band filter on attack_bonus (e.g. 'Point Blank', 'Short', 'Standard', 'Long', 'Extreme'; comma-separated). */
+  rangeBand?: string;
+  /** Optional fire/action mode filter on attack_bonus (e.g. 'standard', 'semi', 'full', 'aim', 'called_shot', 'charge', 'all_out'). */
+  fireMode?: string;
+  // power_bonus (and optional reminder filter)
   focusMod?: number;
   prAdjust?: number;
   phenomenaMod?: number;
   discipline?: string;
+  /** Optional specific power name substring filter (e.g. 'Molten Beam', 'Flame Breath'). */
+  powerName?: string;
+  /** Optional psychic focus filter ('fettered' | 'unfettered' | 'push'; comma-separated). */
+  focusMode?: string;
   // init_bonus
   rollTwoKeepHighest?: boolean;
   // fatigue_bonus
@@ -47,7 +91,7 @@ export interface CustomFeatureEffect {
   // req_bonus
   category?: string;         // optional requisition category filter
   // reminder
-  triggers?: ('test' | 'attack' | 'power' | 'init' | 'req')[];
+  triggers?: CustomFeatureTrigger[];
   text?: string;
 }
 
@@ -84,6 +128,12 @@ export function sanitizeCustomFeatureEffects(raw: unknown): CustomFeatureEffect[
     if (typeof obj.condition === 'string' && obj.condition.trim()) {
       clean.condition = obj.condition.trim();
     }
+    if (typeof obj.targetCondition === 'string' && obj.targetCondition.trim()) {
+      clean.targetCondition = obj.targetCondition.trim();
+    }
+    if (typeof obj.selfCondition === 'string' && obj.selfCondition.trim()) {
+      clean.selfCondition = obj.selfCondition.trim();
+    }
     const num = (v: unknown): number | undefined => {
       if (v === undefined || v === null || v === '') return undefined;
       const n = Number(v);
@@ -106,11 +156,13 @@ export function sanitizeCustomFeatureEffects(raw: unknown): CustomFeatureEffect[
         clean.skills = strArr(obj.skills) || ['*'];
         clean.value = num(obj.value) ?? 0;
         if (num(obj.dosBonus)) clean.dosBonus = num(obj.dosBonus);
+        if (obj.reroll) clean.reroll = true;
         break;
       case 'char_bonus':
         clean.chars = (strArr(obj.chars) || ['*']).map(c => c.toUpperCase());
         clean.value = num(obj.value) ?? 0;
         if (num(obj.dosBonus)) clean.dosBonus = num(obj.dosBonus);
+        if (obj.reroll) clean.reroll = true;
         break;
       case 'attack_bonus':
         clean.scope = typeof obj.scope === 'string' && obj.scope.trim() ? obj.scope.trim() : 'all';
@@ -119,12 +171,20 @@ export function sanitizeCustomFeatureEffects(raw: unknown): CustomFeatureEffect[
         if (num(obj.penBonus)) clean.penBonus = num(obj.penBonus);
         if (num(obj.dosBonus)) clean.dosBonus = num(obj.dosBonus);
         if (typeof obj.addQuality === 'string' && obj.addQuality.trim()) clean.addQuality = obj.addQuality.trim();
+        if (typeof obj.damageType === 'string' && obj.damageType.trim()) clean.damageType = obj.damageType.trim();
+        if (typeof obj.rangeBand === 'string' && obj.rangeBand.trim()) clean.rangeBand = obj.rangeBand.trim();
+        if (typeof obj.fireMode === 'string' && obj.fireMode.trim()) clean.fireMode = obj.fireMode.trim();
         break;
       case 'power_bonus':
         if (num(obj.focusMod)) clean.focusMod = num(obj.focusMod);
         if (num(obj.prAdjust)) clean.prAdjust = num(obj.prAdjust);
         if (num(obj.phenomenaMod)) clean.phenomenaMod = num(obj.phenomenaMod);
+        if (num(obj.dmgBonus)) clean.dmgBonus = num(obj.dmgBonus);
+        if (num(obj.penBonus)) clean.penBonus = num(obj.penBonus);
+        if (num(obj.dosBonus)) clean.dosBonus = num(obj.dosBonus);
         if (typeof obj.discipline === 'string' && obj.discipline.trim()) clean.discipline = obj.discipline.trim();
+        if (typeof obj.powerName === 'string' && obj.powerName.trim()) clean.powerName = obj.powerName.trim();
+        if (typeof obj.focusMode === 'string' && obj.focusMode.trim()) clean.focusMode = obj.focusMode.trim();
         break;
       case 'init_bonus':
         if (num(obj.value)) clean.value = num(obj.value);
@@ -137,18 +197,24 @@ export function sanitizeCustomFeatureEffects(raw: unknown): CustomFeatureEffect[
       case 'ap_bonus':
         clean.value = num(obj.value) ?? 0;
         if (strArr(obj.locations)) clean.locations = strArr(obj.locations);
+        if (typeof obj.damageType === 'string' && obj.damageType.trim()) clean.damageType = obj.damageType.trim();
         break;
       case 'req_bonus':
         clean.value = num(obj.value) ?? 0;
         if (typeof obj.category === 'string' && obj.category.trim()) clean.category = obj.category.trim();
         break;
       case 'reminder': {
-        const validTrig = new Set(['test', 'attack', 'power', 'init', 'req']);
+        const validTrig = new Set<CustomFeatureTrigger>(['test', 'attack', 'power', 'init', 'req', 'damage']);
         const trigs = (strArr(obj.triggers) || ['test', 'attack', 'power'])
           .map(t => t.toLowerCase())
-          .filter(t => validTrig.has(t)) as ('test' | 'attack' | 'power' | 'init' | 'req')[];
+          .filter(t => validTrig.has(t as CustomFeatureTrigger)) as CustomFeatureTrigger[];
         clean.triggers = trigs.length ? trigs : ['test'];
         clean.text = typeof obj.text === 'string' ? obj.text.trim() : '';
+        if (strArr(obj.skills)) clean.skills = strArr(obj.skills);
+        if (strArr(obj.chars)) clean.chars = strArr(obj.chars)!.map(c => c.toUpperCase());
+        if (typeof obj.scope === 'string' && obj.scope.trim()) clean.scope = obj.scope.trim();
+        if (typeof obj.discipline === 'string' && obj.discipline.trim()) clean.discipline = obj.discipline.trim();
+        if (typeof obj.powerName === 'string' && obj.powerName.trim()) clean.powerName = obj.powerName.trim();
         if (!clean.text) continue;
         break;
       }
@@ -166,13 +232,22 @@ function fmtSigned(n: number): string {
  * Human-readable badge label for displaying a CustomFeatureEffect on the Features tab.
  */
 export function formatCustomFeatureEffect(eff: CustomFeatureEffect): string {
-  const cond = eff.condition ? ` (${eff.condition})` : '';
+  const condParts: string[] = [];
+  if (eff.targetCondition) condParts.push(`target: ${eff.targetCondition}`);
+  if (eff.selfCondition) condParts.push(`self: ${eff.selfCondition}`);
+  if (eff.rangeBand) condParts.push(`range: ${eff.rangeBand}`);
+  if (eff.fireMode) condParts.push(`mode: ${eff.fireMode}`);
+  if (eff.focusMode) condParts.push(`focus: ${eff.focusMode}`);
+  if (eff.damageType) condParts.push(`vs/type: ${eff.damageType}`);
+  if (eff.condition) condParts.push(eff.condition);
+  const cond = condParts.length > 0 ? ` (${condParts.join('; ')})` : '';
   switch (eff.type) {
     case 'skill_bonus': {
       const target = (eff.skills || ['*']).includes('*') ? 'All Skills' : (eff.skills || []).join(', ');
       const parts: string[] = [];
       if (eff.value) parts.push(`${fmtSigned(eff.value)} ${target}`);
       if (eff.dosBonus) parts.push(`${fmtSigned(eff.dosBonus)} DoS ${target}`);
+      if (eff.reroll) parts.push(`↻ Reroll ${target}`);
       return `${parts.join(' · ') || target}${cond}`;
     }
     case 'char_bonus': {
@@ -180,6 +255,7 @@ export function formatCustomFeatureEffect(eff: CustomFeatureEffect): string {
       const parts: string[] = [];
       if (eff.value) parts.push(`${fmtSigned(eff.value)} ${target}`);
       if (eff.dosBonus) parts.push(`${fmtSigned(eff.dosBonus)} DoS ${target}`);
+      if (eff.reroll) parts.push(`↻ Reroll ${target}`);
       return `${parts.join(' · ') || target}${cond}`;
     }
     case 'attack_bonus': {
@@ -193,12 +269,16 @@ export function formatCustomFeatureEffect(eff: CustomFeatureEffect): string {
       return `${scope}Attack: ${parts.join(', ') || 'Bonus'}${cond}`;
     }
     case 'power_bonus': {
-      const disc = eff.discipline ? `${eff.discipline} ` : '';
+      const scope = [eff.discipline, eff.powerName].filter(Boolean).join(' · ');
+      const prefix = scope ? `${scope} ` : '';
       const parts: string[] = [];
       if (eff.focusMod) parts.push(`${fmtSigned(eff.focusMod)} Focus`);
       if (eff.prAdjust) parts.push(`${fmtSigned(eff.prAdjust)} PR`);
+      if (eff.dmgBonus) parts.push(`${fmtSigned(eff.dmgBonus)} Dmg`);
+      if (eff.penBonus) parts.push(`${fmtSigned(eff.penBonus)} Pen`);
+      if (eff.dosBonus) parts.push(`${fmtSigned(eff.dosBonus)} DoS`);
       if (eff.phenomenaMod) parts.push(`${fmtSigned(eff.phenomenaMod)} Phenom`);
-      return `${disc}Psyker: ${parts.join(', ') || 'Bonus'}${cond}`;
+      return `${prefix}Psyker: ${parts.join(', ') || 'Bonus'}${cond}`;
     }
     case 'init_bonus': {
       const parts: string[] = [];
@@ -220,8 +300,17 @@ export function formatCustomFeatureEffect(eff: CustomFeatureEffect): string {
       const cat = eff.category ? ` [${eff.category}]` : '';
       return `${fmtSigned(eff.value || 0)} Requisition${cat}${cond}`;
     }
-    case 'reminder':
-      return `Note [${(eff.triggers || []).join('/')}]: ${eff.text || ''}`;
+    case 'reminder': {
+      const scopeBits = [
+        eff.skills?.length ? eff.skills.join('/') : '',
+        eff.chars?.length ? eff.chars.join('/') : '',
+        eff.discipline || '',
+        eff.powerName || '',
+        eff.scope && eff.scope !== 'all' ? eff.scope : '',
+      ].filter(Boolean);
+      const scopeTag = scopeBits.length ? ` (${scopeBits.join(', ')})` : '';
+      return `Note [${(eff.triggers || []).join('/')}${scopeTag}]: ${eff.text || ''}${cond}`;
+    }
   }
 }
 
@@ -250,8 +339,9 @@ export function computeCustomFeatureArmorBonus(
     const locs = effect.locations || [];
     const matchesLoc = locs.length === 0 || locs.some(l => l.toLowerCase() === 'all' || l.toLowerCase() === locLow);
     if (!matchesLoc) continue;
-    if (effect.condition) {
-      badges.push(`${featureName}: ${fmtSigned(effect.value)} AP (${effect.condition})`);
+    if (effect.condition || effect.damageType || effect.selfCondition) {
+      const why = [effect.damageType ? `vs ${effect.damageType}` : '', effect.selfCondition ? `while ${effect.selfCondition}` : '', effect.condition || ''].filter(Boolean).join('; ');
+      badges.push(`${featureName}: ${fmtSigned(effect.value)} AP (${why})`);
     } else {
       flatAp += effect.value;
     }
@@ -312,7 +402,7 @@ export function computeCustomFeaturePowerBonus(
   const breakdown: { label: string; value: number }[] = [];
   const discLow = (discipline || '').trim().toLowerCase();
   for (const { featureName, effect } of iterFeatureEffects(traits)) {
-    if (effect.type !== 'power_bonus' || effect.condition) continue;
+    if (effect.type !== 'power_bonus' || effect.condition || effect.targetCondition || effect.selfCondition || effect.focusMode || effect.powerName) continue;
     if (effect.discipline && discLow && effect.discipline.trim().toLowerCase() !== discLow) continue;
     if (effect.discipline && !discLow) continue;
     if (effect.focusMod) {
