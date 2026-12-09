@@ -20,7 +20,7 @@ import PortraitLightbox from '../components/PortraitLightbox';
 import OperativeFlairBadge from '../components/OperativeFlairBadge';
 import { resolveOperativeFlair } from '../data/operativeFlair';
 import { getPortraitThumbUrl } from '../utils/portraitUtils';
-import { computeInitiativeSummary, computeFatigueSummary } from '../data/derivedStats';
+import { computeInitiativeSummary, computeFatigueSummary, computePsykerEquippedGear } from '../data/derivedStats';
 
 
 type Tab = 'stats' | 'skills' | 'combat' | 'armor' | 'features' | 'powers' | 'inventory' | 'advancement';
@@ -732,6 +732,10 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                   </div>
                 );
               }
+              const basePr = character.psy_rating || 0;
+              const hoodPrBonus = basePr > 0
+                ? computePsykerEquippedGear(character.inventory || [], character.weapons || [], basePr).psychicHoodPrBonus
+                : 0;
               return (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
                   {equippedWeapons.map(w => (
@@ -739,7 +743,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                       key={w.id} 
                       weapon={w}
                       inventory={character.inventory || []}
-                      psyRating={character.psy_rating || 0}
+                      psyRating={basePr + hoodPrBonus}
                       onClick={() => setEditingWeapon(w)}
                       onUpdateAmmo={(newAmmo) => handleUpdateWeaponAmmo(w.id, newAmmo)}
                       onUpdateMagazines={(mags) => handleUpdateWeaponMagazines(w.id, mags)}

@@ -411,10 +411,10 @@ export function computeEffectiveMagazine(
 
 function focusBonusForCraft(quality?: string): number {
   const q = (quality || 'Common').trim().toLowerCase();
-  if (q === 'poor') return 5;
-  if (q === 'good') return 15;
-  if (q === 'best') return 20;
-  return 10;
+  if (q === 'poor') return 3;
+  if (q === 'good') return 7;
+  if (q === 'best') return 10;
+  return 5;
 }
 
 function isSpecialisedForceConduit(weapon: Weapon): boolean {
@@ -427,9 +427,11 @@ function isSpecialisedForceConduit(weapon: Weapon): boolean {
 }
 
 /**
- * Passion's 2.5E Equipped Psyker Gear Focus Power Bonuses (dh25.txt:2540-2544, 2583-2587, 1674-1675):
- * - Psy Focus (equipped): +5 Poor / +10 Common / +15 Good / +20 Best (non-cumulative across foci / Force Staff conduit)
- * - Psychic Hood (equipped): +5 Poor / +10 Common / +15 Good / +20 Best (stacks with Psy Focus; Psykers only)
+ * Passion's 2.5E Equipped Psyker Gear Bonuses:
+ * - Psy Focus (equipped): +3 Poor / +5 Common / +7 Good / +10 Best to Focus Power tests
+ *   (non-cumulative across foci / Force Staff conduit)
+ * - Psychic Hood (equipped, Psykers only): +1 effective PR (Poor/Common/Good) or +2 effective PR (Best);
+ *   Poor imposes +10 to Psychic Phenomena rolls; Nullification range 5× base PR m (10× for Good/Best).
  */
 export function computePsykerEquippedGear(
   inventory: InventoryItem[] = [],
@@ -438,7 +440,9 @@ export function computePsykerEquippedGear(
 ): {
   psyFocusBonus: number;
   psyFocusLabel: string | null;
-  psychicHoodBonus: number;
+  psychicHoodPrBonus: number;
+  psychicHoodPhenomenaMod: number;
+  psychicHoodNullifyRange: number;
   psychicHoodLabel: string | null;
   totalEquippedFocusBonus: number;
   breakdown: { label: string; value: number }[];
@@ -447,7 +451,9 @@ export function computePsykerEquippedGear(
     return {
       psyFocusBonus: 0,
       psyFocusLabel: null,
-      psychicHoodBonus: 0,
+      psychicHoodPrBonus: 0,
+      psychicHoodPhenomenaMod: 0,
+      psychicHoodNullifyRange: 0,
       psychicHoodLabel: null,
       totalEquippedFocusBonus: 0,
       breakdown: [],
@@ -456,13 +462,17 @@ export function computePsykerEquippedGear(
 
   let psyFocusBonus = 0;
   let psyFocusLabel: string | null = null;
-  let psychicHoodBonus = 0;
+  let psychicHoodPrBonus = 0;
+  let psychicHoodPhenomenaMod = 0;
+  let psychicHoodNullifyRange = 0;
   let psychicHoodLabel: string | null = null;
+  let bestHoodRank = 0;
 
   for (const item of inventory) {
     if (!item.is_equipped) continue;
     const n = (item.name || '').trim().toLowerCase();
     const q = item.quality || 'Common';
+    const qLow = q.trim().toLowerCase();
     if (/\bpsy[\s-]*focus\b/i.test(n) || /\bpsy[\s-]*foci\b/i.test(n)) {
       const bonus = focusBonusForCraft(q);
       if (bonus > psyFocusBonus) {
@@ -470,9 +480,12 @@ export function computePsykerEquippedGear(
         psyFocusLabel = q !== 'Common' ? `Psy Focus [${q}]` : 'Psy Focus';
       }
     } else if (/\bpsychic[\s-]*hood\b/i.test(n)) {
-      const bonus = focusBonusForCraft(q);
-      if (bonus > psychicHoodBonus) {
-        psychicHoodBonus = bonus;
+      const rank = qLow === 'best' ? 4 : qLow === 'good' ? 3 : qLow === 'common' ? 2 : 1;
+      if (rank > bestHoodRank) {
+        bestHoodRank = rank;
+        psychicHoodPrBonus = qLow === 'best' ? 2 : 1;
+        psychicHoodPhenomenaMod = qLow === 'poor' ? 10 : 0;
+        psychicHoodNullifyRange = psyRating * (qLow === 'good' || qLow === 'best' ? 10 : 5);
         psychicHoodLabel = q !== 'Common' ? `Psychic Hood [${q}]` : 'Psychic Hood';
       }
     }
@@ -495,16 +508,15 @@ export function computePsykerEquippedGear(
   if (psyFocusBonus > 0 && psyFocusLabel) {
     breakdown.push({ label: psyFocusLabel, value: psyFocusBonus });
   }
-  if (psychicHoodBonus > 0 && psychicHoodLabel) {
-    breakdown.push({ label: psychicHoodLabel, value: psychicHoodBonus });
-  }
 
   return {
     psyFocusBonus,
     psyFocusLabel,
-    psychicHoodBonus,
+    psychicHoodPrBonus,
+    psychicHoodPhenomenaMod,
+    psychicHoodNullifyRange,
     psychicHoodLabel,
-    totalEquippedFocusBonus: psyFocusBonus + psychicHoodBonus,
+    totalEquippedFocusBonus: psyFocusBonus,
     breakdown,
   };
 }

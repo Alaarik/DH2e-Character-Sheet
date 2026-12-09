@@ -81,11 +81,18 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
   };
 
   const basePR = character.psy_rating || 0;
+  const equippedGearFocus = useMemo(
+    () => computePsykerEquippedGear(character.inventory || [], character.weapons || [], basePR),
+    [character.inventory, character.weapons, basePR]
+  );
   let effectivePR = basePR;
   if (character.current_focus === 'Fettered') {
     effectivePR = Math.ceil(basePR / 2);
   } else if (character.current_focus === 'Push') {
     effectivePR = basePR + (character.current_push_amount || 0);
+  }
+  if (basePR > 0) {
+    effectivePR += equippedGearFocus.psychicHoodPrBonus;
   }
 
   const psykerType = character.psyker_type || 'Bound';
@@ -93,10 +100,6 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
 
   const mainDisc = character.main_discipline || 'None';
   const knownTrees = getKnownTechniqueTrees(character, templates);
-  const equippedGearFocus = useMemo(
-    () => computePsykerEquippedGear(character.inventory || [], character.weapons || [], basePR),
-    [character.inventory, character.weapons, basePR]
-  );
   const customPowerFocus = useMemo(
     () => computeCustomFeaturePowerBonus(character.traits || []),
     [character.traits]
@@ -151,7 +154,7 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
             title={
               combinedFocusBreakdown.length > 0
                 ? `Auto Bonuses: ${combinedFocusBreakdown.map(b => `${b.label} (${b.value >= 0 ? '+' : ''}${b.value})`).join(', ')}${manualFocus !== 0 ? ` · Manual Misc: ${manualFocus >= 0 ? '+' : ''}${manualFocus}` : ''}\nClick to edit Manual Misc Focus bonus.`
-                : 'Click to edit Manual Misc Focus bonus. Equip Psy Focus or Psychic Hood in Inventory to auto-apply their bonuses.'
+                : 'Click to edit Manual Misc Focus bonus. Equip a Psy Focus in Inventory (or Force Staff Conduit) to auto-apply +3/+5/+7/+10; Psychic Hood adds +1/+2 Effective PR.'
             }
           >
             <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Focus Bonus</div>
@@ -224,6 +227,12 @@ export default function PowersTab({ character, update, onManifestPower }: Props)
           <div style={{ textAlign: 'center', minWidth: '80px', background: 'rgba(0,0,0,0.2)', padding: 'var(--space-xs)', borderRadius: 'var(--radius-sm)' }}>
             <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>Effective PR</div>
             <div style={{ fontSize: '1.4rem', fontWeight: 'bold', color: 'var(--color-primary)' }}>{effectivePR}</div>
+            {equippedGearFocus.psychicHoodPrBonus > 0 && (
+              <div style={{ fontSize: '0.62rem', color: '#c4b5fd', marginTop: 1 }}>
+                +{equippedGearFocus.psychicHoodPrBonus} Hood · Nullify {equippedGearFocus.psychicHoodNullifyRange}m
+                {equippedGearFocus.psychicHoodPhenomenaMod > 0 ? ` · +${equippedGearFocus.psychicHoodPhenomenaMod} Phenom` : ''}
+              </div>
+            )}
           </div>
         </div>
 
