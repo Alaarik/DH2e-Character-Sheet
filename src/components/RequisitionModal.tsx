@@ -129,7 +129,6 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
   const [tradeName, setTradeName] = useState<string>('');
   const [tradeAvail, setTradeAvail] = useState<string>('Common');
   const [commerceMod, setCommerceMod] = useState<number>(0);
-  const [paperworkMod, setPaperworkMod] = useState<number>(0);
   const [justification, setJustification] = useState<string>('');
   const [fpPreRollBonus, setFpPreRollBonus] = useState<boolean>(false);
 
@@ -160,8 +159,8 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
         trained: isTrained,
       };
     });
-    return resolvePaperworkTestOption({ intValue: intVal, skills: skillInputs, extraMod: paperworkMod });
-  }, [character?.characteristics, character?.skills, paperworkMod]);
+    return resolvePaperworkTestOption({ intValue: intVal, skills: skillInputs });
+  }, [character?.characteristics, character?.skills]);
 
   const sheetAbilities = useMemo(() => {
     const names = [
@@ -555,7 +554,6 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
           rollPatternTable11: patternMode === 'table11',
           tradeIns: effectiveTradeIns,
           commerceMod,
-          paperworkMod,
           specialJustificationText: justification.trim() || undefined,
           fpPreRollBonus,
         }),
@@ -741,31 +739,10 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
               marginTop: 6,
               borderTop: '1px dashed var(--border-color)',
               paddingTop: 6,
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 8,
-              flexWrap: 'wrap',
             }}
           >
-            <div>
-              📋 <strong>Paperwork Check on Submit:</strong> {paperworkOption.label} — Target <strong>{paperworkOption.target}</strong>{' '}
-              <span style={{ color: 'var(--text-muted)' }}>(Failure auto-denies &amp; consumes 1 slip)</span>
-            </div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.72rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
-              <span>Assist / Mod:</span>
-              <input
-                type="number"
-                className="input"
-                step={10}
-                min={-60}
-                max={60}
-                value={paperworkMod}
-                onChange={e => setPaperworkMod(Math.max(-60, Math.min(60, parseInt(e.target.value, 10) || 0)))}
-                style={{ width: 64, padding: '2px 6px', fontSize: '0.74rem', textAlign: 'center' }}
-                title="Additional modifier for the initial Paperwork Test (e.g. +10 per assisting operative)"
-              />
-            </label>
+            📋 <strong>Step 1 on Discord — Paperwork Form:</strong> {paperworkOption.label} — Target <strong>{paperworkOption.target}</strong>{' '}
+            <span style={{ color: 'var(--text-muted)' }}>(Click 📋 Paperwork on the Discord card to choose Skill/Stat, LoA &amp; Assist mods · Failure auto-denies &amp; consumes 1 slip)</span>
           </div>
         </div>
 
@@ -783,7 +760,7 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
               <strong style={{ color: '#fca5a5' }}>🚫 Requisition Auto-Denied — Improperly Completed Form</strong>
               {sentInfo.paperworkTest && (
                 <div style={{ color: 'var(--text-primary)', marginTop: 3 }}>
-                  📋 <strong>{sentInfo.paperworkTest.label}:</strong> Rolled <code>{sentInfo.paperworkTest.roll}</code> vs <code>{sentInfo.paperworkTest.target}</code> — <strong>{sentInfo.paperworkTest.outcomeStr}</strong>
+                  📋 <strong>{sentInfo.paperworkTest.label}:</strong> Rolled <code>{sentInfo.paperworkTest.roll}</code> vs <code>{sentInfo.paperworkTest.target}</code>{sentInfo.paperworkTest.isLoA ? ' (Law of Averages)' : ''} — <strong>{sentInfo.paperworkTest.outcomeStr}</strong>
                 </div>
               )}
               <div style={{ color: 'var(--text-secondary)', marginTop: 3 }}>
@@ -803,11 +780,11 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
               <strong style={{ color: '#4ade80' }}>✓ Sent to #{sentInfo.channelName}!</strong>
               {sentInfo.paperworkTest && (
                 <div style={{ color: 'var(--text-primary)', marginTop: 3 }}>
-                  📋 <strong>Paperwork Passed:</strong> {sentInfo.paperworkTest.label} — Rolled <code>{sentInfo.paperworkTest.roll}</code> vs <code>{sentInfo.paperworkTest.target}</code> ({sentInfo.paperworkTest.outcomeStr})
+                  📋 <strong>Paperwork Passed:</strong> {sentInfo.paperworkTest.label} — Rolled <code>{sentInfo.paperworkTest.roll}</code> vs <code>{sentInfo.paperworkTest.target}</code>{sentInfo.paperworkTest.isLoA ? ' (Law of Averages)' : ''} ({sentInfo.paperworkTest.outcomeStr})
                 </div>
               )}
               <div style={{ color: 'var(--text-secondary)', marginTop: 3 }}>
-                Reserved <strong>1× {activeSlipMeta.label}</strong> (expended &amp; logged on Roll). Next on the Discord panel: GM reviews &amp; <strong>🏛️ Approves</strong> (adding Institutional Procurement / GM mods if applicable) → you may click <strong>🩸 Sacrifice (+40)</strong> one at a time → click <strong>🎲 Roll Requisition</strong>.
+                Reserved <strong>1× {activeSlipMeta.label}</strong>. Next on Discord: click <strong>📋 Paperwork</strong> to complete the form → GM reviews &amp; <strong>🏛️ Approves</strong> → <strong>🎲 Roll Requisition</strong>.
               </div>
             </div>
           )

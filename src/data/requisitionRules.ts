@@ -804,6 +804,7 @@ export interface PaperworkTestResult extends PaperworkTestOption {
     dos: number;
     isSuccess: boolean;
     outcomeStr: string;
+    isLoA?: boolean;
 }
 
 function matchQualifyingPaperworkLore(skillName: string): string | null {
@@ -818,18 +819,15 @@ function matchQualifyingPaperworkLore(skillName: string): string | null {
 }
 
 /**
- * Determine the best applicable Requisition Form Paperwork Test for a character:
- * - Easy (+30) Common Lore (Adeptus Administratum / Departmento Munitorum / Imperial Guard / Imperial Navy)
- *   if the character possesses (Rank 1+) one of those specialisations, picking the highest total.
- * - Otherwise Routine (+20) Intelligence.
- * - Optional `extraMod` accounts for Assists (+10 each) or situational modifiers, with total test
- *   modifier clamped to [-60, +60] per DH2E rules.
+ * Return all valid Paperwork Test options for a character, sorted best-first:
+ * - Every trained (Rank 1+) qualifying Common Lore specialisation at Easy (+30)
+ * - Routine (+20) Intelligence
  */
-export function resolvePaperworkTestOption(input: {
+export function listPaperworkTestOptions(input: {
     intValue: number;
     skills: PaperworkSkillInput[];
     extraMod?: number;
-}): PaperworkTestOption {
+}): PaperworkTestOption[] {
     const baseInt = Math.max(0, Math.trunc(Number(input.intValue) || 0));
     const extraMod = Number.isFinite(Number(input.extraMod))
         ? Math.max(-60, Math.min(60, Math.trunc(Number(input.extraMod))))
@@ -855,12 +853,11 @@ export function resolvePaperworkTestOption(input: {
         };
     };
 
-    let best: PaperworkTestOption = buildOption('intelligence', 'Routine (+20) Intelligence', baseInt, 20);
+    const options: PaperworkTestOption[] = [];
+    const seenCanon = new Set<string>();
 
     for (const s of input.skills || []) {
         if (!s?.name) continue;
-        // Must actually possess the Common Lore specialisation (Rank 1+ / trained).
-        // If `trained` is explicitly false, skip; if omitted, require total >= baseInt (untrained is -20).
         if (s.trained === false) continue;
         const total = Math.max(0, Math.trunc(Number(s.total) || 0));
         if (s.trained === undefined && total < baseInt) continue;
@@ -868,11 +865,51 @@ export function resolvePaperworkTestOption(input: {
         const canonicalLore = matchQualifyingPaperworkLore(s.name);
         if (!canonicalLore) continue;
 
-        const candidate = buildOption('common_lore', `Easy (+30) Common Lore (${canonicalLore})`, total, 30, s.name);
-        if (candidate.target > best.target || (candidate.target === best.target && best.kind === 'intelligence')) {
-            best = candidate;
+        const cand = buildOption('common_lore', `Easy (+30) Common Lore (${canonicalLore})`, total, 30, s.name);
+        if (!seenCanon.has(canonicalLore)) {
+            seenCanon.add(canonicalLore);
+            options.push(cand);
+        } else {
+            const idx = options.findIndex(o => o.kind === 'common_lore' && o.label.includes(canonicalLore));
+            if (idx >= 0 && cand.target > options[idx].target) options[idx] = cand;
         }
     }
 
-    return best;
+    options.push(buildOption('intelligence', 'Routine (+20) Intelligence', baseInt, 20));
+    options.sort((a, b) => {
+        if (b.target !== a.target) return b.target - a.target;
+        if (a.kind !== b.kind) return a.kind === 'common_lore' ? -1 : 1;
+        return 0;
+    });
+    return options;
+}
+
+/**
+ * Determine the best applicable Requisition Form Paperwork Test for a character:
+ * - Easy (+30) Common Lore (Adeptus Administratum / Departmento Munitorum / Imperial Guard / Imperial Navy)
+ *   if the character possesses (Rank 1+) one of those specialisations, picking the highest total.
+ * - Otherwise Routine (+20) Intelligence.
+ * - Optional `extraMod` accounts for Assists (+10 each) or situational modifiers, with total test
+ *   modifier clamped to [-60, +60] per DH2E rules.
+ */
+export function resolvePaperworkTestOption(input: {
+    intValue: number;
+    skills: PaperworkSkillInput[];
+    extraMod?: number;
+    preferredStatOrSkill?: string;
+}): PaperworkTestOption {
+    const options = listPaperworkTestOptions(input);
+    const pref = String(input.preferredStatOrSkill || '').trim().toLowerCase();
+    if (pref) {
+        if (/^(int|intelligence)$/.test(pref)) {
+            const intOpt = options.find(o => o.kind === 'intelligence');
+            if (intOpt) return intOpt;
+        }
+        const matched = options.find(o =>
+            o.label.toLowerCase().includes(pref)
+            || (o.skillName && o.skillName.toLowerCase().includes(pref))
+        );
+        if (matched) return matched;
+    }
+    return options[0];
 }

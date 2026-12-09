@@ -381,6 +381,7 @@ router.post('/', async (req: Request, res: Response) => {
         tradeIns: Array.isArray(body.tradeIns) ? body.tradeIns : [],
         commerceMod: body.commerceMod !== undefined ? Number(body.commerceMod) : 0,
         paperworkMod: body.paperworkMod !== undefined ? Number(body.paperworkMod) : 0,
+        paperworkLoA: Boolean(body.paperworkLoA),
         specialJustificationText: body.specialJustificationText || undefined,
         fpPreRollBonus: Boolean(body.fpPreRollBonus),
       }),
