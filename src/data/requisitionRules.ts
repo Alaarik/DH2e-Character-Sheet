@@ -807,20 +807,21 @@ export interface PaperworkTestResult extends PaperworkTestOption {
     isLoA?: boolean;
 }
 
-function matchQualifyingPaperworkLore(skillName: string): string | null {
+function matchQualifyingPaperworkLore(skillName: string): { loreGroup: 'Common Lore' | 'Scholastic Lore'; canonical: string } | null {
     const clean = String(skillName || '').trim().toLowerCase();
-    const m = clean.match(/^common\s+lore\s*\(([^)]+)\)$/);
+    const m = clean.match(/^(common|scholastic)\s+lore\s*\(([^)]+)\)$/);
     if (!m) return null;
-    const spec = m[1].trim().replace(/\s+/g, ' ');
+    const loreGroup = m[1] === 'scholastic' ? 'Scholastic Lore' : 'Common Lore';
+    const spec = m[2].trim().replace(/\s+/g, ' ');
     for (const entry of PAPERWORK_QUALIFYING_LORES) {
-        if (entry.aliases.includes(spec)) return entry.canonical;
+        if (entry.aliases.includes(spec)) return { loreGroup, canonical: entry.canonical };
     }
     return null;
 }
 
 /**
  * Return all valid Paperwork Test options for a character, sorted best-first:
- * - Every trained (Rank 1+) qualifying Common Lore specialisation at Easy (+30)
+ * - Every trained (Rank 1+) qualifying Common Lore or Scholastic Lore specialisation at Easy (+30)
  * - Routine (+20) Intelligence
  */
 export function listPaperworkTestOptions(input: {
@@ -854,7 +855,7 @@ export function listPaperworkTestOptions(input: {
     };
 
     const options: PaperworkTestOption[] = [];
-    const seenCanon = new Set<string>();
+    const seenKey = new Map<string, number>();
 
     for (const s of input.skills || []) {
         if (!s?.name) continue;
@@ -862,16 +863,18 @@ export function listPaperworkTestOptions(input: {
         const total = Math.max(0, Math.trunc(Number(s.total) || 0));
         if (s.trained === undefined && total < baseInt) continue;
 
-        const canonicalLore = matchQualifyingPaperworkLore(s.name);
-        if (!canonicalLore) continue;
+        const matched = matchQualifyingPaperworkLore(s.name);
+        if (!matched) continue;
 
-        const cand = buildOption('common_lore', `Easy (+30) Common Lore (${canonicalLore})`, total, 30, s.name);
-        if (!seenCanon.has(canonicalLore)) {
-            seenCanon.add(canonicalLore);
+        const displaySkill = `${matched.loreGroup} (${matched.canonical})`;
+        const cand = buildOption('common_lore', `Easy (+30) ${displaySkill}`, total, 30, s.name);
+        const key = displaySkill.toLowerCase();
+        const existingIdx = seenKey.get(key);
+        if (existingIdx === undefined) {
+            seenKey.set(key, options.length);
             options.push(cand);
-        } else {
-            const idx = options.findIndex(o => o.kind === 'common_lore' && o.label.includes(canonicalLore));
-            if (idx >= 0 && cand.target > options[idx].target) options[idx] = cand;
+        } else if (cand.target > options[existingIdx].target) {
+            options[existingIdx] = cand;
         }
     }
 

@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { CharacterFull } from '../hooks/useCharacter';
 import EditModal from './EditModal';
 import { BASE_SKILLS } from './SkillList';
+import { SPECIALIST_SKILL_OPTIONS } from '../data/specialistSkills';
 import {
   APTITUDE_LIST, CHARACTERISTIC_APTITUDES, CHAR_XP_COSTS, CHAR_ADVANCE_TIERS,
   SKILL_XP_COSTS, SKILL_ADVANCE_TIERS, SKILL_APTITUDES, TALENT_XP_COSTS,
@@ -97,6 +98,8 @@ export default function AdvancementTab({ character, update }: Props) {
   const [talentSearch, setTalentSearch] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState<TalentTemplate | null>(null);
   const [selectedSpec, setSelectedSpec] = useState('');
+  const [specSkillType, setSpecSkillType] = useState<string>('Common Lore');
+  const [specSkillValue, setSpecSkillValue] = useState<string>('');
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
     chars: true, psyRating: true, skills: false, talents: false, powers: false, elite: false, ledger: false
   });
@@ -856,8 +859,17 @@ export default function AdvancementTab({ character, update }: Props) {
               })}
               <div style={{ marginTop: 'var(--space-md)', padding: 'var(--space-sm)', background: 'var(--bg-secondary)', borderRadius: '4px' }}>
                 <div style={{ fontSize: '0.8rem', marginBottom: '8px' }}>Add Specialist Skill</div>
-                <div style={{ display: 'flex', gap: '8px' }}>
-                  <select id="custom-skill-select" className="input" style={{ width: '160px' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <select
+                    id="custom-skill-select"
+                    className="input"
+                    style={{ width: '165px' }}
+                    value={specSkillType}
+                    onChange={e => {
+                      setSpecSkillType(e.target.value);
+                      setSpecSkillValue('');
+                    }}
+                  >
                     <option value="Common Lore">Common Lore ()</option>
                     <option value="Scholastic Lore">Scholastic Lore ()</option>
                     <option value="Forbidden Lore">Forbidden Lore ()</option>
@@ -866,49 +878,75 @@ export default function AdvancementTab({ character, update }: Props) {
                     <option value="Navigate">Navigate ()</option>
                     <option value="Operate">Operate ()</option>
                   </select>
-                  <input id="custom-skill-spec" className="input" placeholder="e.g. War, Tech, Voidfarer, Surface..." style={{ flex: 1 }} />
+                  {SPECIALIST_SKILL_OPTIONS[specSkillType] ? (
+                    <select
+                      id="custom-skill-spec"
+                      className="input"
+                      style={{ flex: 1, minWidth: '180px' }}
+                      value={specSkillValue}
+                      onChange={e => setSpecSkillValue(e.target.value)}
+                    >
+                      <option value="">— Select {specSkillType} —</option>
+                      {SPECIALIST_SKILL_OPTIONS[specSkillType].map(opt => {
+                        const fullName = `${specSkillType} (${opt})`;
+                        const alreadyOwned = character.skills.some(s => s.name.toLowerCase() === fullName.toLowerCase());
+                        return (
+                          <option key={opt} value={opt} disabled={alreadyOwned}>
+                            {opt}{alreadyOwned ? ' (Owned)' : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  ) : (
+                    <input
+                      id="custom-skill-spec"
+                      className="input"
+                      placeholder="e.g. Armourer, Surface, Voidship..."
+                      style={{ flex: 1, minWidth: '180px' }}
+                      value={specSkillValue}
+                      onChange={e => setSpecSkillValue(e.target.value)}
+                    />
+                  )}
                   <button
                     type="button"
                     className="btn btn--primary"
+                    disabled={!specSkillValue.trim()}
                     onClick={() => {
-                      const sel = document.getElementById('custom-skill-select') as HTMLSelectElement;
-                      const input = document.getElementById('custom-skill-spec') as HTMLInputElement;
-                      if (sel && input && input.value.trim()) {
-                        const spec = input.value.trim();
-                        const newName = `${sel.value} (${spec})`;
-                        if (!character.skills.find(s => s.name.toLowerCase() === newName.toLowerCase())) {
-                          const charAbbrev = sel.value === 'Operate' && !/voidship/i.test(spec) ? 'AG' : 'INT';
-                          const baseStat = character.characteristics.find(c => c.abbrev === charAbbrev)?.total || 0;
-                          const catMap: Record<string, string> = {
-                            'Common Lore': 'Common Lore',
-                            'Scholastic Lore': 'Scholastic Lore',
-                            'Forbidden Lore': 'Forbidden Lore',
-                            Linguistics: 'Language',
-                            Trade: 'Trade',
-                            Navigate: 'General',
-                            Operate: 'General',
-                          };
-                          const newSkill = {
-                            id: -Math.random(),
-                            name: newName,
-                            characteristic: charAbbrev,
-                            category: catMap[sel.value] || 'General',
-                            advances: 0,
-                            modifier: 0,
-                            is_custom: 1,
-                            aptitude_1: null,
-                            aptitude_2: null,
-                            talent: 0,
-                            trained: false,
-                            plus_10: false,
-                            plus_20: false,
-                            plus_30: false,
-                            total: Math.max(0, baseStat - 20)
-                          };
-                          update({ skills: [...character.skills, newSkill] });
-                        }
-                        input.value = '';
+                      const spec = specSkillValue.trim();
+                      if (!spec) return;
+                      const newName = `${specSkillType} (${spec})`;
+                      if (!character.skills.find(s => s.name.toLowerCase() === newName.toLowerCase())) {
+                        const charAbbrev = specSkillType === 'Operate' && !/voidship/i.test(spec) ? 'AG' : 'INT';
+                        const baseStat = character.characteristics.find(c => c.abbrev === charAbbrev)?.total || 0;
+                        const catMap: Record<string, string> = {
+                          'Common Lore': 'Common Lore',
+                          'Scholastic Lore': 'Scholastic Lore',
+                          'Forbidden Lore': 'Forbidden Lore',
+                          Linguistics: 'Language',
+                          Trade: 'Trade',
+                          Navigate: 'General',
+                          Operate: 'General',
+                        };
+                        const newSkill = {
+                          id: -Math.random(),
+                          name: newName,
+                          characteristic: charAbbrev,
+                          category: catMap[specSkillType] || 'General',
+                          advances: 0,
+                          modifier: 0,
+                          is_custom: 1,
+                          aptitude_1: null,
+                          aptitude_2: null,
+                          talent: 0,
+                          trained: false,
+                          plus_10: false,
+                          plus_20: false,
+                          plus_30: false,
+                          total: Math.max(0, baseStat - 20)
+                        };
+                        update({ skills: [...character.skills, newSkill] });
                       }
+                      setSpecSkillValue('');
                     }}
                   >Add</button>
                 </div>
