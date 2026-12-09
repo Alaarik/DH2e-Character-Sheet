@@ -1,6 +1,15 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import ChannelSearchSelect from '../components/ChannelSearchSelect';
 
+interface NpcApByLocation {
+  head: number;
+  body: number;
+  leftArm: number;
+  rightArm: number;
+  leftLeg: number;
+  rightLeg: number;
+}
+
 interface Combatant {
   id: string;
   name: string;
@@ -17,10 +26,12 @@ interface Combatant {
   woundsMax?: number;
   healthBadge?: string | null;
   ap?: number;
+  apByLocation?: NpcApByLocation;
   primitiveArmor?: boolean;
   traitAp?: number;
   tb?: number;
   unnaturalT?: number;
+  unnaturalStats?: Record<string, number>;
   daemonic?: number;
   hasUndying?: boolean;
   stats?: Record<string, number>;
@@ -61,10 +72,12 @@ interface NpcTemplate {
   agility: number;
   wounds: number;
   ap: number;
+  apByLocation?: NpcApByLocation;
   primitiveArmor?: boolean;
   traitAp?: number;
   tb: number;
   unnaturalT?: number;
+  unnaturalStats?: Record<string, number>;
   daemonic?: number;
   hasUndying?: boolean;
   canCrit?: boolean;
@@ -127,16 +140,60 @@ interface Props {
 
 const STAT_KEYS = ['WS', 'BS', 'S', 'T', 'AG', 'INT', 'PER', 'WP', 'FEL'] as const;
 
-function emptyTemplateDraft(): Partial<NpcTemplate> & { name: string; stats: Record<string, number>; weapons: string[] } {
+const AP_LOCATIONS: readonly { key: keyof NpcApByLocation; label: string }[] = [
+  { key: 'head', label: 'Head' },
+  { key: 'body', label: 'Body' },
+  { key: 'leftArm', label: 'L.Arm' },
+  { key: 'rightArm', label: 'R.Arm' },
+  { key: 'leftLeg', label: 'L.Leg' },
+  { key: 'rightLeg', label: 'R.Leg' },
+] as const;
+
+function uniformApByLocation(val: number): NpcApByLocation {
+  const n = Math.max(0, Math.trunc(Number(val) || 0));
+  return { head: n, body: n, leftArm: n, rightArm: n, leftLeg: n, rightLeg: n };
+}
+
+function formatApSummary(ap?: number, apByLocation?: NpcApByLocation): string {
+  if (!apByLocation) return `${ap ?? 0}`;
+  const vals = [apByLocation.head, apByLocation.body, apByLocation.leftArm, apByLocation.rightArm, apByLocation.leftLeg, apByLocation.rightLeg];
+  if (vals.every(v => v === vals[0])) return `${vals[0]}`;
+  const arms = apByLocation.leftArm === apByLocation.rightArm
+    ? `A:${apByLocation.leftArm}`
+    : `LA:${apByLocation.leftArm}/RA:${apByLocation.rightArm}`;
+  const legs = apByLocation.leftLeg === apByLocation.rightLeg
+    ? `L:${apByLocation.leftLeg}`
+    : `LL:${apByLocation.leftLeg}/RL:${apByLocation.rightLeg}`;
+  return `H:${apByLocation.head} B:${apByLocation.body} ${arms} ${legs}`;
+}
+
+function formatUnnaturalSummary(unnaturalStats?: Record<string, number>, unnaturalT?: number): string {
+  const entries: string[] = [];
+  for (const k of STAT_KEYS) {
+    const v = Number(unnaturalStats?.[k] ?? (k === 'T' ? unnaturalT : 0)) || 0;
+    if (v > 0) entries.push(`${k}+${v}`);
+  }
+  return entries.length > 0 ? ` · Unnat(${entries.join(', ')})` : '';
+}
+
+function emptyTemplateDraft(): Partial<NpcTemplate> & {
+  name: string;
+  stats: Record<string, number>;
+  unnaturalStats: Record<string, number>;
+  apByLocation: NpcApByLocation;
+  weapons: string[];
+} {
   return {
     name: '',
     agility: 30,
     wounds: 10,
     ap: 2,
+    apByLocation: uniformApByLocation(2),
     primitiveArmor: false,
     traitAp: 0,
     tb: 3,
     unnaturalT: 0,
+    unnaturalStats: { WS: 0, BS: 0, S: 0, T: 0, AG: 0, INT: 0, PER: 0, WP: 0, FEL: 0 },
     daemonic: 0,
     hasUndying: false,
     canCrit: false,
@@ -472,9 +529,18 @@ export default function CombatConsole({ toast }: Props) {
       toast.error('Template name is required.');
       return;
     }
+    const cleanUnnatural: Record<string, number> = {};
+    for (const k of STAT_KEYS) {
+      const v = Math.max(0, Math.trunc(Number(tplDraft.unnaturalStats?.[k] ?? 0) || 0));
+      if (v > 0) cleanUnnatural[k] = v;
+    }
     const data = await apiCall('/api/combat/templates', 'POST', {
       template: {
         ...tplDraft,
+        ap: tplDraft.apByLocation?.body ?? tplDraft.ap ?? 0,
+        apByLocation: tplDraft.apByLocation,
+        unnaturalT: cleanUnnatural.T ?? 0,
+        unnaturalStats: cleanUnnatural,
         id: tplDraft.id && !tplDraft.id.startsWith('builtin_') ? tplDraft.id : undefined,
       },
     });
@@ -495,16 +561,31 @@ export default function CombatConsole({ toast }: Props) {
   };
 
   const loadTemplateIntoEditor = (tpl: NpcTemplate, asClone = false) => {
+    const baseAp = Number(tpl.ap ?? 0) || 0;
+    const apByLocation: NpcApByLocation = {
+      head: tpl.apByLocation?.head ?? baseAp,
+      body: tpl.apByLocation?.body ?? baseAp,
+      leftArm: tpl.apByLocation?.leftArm ?? baseAp,
+      rightArm: tpl.apByLocation?.rightArm ?? baseAp,
+      leftLeg: tpl.apByLocation?.leftLeg ?? baseAp,
+      rightLeg: tpl.apByLocation?.rightLeg ?? baseAp,
+    };
+    const unnaturalStats: Record<string, number> = {
+      WS: 0, BS: 0, S: 0, T: tpl.unnaturalT || 0, AG: 0, INT: 0, PER: 0, WP: 0, FEL: 0,
+      ...(tpl.unnaturalStats || {}),
+    };
     setTplDraft({
       id: asClone || tpl.ownerId === 'builtin' ? undefined : tpl.id,
       name: asClone ? `${tpl.name} (Custom)` : tpl.name,
       agility: tpl.agility,
       wounds: tpl.wounds,
-      ap: tpl.ap,
+      ap: apByLocation.body,
+      apByLocation,
       primitiveArmor: Boolean(tpl.primitiveArmor),
       traitAp: tpl.traitAp || 0,
       tb: tpl.tb,
-      unnaturalT: tpl.unnaturalT || 0,
+      unnaturalT: unnaturalStats.T || 0,
+      unnaturalStats,
       daemonic: tpl.daemonic || 0,
       hasUndying: Boolean(tpl.hasUndying),
       canCrit: Boolean(tpl.canCrit),
@@ -860,7 +941,7 @@ export default function CombatConsole({ toast }: Props) {
                       <option value="">— Custom (no template) —</option>
                       {templates.map(t => (
                         <option key={t.id} value={t.id}>
-                          {t.name}{t.ownerId === 'builtin' ? '' : ' ★'} (HP {t.wounds} · AP {t.ap}{t.primitiveArmor ? 'p' : ''} · TB {t.tb}{t.unnaturalT ? `+${t.unnaturalT}` : ''})
+                          {t.name}{t.ownerId === 'builtin' ? '' : ' ★'} (HP {t.wounds} · AP {formatApSummary(t.ap, t.apByLocation)}{t.primitiveArmor ? 'p' : ''} · TB {t.tb}{formatUnnaturalSummary(t.unnaturalStats, t.unnaturalT)})
                         </option>
                       ))}
                     </select>
@@ -959,12 +1040,12 @@ export default function CombatConsole({ toast }: Props) {
                                   {c.isNpc && (
                                     <>
                                       <span>
-                                        <strong>AP:</strong> {c.ap ?? 0}{c.primitiveArmor ? ' (Prim)' : ''}
+                                        <strong>AP:</strong> {formatApSummary(c.ap, c.apByLocation)}{c.primitiveArmor ? ' (Prim)' : ''}
                                         {c.traitAp ? ` +${c.traitAp} Nat` : ''}
                                       </span>
                                       <span>
                                         <strong>TB:</strong> {c.tb ?? 3}
-                                        {c.unnaturalT ? ` +UT(${c.unnaturalT})` : ''}
+                                        {formatUnnaturalSummary(c.unnaturalStats, c.unnaturalT)}
                                         {c.daemonic ? ` +Dae(${c.daemonic})` : ''}
                                         {c.hasUndying ? ' · Undying' : ''}
                                       </span>
@@ -1252,9 +1333,9 @@ export default function CombatConsole({ toast }: Props) {
                       {tpl.hasUndying && <span className="combat-pill">Undying</span>}
                     </div>
                     <div className="combat-list-item__meta">
-                      Ag {tpl.agility} · HP {tpl.wounds} · AP {tpl.ap}{tpl.primitiveArmor ? 'p' : ''}
+                      Ag {tpl.agility} · HP {tpl.wounds} · AP {formatApSummary(tpl.ap, tpl.apByLocation)}{tpl.primitiveArmor ? 'p' : ''}
                       {tpl.traitAp ? `+${tpl.traitAp}n` : ''} · TB {tpl.tb}
-                      {tpl.unnaturalT ? `+UT(${tpl.unnaturalT})` : ''}
+                      {formatUnnaturalSummary(tpl.unnaturalStats, tpl.unnaturalT)}
                       {tpl.daemonic ? `+Dae(${tpl.daemonic})` : ''}
                       {tpl.weapons.length > 0 ? ` · 🔫 ${tpl.weapons.join(', ')}` : ''}
                     </div>
@@ -1344,15 +1425,6 @@ export default function CombatConsole({ toast }: Props) {
 
             <div className="combat-form-row">
               <div className="combat-field">
-                <label>Worn AP</label>
-                <input
-                  type="number"
-                  className="input"
-                  value={tplDraft.ap ?? 0}
-                  onChange={e => setTplDraft(prev => ({ ...prev, ap: parseInt(e.target.value, 10) || 0 }))}
-                />
-              </div>
-              <div className="combat-field">
                 <label>Natural/Machine AP</label>
                 <input
                   type="number"
@@ -1374,15 +1446,6 @@ export default function CombatConsole({ toast }: Props) {
                 />
               </div>
               <div className="combat-field">
-                <label>Unnatural T (+)</label>
-                <input
-                  type="number"
-                  className="input"
-                  value={tplDraft.unnaturalT ?? 0}
-                  onChange={e => setTplDraft(prev => ({ ...prev, unnaturalT: parseInt(e.target.value, 10) || 0 }))}
-                />
-              </div>
-              <div className="combat-field">
                 <label>Daemonic (+)</label>
                 <input
                   type="number"
@@ -1390,6 +1453,34 @@ export default function CombatConsole({ toast }: Props) {
                   value={tplDraft.daemonic ?? 0}
                   onChange={e => setTplDraft(prev => ({ ...prev, daemonic: parseInt(e.target.value, 10) || 0 }))}
                 />
+              </div>
+            </div>
+
+            <div className="combat-field" style={{ marginTop: 8 }}>
+              <label>Worn AP by Location</label>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 6 }}>
+                {AP_LOCATIONS.map(loc => (
+                  <div key={loc.key} className="combat-stat-cell">
+                    <span>{loc.label}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      className="input"
+                      value={tplDraft.apByLocation?.[loc.key] ?? 0}
+                      onChange={e => {
+                        const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                        setTplDraft(prev => {
+                          const nextLoc = { ...prev.apByLocation, [loc.key]: val };
+                          return {
+                            ...prev,
+                            ap: nextLoc.body,
+                            apByLocation: nextLoc,
+                          };
+                        });
+                      }}
+                    />
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -1429,7 +1520,7 @@ export default function CombatConsole({ toast }: Props) {
             </div>
 
             <div className="combat-field" style={{ marginTop: 8 }}>
-              <label>Characteristics</label>
+              <label>Characteristics &amp; Unnatural (+)</label>
               <div className="combat-stats-grid">
                 {STAT_KEYS.map(k => (
                   <div key={k} className="combat-stat-cell">
@@ -1445,6 +1536,22 @@ export default function CombatConsole({ toast }: Props) {
                           ...(k === 'AG' ? { agility: val } : {}),
                           ...(k === 'T' ? { tb: Math.floor(val / 10) } : {}),
                           stats: { ...prev.stats, [k]: val },
+                        }));
+                      }}
+                    />
+                    <span style={{ fontSize: '0.62rem', opacity: 0.72, marginTop: 2 }}>Unnat</span>
+                    <input
+                      type="number"
+                      min={0}
+                      className="input"
+                      title={`Unnatural ${k} (+)`}
+                      value={tplDraft.unnaturalStats?.[k] ?? 0}
+                      onChange={e => {
+                        const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                        setTplDraft(prev => ({
+                          ...prev,
+                          ...(k === 'T' ? { unnaturalT: val } : {}),
+                          unnaturalStats: { ...prev.unnaturalStats, [k]: val },
                         }));
                       }}
                     />

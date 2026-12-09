@@ -766,3 +766,113 @@ export function rollCommerceInfluenceCost(
         : `–${amount} Influence (1d5[${d5}]–1)`;
     return { mode, amount, d5Roll: d5, label };
 }
+
+// ==================== G-1289 REQUISITION FORM PAPERWORK TEST ====================
+// Verbatim Passion's 2.5E (dh25.txt:4615-4618):
+// Before making a Requisition test, the Operative must correctly complete the necessary paperwork
+// with a Routine (+20) Intelligence test. If the Operative possesses Common Lore
+// (Adeptus Administratum, Departmento Munitorum, Imperial Guard, or Imperial Navy), he may instead
+// make an Easy (+30) Common Lore test using one applicable specialisation.
+// On a failure, the requisition is improperly completed and cannot proceed (auto-denied & slip consumed).
+
+export const PAPERWORK_QUALIFYING_LORES: readonly { canonical: string; aliases: readonly string[] }[] = [
+    { canonical: 'Adeptus Administratum', aliases: ['adeptus administratum', 'administratum'] },
+    { canonical: 'Departmento Munitorum', aliases: ['departmento munitorum', 'munitorum'] },
+    { canonical: 'Imperial Guard', aliases: ['imperial guard', 'astra militarum'] },
+    { canonical: 'Imperial Navy', aliases: ['imperial navy', 'navis imperialis'] },
+] as const;
+
+export interface PaperworkSkillInput {
+    name: string;
+    total: number;
+    trained?: boolean;
+}
+
+export interface PaperworkTestOption {
+    kind: 'common_lore' | 'intelligence';
+    label: string;          // e.g. "Easy (+30) Common Lore (Adeptus Administratum)" or "Routine (+20) Intelligence"
+    skillName?: string;     // Matched sheet skill name if kind === 'common_lore'
+    baseValue: number;      // Base Int or Skill total before difficulty & assist modifiers
+    difficultyMod: number;  // +30 for qualifying Common Lore, +20 for Intelligence
+    extraMod: number;       // Additional modifier (e.g. +10 per assisting operative)
+    totalMod: number;       // difficultyMod + extraMod clamped to [-60, +60] per DH2E
+    target: number;         // Math.max(0, baseValue + totalMod)
+}
+
+export interface PaperworkTestResult extends PaperworkTestOption {
+    roll: number;
+    dos: number;
+    isSuccess: boolean;
+    outcomeStr: string;
+}
+
+function matchQualifyingPaperworkLore(skillName: string): string | null {
+    const clean = String(skillName || '').trim().toLowerCase();
+    const m = clean.match(/^common\s+lore\s*\(([^)]+)\)$/);
+    if (!m) return null;
+    const spec = m[1].trim().replace(/\s+/g, ' ');
+    for (const entry of PAPERWORK_QUALIFYING_LORES) {
+        if (entry.aliases.includes(spec)) return entry.canonical;
+    }
+    return null;
+}
+
+/**
+ * Determine the best applicable Requisition Form Paperwork Test for a character:
+ * - Easy (+30) Common Lore (Adeptus Administratum / Departmento Munitorum / Imperial Guard / Imperial Navy)
+ *   if the character possesses (Rank 1+) one of those specialisations, picking the highest total.
+ * - Otherwise Routine (+20) Intelligence.
+ * - Optional `extraMod` accounts for Assists (+10 each) or situational modifiers, with total test
+ *   modifier clamped to [-60, +60] per DH2E rules.
+ */
+export function resolvePaperworkTestOption(input: {
+    intValue: number;
+    skills: PaperworkSkillInput[];
+    extraMod?: number;
+}): PaperworkTestOption {
+    const baseInt = Math.max(0, Math.trunc(Number(input.intValue) || 0));
+    const extraMod = Number.isFinite(Number(input.extraMod))
+        ? Math.max(-60, Math.min(60, Math.trunc(Number(input.extraMod))))
+        : 0;
+    const buildOption = (
+        kind: 'common_lore' | 'intelligence',
+        baseLabel: string,
+        baseValue: number,
+        difficultyMod: number,
+        skillName?: string
+    ): PaperworkTestOption => {
+        const totalMod = Math.max(-60, Math.min(60, difficultyMod + extraMod));
+        const modSuffix = extraMod !== 0 ? ` (${extraMod > 0 ? '+' : ''}${extraMod} Mod)` : '';
+        return {
+            kind,
+            label: `${baseLabel}${modSuffix}`,
+            skillName,
+            baseValue,
+            difficultyMod,
+            extraMod,
+            totalMod,
+            target: Math.max(0, baseValue + totalMod),
+        };
+    };
+
+    let best: PaperworkTestOption = buildOption('intelligence', 'Routine (+20) Intelligence', baseInt, 20);
+
+    for (const s of input.skills || []) {
+        if (!s?.name) continue;
+        // Must actually possess the Common Lore specialisation (Rank 1+ / trained).
+        // If `trained` is explicitly false, skip; if omitted, require total >= baseInt (untrained is -20).
+        if (s.trained === false) continue;
+        const total = Math.max(0, Math.trunc(Number(s.total) || 0));
+        if (s.trained === undefined && total < baseInt) continue;
+
+        const canonicalLore = matchQualifyingPaperworkLore(s.name);
+        if (!canonicalLore) continue;
+
+        const candidate = buildOption('common_lore', `Easy (+30) Common Lore (${canonicalLore})`, total, 30, s.name);
+        if (candidate.target > best.target || (candidate.target === best.target && best.kind === 'intelligence')) {
+            best = candidate;
+        }
+    }
+
+    return best;
+}

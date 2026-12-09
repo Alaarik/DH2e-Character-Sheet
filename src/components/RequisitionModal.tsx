@@ -20,6 +20,8 @@ import {
   getRecommendedSlipClass,
   calculateRequisition,
   detectSheetRequisitionAbilities,
+  resolvePaperworkTestOption,
+  PaperworkTestResult,
 } from '../data/requisitionRules';
 import {
   PATTERN_FEATURE_TABLES,
@@ -87,7 +89,15 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sentInfo, setSentInfo] = useState<{ channelName: string; finalTarget: number; exceedsCap: boolean } | null>(null);
+  const [sentInfo, setSentInfo] = useState<{
+    channelName: string;
+    finalTarget: number;
+    exceedsCap: boolean;
+    paperworkTest?: PaperworkTestResult;
+    paperworkDenied?: boolean;
+    slipConsumed?: boolean;
+    slipsRemaining?: number;
+  } | null>(null);
   const [slips, setSlips] = useState<SlipWallet>({
     reprobate: Number(character?.req_slips_reprobate ?? 0) || 0,
     auric: Number(character?.req_slips_auric ?? 0) || 0,
@@ -119,6 +129,7 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
   const [tradeName, setTradeName] = useState<string>('');
   const [tradeAvail, setTradeAvail] = useState<string>('Common');
   const [commerceMod, setCommerceMod] = useState<number>(0);
+  const [paperworkMod, setPaperworkMod] = useState<number>(0);
   const [justification, setJustification] = useState<string>('');
   const [fpPreRollBonus, setFpPreRollBonus] = useState<boolean>(false);
 
@@ -131,6 +142,26 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
     const ch = (character?.characteristics || []).find((c: any) => String(c.abbrev || '').toUpperCase() === 'FEL');
     return ch ? Number(ch.total ?? ch.base_value ?? 0) : 0;
   }, [character?.characteristics]);
+
+  const paperworkOption = useMemo(() => {
+    const intCh = (character?.characteristics || []).find((c: any) => String(c.abbrev || '').toUpperCase() === 'INT');
+    const intVal = intCh ? Number(intCh.total ?? intCh.base_value ?? 0) : 0;
+    const skillInputs = (character?.skills || []).map((s: any) => {
+      let rank = -20;
+      if (s.plus_30) rank = 30;
+      else if (s.plus_20) rank = 20;
+      else if (s.plus_10) rank = 10;
+      else if (s.trained) rank = 0;
+      const isTrained = Boolean(s.trained || s.plus_10 || s.plus_20 || s.plus_30);
+      const total = Math.max(0, intVal + rank + Number(s.talent || 0));
+      return {
+        name: String(s.name || ''),
+        total,
+        trained: isTrained,
+      };
+    });
+    return resolvePaperworkTestOption({ intValue: intVal, skills: skillInputs, extraMod: paperworkMod });
+  }, [character?.characteristics, character?.skills, paperworkMod]);
 
   const sheetAbilities = useMemo(() => {
     const names = [
@@ -524,6 +555,7 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
           rollPatternTable11: patternMode === 'table11',
           tradeIns: effectiveTradeIns,
           commerceMod,
+          paperworkMod,
           specialJustificationText: justification.trim() || undefined,
           fpPreRollBonus,
         }),
@@ -541,8 +573,24 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
         channelName: data.channelName,
         finalTarget: data.finalTarget,
         exceedsCap: Boolean(data.exceedsCap),
+        paperworkTest: data.paperworkTest,
+        paperworkDenied: Boolean(data.paperworkDenied),
+        slipConsumed: Boolean(data.slipConsumed),
+        slipsRemaining: data.slipsRemaining,
       });
-      toast?.success(`Posted Requisition for ${itemName} to #${data.channelName}!`);
+      if (data.paperworkDenied) {
+        if (data.slipConsumed && effectiveSlipClass) {
+          setSlips(prev => ({
+            ...prev,
+            [effectiveSlipClass]: typeof data.slipsRemaining === 'number'
+              ? Math.max(0, data.slipsRemaining)
+              : Math.max(0, (prev[effectiveSlipClass] || 0) - 1),
+          }));
+        }
+        toast?.error?.(`Paperwork Test failed — Requisition auto-denied & 1 ${activeSlipMeta.shortLabel} Slip consumed.`);
+      } else {
+        toast?.success(`Posted Requisition for ${itemName} to #${data.channelName}!`);
+      }
     } catch {
       setError('Network error reaching server.');
     } finally {
@@ -686,23 +734,83 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
               ⏱️ Pre-trade modifier is –30 or worse: Negotiation may require 1 Downtime Action (GM discretion).
             </div>
           )}
+          <div
+            style={{
+              fontSize: '0.72rem',
+              color: 'var(--text-secondary)',
+              marginTop: 6,
+              borderTop: '1px dashed var(--border-color)',
+              paddingTop: 6,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div>
+              📋 <strong>Paperwork Check on Submit:</strong> {paperworkOption.label} — Target <strong>{paperworkOption.target}</strong>{' '}
+              <span style={{ color: 'var(--text-muted)' }}>(Failure auto-denies &amp; consumes 1 slip)</span>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.72rem', color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+              <span>Assist / Mod:</span>
+              <input
+                type="number"
+                className="input"
+                step={10}
+                min={-60}
+                max={60}
+                value={paperworkMod}
+                onChange={e => setPaperworkMod(Math.max(-60, Math.min(60, parseInt(e.target.value, 10) || 0)))}
+                style={{ width: 64, padding: '2px 6px', fontSize: '0.74rem', textAlign: 'center' }}
+                title="Additional modifier for the initial Paperwork Test (e.g. +10 per assisting operative)"
+              />
+            </label>
+          </div>
         </div>
 
         {sentInfo && (
-          <div
-            style={{
-              padding: '10px 12px',
-              borderRadius: 'var(--radius-md)',
-              background: 'rgba(74, 222, 128, 0.1)',
-              border: '1px solid rgba(74, 222, 128, 0.45)',
-              fontSize: '0.82rem',
-            }}
-          >
-            <strong style={{ color: '#4ade80' }}>✓ Sent to #{sentInfo.channelName}!</strong>
-            <div style={{ color: 'var(--text-secondary)', marginTop: 3 }}>
-              Reserved <strong>1× {activeSlipMeta.label}</strong> (expended &amp; logged on Roll). Next on the Discord panel: GM reviews &amp; <strong>🏛️ Approves</strong> (adding Institutional Procurement / GM mods if applicable) → you may click <strong>🩸 Sacrifice (+40)</strong> one at a time → click <strong>🎲 Roll Requisition</strong>.
+          sentInfo.paperworkDenied ? (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 'var(--radius-md)',
+                background: 'rgba(248, 113, 113, 0.12)',
+                border: '1px solid rgba(248, 113, 113, 0.55)',
+                fontSize: '0.82rem',
+              }}
+            >
+              <strong style={{ color: '#fca5a5' }}>🚫 Requisition Auto-Denied — Improperly Completed Form</strong>
+              {sentInfo.paperworkTest && (
+                <div style={{ color: 'var(--text-primary)', marginTop: 3 }}>
+                  📋 <strong>{sentInfo.paperworkTest.label}:</strong> Rolled <code>{sentInfo.paperworkTest.roll}</code> vs <code>{sentInfo.paperworkTest.target}</code> — <strong>{sentInfo.paperworkTest.outcomeStr}</strong>
+                </div>
+              )}
+              <div style={{ color: 'var(--text-secondary)', marginTop: 3 }}>
+                Posted to <strong>#{sentInfo.channelName}</strong>. <strong>1× {activeSlipMeta.label}</strong> was consumed &amp; logged on your sheet.
+              </div>
             </div>
-          </div>
+          ) : (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 'var(--radius-md)',
+                background: 'rgba(74, 222, 128, 0.1)',
+                border: '1px solid rgba(74, 222, 128, 0.45)',
+                fontSize: '0.82rem',
+              }}
+            >
+              <strong style={{ color: '#4ade80' }}>✓ Sent to #{sentInfo.channelName}!</strong>
+              {sentInfo.paperworkTest && (
+                <div style={{ color: 'var(--text-primary)', marginTop: 3 }}>
+                  📋 <strong>Paperwork Passed:</strong> {sentInfo.paperworkTest.label} — Rolled <code>{sentInfo.paperworkTest.roll}</code> vs <code>{sentInfo.paperworkTest.target}</code> ({sentInfo.paperworkTest.outcomeStr})
+                </div>
+              )}
+              <div style={{ color: 'var(--text-secondary)', marginTop: 3 }}>
+                Reserved <strong>1× {activeSlipMeta.label}</strong> (expended &amp; logged on Roll). Next on the Discord panel: GM reviews &amp; <strong>🏛️ Approves</strong> (adding Institutional Procurement / GM mods if applicable) → you may click <strong>🩸 Sacrifice (+40)</strong> one at a time → click <strong>🎲 Roll Requisition</strong>.
+              </div>
+            </div>
+          )
         )}
 
         {/* Step 1: Category & Item */}

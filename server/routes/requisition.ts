@@ -380,6 +380,7 @@ router.post('/', async (req: Request, res: Response) => {
         rollPatternTable11: Boolean(body.rollPatternTable11),
         tradeIns: Array.isArray(body.tradeIns) ? body.tradeIns : [],
         commerceMod: body.commerceMod !== undefined ? Number(body.commerceMod) : 0,
+        paperworkMod: body.paperworkMod !== undefined ? Number(body.paperworkMod) : 0,
         specialJustificationText: body.specialJustificationText || undefined,
         fpPreRollBonus: Boolean(body.fpPreRollBonus),
       }),
