@@ -71,21 +71,45 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
   const weapons = character.weapons || [];
   const armor = character.armor || [];
 
-  // Combine them all
+  const isContainerGear = (name?: string | null): boolean => {
+    const low = (name || '').toLowerCase();
+    return /\b(backpack|rucksack|combat vest|tactical vest)\b/.test(low);
+  };
+
+  const hasBackpack = inventory.some(i => /\b(backpack|rucksack)\b/i.test(i.name || ''));
+  const hasCombatVest = inventory.some(i => /\b(combat vest|tactical vest)\b/i.test(i.name || ''));
+
+  const backpackItems = inventory.filter(i => i.container === 'backpack').map(i => ({ ...i, _type: 'item' }));
+  const combatVestItems = inventory.filter(i => i.container === 'combat_vest').map(i => ({ ...i, _type: 'item' }));
+  const looseInventory = inventory.filter(i => i.container !== 'backpack' && i.container !== 'combat_vest');
+
+  // Combine all items for weight & total count
   const items: any[] = [
     ...inventory.map(i => ({ ...i, _type: 'item' })),
     ...weapons.map(w => ({ ...w, _type: 'weapon' })),
     ...armor.map(a => ({ ...a, _type: 'armor' }))
   ];
 
+  // Loose items grouped by category (stowed items live in their Backpack / Combat Vest sections)
+  const looseItems: any[] = [
+    ...looseInventory.map(i => ({ ...i, _type: 'item' })),
+    ...weapons.map(w => ({ ...w, _type: 'weapon' })),
+    ...armor.map(a => ({ ...a, _type: 'armor' }))
+  ];
+
   const groups: Record<string, any[]> = {};
-  for (const item of items) {
-    const cat = item._type === 'weapon' ? item.category : 
-                item._type === 'armor' ? 'Armor' : 
+  for (const item of looseItems) {
+    const cat = item._type === 'weapon' ? item.category :
+                item._type === 'armor' ? 'Armor' :
                 (item.category || 'Misc');
     if (!groups[cat]) groups[cat] = [];
     groups[cat].push(item);
   }
+
+  const calcContainerWeight = (list: InventoryItem[]) =>
+    list.reduce((s, it) => s + (parseFloat(it.weight || '0') || 0) * (it.quantity || 1), 0);
+  const backpackWeight = calcContainerWeight(backpackItems);
+  const combatVestWeight = calcContainerWeight(combatVestItems);
 
   // Calculate total weight (including tracked weapon magazines) and DH2e Carry Capacity
   // (with Beast of Burden +1 SB/TB, Compact half weight, Good/Best Suspensors half weight rounded down)
@@ -190,8 +214,20 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
   };
 
   const handleToggleEquipItem = async (itemId: number) => {
+    const updated = inventory.map(i => {
+      if (i.id !== itemId) return i;
+      const nextEq = !i.is_equipped;
+      // Equipping pulls the item out of a stowed container onto your person
+      return { ...i, is_equipped: nextEq, ...(nextEq ? { container: null } : {}) };
+    });
+    await update({ inventory: updated });
+  };
+
+  const handleMoveItemContainer = async (itemId: number, container: 'backpack' | 'combat_vest' | null) => {
     const updated = inventory.map(i =>
-      i.id === itemId ? { ...i, is_equipped: !i.is_equipped } : i
+      i.id === itemId
+        ? { ...i, container, ...(container ? { is_equipped: false } : {}) }
+        : i
     );
     await update({ inventory: updated });
   };
@@ -646,8 +682,125 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
         </div>
       )}
 
+      {/* Stowed Containers: Backpack & Combat Vest */}
+      {(hasBackpack || backpackItems.length > 0 || hasCombatVest || combatVestItems.length > 0) && (
+        <div style={{ marginBottom: 'var(--space-md)', display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
+          {(hasBackpack || backpackItems.length > 0) && (
+            <div className="glass-card" style={{ padding: '10px 12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: backpackItems.length > 0 ? 6 : 0 }}>
+                <span style={{ fontWeight: 700, fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+                  🎒 Backpack <span style={{ fontWeight: 500, color: 'var(--text-secondary)', fontSize: '0.76rem' }}>({backpackItems.length} item{backpackItems.length !== 1 ? 's' : ''} · {backpackWeight.toFixed(1)} kg)</span>
+                </span>
+                {!hasBackpack && (
+                  <span style={{ fontSize: '0.68rem', color: '#fbbf24' }}>No Backpack item in gear</span>
+                )}
+              </div>
+              {backpackItems.length === 0 ? (
+                <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                  Empty — use the storage dropdown on any item below to stow it here.
+                </div>
+              ) : (
+                backpackItems.map(item => (
+                  <div key={item.id} className="skill-row" onClick={() => handleEdit(item)} style={{ cursor: 'pointer' }}>
+                    <span className="skill-row__name" style={{ flex: 1 }}>
+                      {item.name}
+                      {item.quality && item.quality !== 'Common' && (
+                        <span style={{ marginLeft: '8px', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>[{item.quality}]</span>
+                      )}
+                      {item.description && (
+                        <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginLeft: '8px' }}>
+                          — {item.description.length > 36 ? item.description.slice(0, 36) + '…' : item.description}
+                        </span>
+                      )}
+                    </span>
+                    <select
+                      className="input"
+                      style={{ width: 'auto', padding: '2px 6px', fontSize: '0.7rem', minHeight: 0, flexShrink: 0 }}
+                      value={item.container || ''}
+                      onClick={e => e.stopPropagation()}
+                      onChange={e => {
+                        e.stopPropagation();
+                        const v = e.target.value;
+                        handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' ? v : null);
+                      }}
+                      title="Move item storage location"
+                    >
+                      <option value="">On Person</option>
+                      <option value="backpack">🎒 Backpack</option>
+                      <option value="combat_vest">🦺 Combat Vest</option>
+                    </select>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', minWidth: '28px', textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+                      ×{item.quantity || 1}
+                    </span>
+                    <span className="skill-row__value" style={{ minWidth: '54px' }}>
+                      {item.weight ? (item.weight.toString().includes('kg') ? item.weight : `${item.weight} kg`) : '—'}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {(hasCombatVest || combatVestItems.length > 0) && (
+            <div className="glass-card" style={{ padding: '10px 12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: combatVestItems.length > 0 ? 6 : 0 }}>
+                <span style={{ fontWeight: 700, fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+                  🦺 Combat Vest <span style={{ fontWeight: 500, color: 'var(--text-secondary)', fontSize: '0.76rem' }}>({combatVestItems.length} item{combatVestItems.length !== 1 ? 's' : ''} · {combatVestWeight.toFixed(1)} kg)</span>
+                </span>
+                {!hasCombatVest && (
+                  <span style={{ fontSize: '0.68rem', color: '#fbbf24' }}>No Combat Vest item in gear</span>
+                )}
+              </div>
+              {combatVestItems.length === 0 ? (
+                <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                  Empty — use the storage dropdown on any item below to stow it here.
+                </div>
+              ) : (
+                combatVestItems.map(item => (
+                  <div key={item.id} className="skill-row" onClick={() => handleEdit(item)} style={{ cursor: 'pointer' }}>
+                    <span className="skill-row__name" style={{ flex: 1 }}>
+                      {item.name}
+                      {item.quality && item.quality !== 'Common' && (
+                        <span style={{ marginLeft: '8px', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>[{item.quality}]</span>
+                      )}
+                      {item.description && (
+                        <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginLeft: '8px' }}>
+                          — {item.description.length > 36 ? item.description.slice(0, 36) + '…' : item.description}
+                        </span>
+                      )}
+                    </span>
+                    <select
+                      className="input"
+                      style={{ width: 'auto', padding: '2px 6px', fontSize: '0.7rem', minHeight: 0, flexShrink: 0 }}
+                      value={item.container || ''}
+                      onClick={e => e.stopPropagation()}
+                      onChange={e => {
+                        e.stopPropagation();
+                        const v = e.target.value;
+                        handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' ? v : null);
+                      }}
+                      title="Move item storage location"
+                    >
+                      <option value="">On Person</option>
+                      <option value="backpack">🎒 Backpack</option>
+                      <option value="combat_vest">🦺 Combat Vest</option>
+                    </select>
+                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', minWidth: '28px', textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+                      ×{item.quantity || 1}
+                    </span>
+                    <span className="skill-row__value" style={{ minWidth: '54px' }}>
+                      {item.weight ? (item.weight.toString().includes('kg') ? item.weight : `${item.weight} kg`) : '—'}
+                    </span>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Items by Category */}
-      {sortedCategories.length === 0 ? (
+      {items.length === 0 ? (
         <div className="empty-state">
           <div className="empty-state__icon">⬡</div>
           <p className="empty-state__text">No gear acquired yet.</p>
@@ -704,6 +857,24 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                     </span>
                   )}
                 </span>
+                {item._type === 'item' && !isContainerGear(item.name) && (
+                  <select
+                    className="input"
+                    style={{ width: 'auto', padding: '2px 6px', fontSize: '0.7rem', minHeight: 0, flexShrink: 0 }}
+                    value={item.container || ''}
+                    onClick={e => e.stopPropagation()}
+                    onChange={e => {
+                      e.stopPropagation();
+                      const v = e.target.value;
+                      handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' ? v : null);
+                    }}
+                    title="Move item into Backpack or Combat Vest"
+                  >
+                    <option value="">On Person</option>
+                    <option value="backpack">🎒 Backpack</option>
+                    <option value="combat_vest">🦺 Combat Vest</option>
+                  </select>
+                )}
                 {item._type === 'item' && isInventoryItemEquippable(item) && (
                   <button
                     type="button"
@@ -897,6 +1068,28 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                 </select>
               </label>
             </div>
+            {!isContainerGear(editingItem.name) && (
+              <label className="stat-edit-form__label">
+                Storage Location
+                <select
+                  className="input"
+                  value={editingItem.container || ''}
+                  onChange={e => {
+                    const v = e.target.value;
+                    const nextCont = v === 'backpack' || v === 'combat_vest' ? v : null;
+                    setEditingItem({
+                      ...editingItem,
+                      container: nextCont,
+                      ...(nextCont ? { is_equipped: false } : {}),
+                    });
+                  }}
+                >
+                  <option value="">On Person (Carried)</option>
+                  <option value="backpack">🎒 Backpack</option>
+                  <option value="combat_vest">🦺 Combat Vest</option>
+                </select>
+              </label>
+            )}
             {/* Show quality-specific effects for Armor Mods */}
             {editingItem.effects && editingItem.category === 'Armor Mod' && (
               <div style={{ marginTop: 'var(--space-sm)', padding: 'var(--space-sm)', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)' }}>

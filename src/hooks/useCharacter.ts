@@ -164,6 +164,7 @@ export interface InventoryItem {
   quality?: string;
   req_mod?: number | null;
   is_equipped?: boolean;
+  container?: 'backpack' | 'combat_vest' | null;
   // Quality-specific effects (for Armor Mods)
   effects?: {
     poor: string | null;

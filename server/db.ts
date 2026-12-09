@@ -361,6 +361,9 @@ try {
 try {
   db.exec(`ALTER TABLE inventory_items ADD COLUMN is_equipped BOOLEAN DEFAULT 0`);
 } catch {}
+try {
+  db.exec(`ALTER TABLE inventory_items ADD COLUMN container TEXT`);
+} catch {}
 
 // Idempotent migration: normalize Tested on Terra, reclassify non-trait Features, stack Not Quite Human (X),
 // and ensure all 7 mandatory G-1289 character generation Features exist on every Character Sheet

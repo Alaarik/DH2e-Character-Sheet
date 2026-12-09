@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { parseChoiceString, resolveAptitudeDuplicate, hasPickOne, ALL_APTITUDES, PRIMARY_CHARACTERISTICS, CHAR_ABBREVS, CHAR_FULL } from '../data/chargenData';
 import { CHARACTERISTIC_APTITUDES } from '../data/advancementData';
 import { parseDivinationEffect, ParsedDivination } from '../data/divinationParser';
+import { createMagazine, getDefaultMagWeight } from '../data/magazineUtils';
 
 interface Props {
   onComplete: (data: any) => void;
@@ -182,9 +183,10 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   const [rolledInsanity, setRolledInsanity] = useState<number | null>(null);
   const [insanityManual, setInsanityManual] = useState<string>('');
   
-  // Rogue Psyker state
+  // Rogue Psyker & Psychic Potential state
   const [rolledRogueCorruption, setRolledRogueCorruption] = useState<number | null>(null);
   const [rogueCorruptionManual, setRogueCorruptionManual] = useState<string>('');
+  const [psychicPotential, setPsychicPotential] = useState<number>(4);
 
   // Elite Advance state
   const [selectedEliteAdvances, setSelectedEliteAdvances] = useState<string[]>([]);
@@ -473,7 +475,21 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       }
     }
 
-    const finalFate = (fateManual ? parseInt(fateManual) : (rolledFate ?? (parseInt(selHomeworld?.fate) || 0))) + (burnedFateForDivination ? -1 : 0) + (burnedFateForPointBuy ? -1 : 0) + (parsedDiv?.fate || 0);
+    const isPsykerSelected = selectedEliteAdvances.includes('Psyker');
+    const isSanctionedStart = isPsykerSelected && Boolean(selBackground?.name?.includes('Telepathica'));
+    const minStartingPotential = isPsykerSelected
+      ? (isSanctionedStart ? 2 : 1) + (hwAltActive && hwAlt?.psyRatingBonus ? hwAlt.psyRatingBonus : 0)
+      : 4;
+    const effectivePsychicPotential = isPsykerSelected ? Math.max(minStartingPotential, psychicPotential) : 4;
+    const burnedFateForPr5 = isPsykerSelected && effectivePsychicPotential === 5;
+    const finalFate = Math.max(
+      0,
+      (fateManual ? parseInt(fateManual) : (rolledFate ?? (parseInt(selHomeworld?.fate) || 0)))
+        + (burnedFateForDivination ? -1 : 0)
+        + (burnedFateForPointBuy ? -1 : 0)
+        + (burnedFateForPr5 ? -1 : 0)
+        + (parsedDiv?.fate || 0)
+    );
     const finalWounds = (woundsManual ? parseInt(woundsManual) : (rolledWounds ?? 10)) + (parsedDiv?.wounds || 0);
     const finalInsanity = (insanityManual ? parseInt(insanityManual) : (rolledInsanity ?? 0)) + (parsedDiv?.insanity || 0);
     
@@ -924,10 +940,34 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     const kitArmor: any[] = [];
     const kitInventory: any[] = [];
 
+    // Helper: create 4 full magazines (1 loaded in weapon + 3 spare in pouch) for Reprobate Kit ranged weapons
+    const buildKitMagazines = (weapon: { name: string; family?: string | null; weapon_class?: string | null; magazine?: number | null }) => {
+      const cap = Number(weapon.magazine || 0);
+      if (!Number.isFinite(cap) || cap <= 0) return [];
+      const magW = getDefaultMagWeight({
+        name: weapon.name,
+        family: weapon.family || null,
+        weapon_class: weapon.weapon_class || null,
+      });
+      return [
+        createMagazine(cap, 'Standard', cap, true, magW),
+        createMagazine(cap, 'Standard', cap, false, magW),
+        createMagazine(cap, 'Standard', cap, false, magW),
+        createMagazine(cap, 'Standard', cap, false, magW),
+      ];
+    };
+
     // Ranged weapon
     if (isOgryn) {
       // Ogryn gets Ripper Gun
       const ripperTemplate = weaponTemplates.find((w: any) => w.name === 'Melee Attached Ripper Gun');
+      const ripperMag = ripperTemplate?.magazine || null;
+      const ripperMags = buildKitMagazines({
+        name: 'Melee Attached Ripper Gun',
+        family: ripperTemplate?.family || null,
+        weapon_class: ripperTemplate?.weapon_class || null,
+        magazine: ripperMag,
+      });
       kitWeapons.push({
         name: 'Melee Attached Ripper Gun',
         display_name: 'Melee Attached Ripper Gun',
@@ -939,7 +979,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         damage: ripperTemplate?.damage || null,
         type: ripperTemplate?.type || null,
         pen: ripperTemplate?.pen || 0,
-        magazine: ripperTemplate?.magazine || null,
+        magazine: ripperMag,
+        current_ammo: ripperMag || null,
+        magazines: ripperMags,
         qualities: ripperTemplate?.qualities || [],
         weight: ripperTemplate?.weight || null,
         mods: [],
@@ -950,6 +992,13 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     } else if (kitRangedChoice) {
       const rangedTemplate = weaponTemplates.find((w: any) => w.name === kitRangedChoice);
       const quality = kitRangedChoice === 'Heavy Stubber' ? 'Poor' : 'Common';
+      const rangedMag = rangedTemplate?.magazine || null;
+      const rangedMags = buildKitMagazines({
+        name: kitRangedChoice,
+        family: rangedTemplate?.family || null,
+        weapon_class: rangedTemplate?.weapon_class || null,
+        magazine: rangedMag,
+      });
       kitWeapons.push({
         name: kitRangedChoice,
         display_name: kitRangedChoice,
@@ -961,7 +1010,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         damage: rangedTemplate?.damage || null,
         type: rangedTemplate?.type || null,
         pen: rangedTemplate?.pen || 0,
-        magazine: rangedTemplate?.magazine || null,
+        magazine: rangedMag,
+        current_ammo: rangedMag || null,
+        magazines: rangedMags,
         qualities: rangedTemplate?.qualities || [],
         weight: rangedTemplate?.weight || null,
         mods: [{ name: 'Red Dot Laser Sight' }, { name: 'Silencer' }],
@@ -1158,6 +1209,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         wounds: { method: woundsMethod, rolled: rolledWounds, entered: woundsManual.trim() || null, final: adjustedWounds },
         insanity: { method: insanityMethod, rolled: rolledInsanity, entered: insanityManual.trim() || null, final: finalInsanity },
         corruption: { method: corruptionMethod, rolled: rolledRogueCorruption, entered: rogueCorruptionManual.trim() || null, final: finalCorruption },
+        ...(isPsykerSelected ? { psychicPotential: { value: effectivePsychicPotential, burnedFate: burnedFateForPr5 } } : {}),
       },
       hasManualEntry,
     };
@@ -1174,6 +1226,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       insanity_points: finalInsanity,
       corruption: finalCorruption,
       psy_rating: finalPsyRating,
+      psychic_potential: effectivePsychicPotential,
       traits: charTraits,
       elite_advances: selectedEliteAdvances,
       influence: finalInfluence,
@@ -2610,6 +2663,46 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 <input className="input" type="number" style={{ width: 65 }} placeholder="Manual" value={insanityManual !== '' ? insanityManual : (rolledInsanity ?? '')} onChange={e => setInsanityManual(e.target.value)} />
               </div>
             </div>
+
+            {/* Psyker Psychic Potential (PR Potential) */}
+            {selectedEliteAdvances.includes('Psyker') && (() => {
+              const isSanctionedPreview = Boolean(selBackground?.name?.includes('Telepathica'));
+              const minPot = (isSanctionedPreview ? 2 : 1) + (hwAltActive && hwAlt?.psyRatingBonus ? hwAlt.psyRatingBonus : 0);
+              const curPot = Math.max(minPot, psychicPotential);
+              const baseFatePreview = (fateManual ? parseInt(fateManual, 10) : (rolledFate ?? (parseInt(selHomeworld?.fate) || 0)))
+                + (burnedFateForDivination ? -1 : 0)
+                + (burnedFateForPointBuy ? -1 : 0);
+              const fateAfterPr5 = baseFatePreview - 1;
+              return (
+                <div style={{ flex: 1, minWidth: 190 }}>
+                  <div className="stat-edit-form__label" style={{ color: '#c4b5fd' }}>
+                    PR Potential (Max Base PR)
+                  </div>
+                  <select
+                    className="input"
+                    value={curPot}
+                    onChange={e => setPsychicPotential(Math.max(minPot, parseInt(e.target.value, 10) || 4))}
+                  >
+                    {[1, 2, 3, 4, 5].map(p => (
+                      <option key={p} value={p} disabled={p < minPot}>
+                        {p === 4
+                          ? 'PR Potential 4 (Standard Max)'
+                          : p === 5
+                            ? 'PR Potential 5 (Burns 1 Fate Point)'
+                            : `PR Potential ${p}${p < minPot ? ` (below starting PR ${minPot})` : ''}`}
+                      </option>
+                    ))}
+                  </select>
+                  {curPot === 5 && (
+                    <div style={{ fontSize: '0.7rem', color: fateAfterPr5 < 1 ? '#f87171' : '#fbbf24', marginTop: 4 }}>
+                      {fateAfterPr5 < 1
+                        ? `⚠️ Burning 1 Fate Point leaves ${Math.max(0, fateAfterPr5)} Max Fate (check Fate roll/burns).`
+                        : `🔥 PR Potential 5 burns 1 Fate Point (${baseFatePreview} → ${fateAfterPr5} Max Fate).`}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Rogue Psyker Corruption (conditionally shown) */}
             {selectedEliteAdvances.includes('Psyker') && !selBackground?.name?.includes('Telepathica') && (

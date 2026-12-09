@@ -59,6 +59,40 @@ export default function ArmorTab({ character, update }: Props) {
       || templates.find(t => t.name.toLowerCase() === clean);
   };
 
+  const parseLocationsFromStr = (locStr: string): Location[] => {
+    const s = locStr.toLowerCase();
+    if (s.includes('all')) return [...LOCATIONS];
+    const res: Location[] = [];
+    if (s.includes('head')) res.push('Head');
+    if (s.includes('body') || s.includes('torso')) res.push('Body');
+    if (s.includes('l.arm') || s.includes('left arm')) res.push('Left Arm');
+    if (s.includes('r.arm') || s.includes('right arm')) res.push('Right Arm');
+    if (s.includes('arms')) {
+      if (!res.includes('Left Arm')) res.push('Left Arm');
+      if (!res.includes('Right Arm')) res.push('Right Arm');
+    }
+    if (s.includes('l.leg') || s.includes('left leg')) res.push('Left Leg');
+    if (s.includes('r.leg') || s.includes('right leg')) res.push('Right Leg');
+    if (s.includes('legs')) {
+      if (!res.includes('Left Leg')) res.push('Left Leg');
+      if (!res.includes('Right Leg')) res.push('Right Leg');
+    }
+    return res;
+  };
+
+  const getCoveredLocations = (armorName: string): Location[] => {
+    const locSuffixMatch = armorName.match(/\(([^)]+)\)\s*$/);
+    const locSuffixRaw = locSuffixMatch ? locSuffixMatch[1].toLowerCase() : '';
+    const hasLocationSuffix = Boolean(
+      locSuffixRaw && /(?:head|body|arms|legs|l\.arm|r\.arm|l\.leg|r\.leg|left arm|right arm|left leg|right leg)/.test(locSuffixRaw)
+    );
+    if (hasLocationSuffix) {
+      return parseLocationsFromStr(locSuffixRaw);
+    }
+    const tmpl = findArmorTemplate(armorName);
+    return tmpl ? parseLocationsFromStr(tmpl.location || '') : [];
+  };
+
   // Surface any Armor items sitting in inventory_items (e.g. legacy requisitions or custom Armor items)
   // so they are immediately selectable on the Armor tab and cleanly promoted to character_armor on equip.
   const inventoryArmorItems = useMemo(() => {
@@ -125,40 +159,10 @@ export default function ArmorTab({ character, update }: Props) {
 
       if (targetIndex >= 0) {
         const selectedArmor = newArmorList[targetIndex];
-        const tmpl = findArmorTemplate(selectedArmor.name);
-        const locSuffixMatch = selectedArmor.name.match(/\(([^)]+)\)\s*$/);
-        const locSuffixRaw = locSuffixMatch ? locSuffixMatch[1].toLowerCase() : '';
-        const hasLocationSuffix = Boolean(
-          locSuffixRaw && /(?:head|body|arms|legs|l\.arm|r\.arm|l\.leg|r\.leg)/.test(locSuffixRaw)
-        );
-
         let applyToAll = false;
         let coveredLocations: Location[] = [loc];
 
-        const parseLocationsFromStr = (locStr: string): Location[] => {
-          const s = locStr.toLowerCase();
-          if (s.includes('all')) return [...LOCATIONS];
-          const res: Location[] = [];
-          if (s.includes('head')) res.push('Head');
-          if (s.includes('body')) res.push('Body');
-          if (s.includes('l.arm') || s.includes('left arm')) res.push('Left Arm');
-          if (s.includes('r.arm') || s.includes('right arm')) res.push('Right Arm');
-          if (s.includes('arms')) {
-            if (!res.includes('Left Arm')) res.push('Left Arm');
-            if (!res.includes('Right Arm')) res.push('Right Arm');
-          }
-          if (s.includes('l.leg') || s.includes('left leg')) res.push('Left Leg');
-          if (s.includes('r.leg') || s.includes('right leg')) res.push('Right Leg');
-          if (s.includes('legs')) {
-            if (!res.includes('Left Leg')) res.push('Left Leg');
-            if (!res.includes('Right Leg')) res.push('Right Leg');
-          }
-          return res;
-        };
-
-        const candidateLocations = hasLocationSuffix
-          ? parseLocationsFromStr(locSuffixRaw)
-          : (tmpl ? parseLocationsFromStr(tmpl.location || '') : []);
+        const candidateLocations = getCoveredLocations(selectedArmor.name);
 
         if (candidateLocations.length > 1) {
           applyToAll = window.confirm(`Would you like to deploy this armor to all its covered locations (${candidateLocations.join(', ')})?`);
@@ -258,8 +262,18 @@ export default function ArmorTab({ character, update }: Props) {
     const apValue = (eq?.ap || 0) + slotEffects.modFlatAp + customFeatAp.flatAp + tb + traitArmor.bonusAp;
     const allSlotBadges = [...slotEffects.conditionalBadges, ...customFeatAp.badges];
     
-    // Available armors: either currently unequipped or equipped in THIS exact slot
-    const available = character.armor ? character.armor.filter(a => a.location === 'Unequipped' || a.location === loc || !a.location) : [];
+    const canFitSlot = (armorName: string): boolean => {
+      const covered = getCoveredLocations(armorName);
+      // If armor has known covered locations, only show it for matching slots (e.g. Flak Vest -> Body only).
+      // Unknown/custom homebrew armor with no template/location suffix remains selectable anywhere.
+      return covered.length === 0 || covered.includes(loc);
+    };
+
+    // Available armors: currently equipped in THIS exact slot, or unequipped AND covers this location
+    const available = character.armor
+      ? character.armor.filter(a => a.location === loc || ((!a.location || a.location === 'Unequipped') && canFitSlot(a.name)))
+      : [];
+    const slotInventoryArmorItems = inventoryArmorItems.filter(inv => canFitSlot(inv.name));
 
     return (
       <div className="armor-slot glass-card" style={{ gridArea: areaName, display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', textAlign: 'center' }}>
@@ -295,7 +309,7 @@ export default function ArmorTab({ character, update }: Props) {
           {available.map(a => (
             <option key={a.id} value={a.id}>{a.quality && a.quality !== 'Common' ? `[${a.quality}] ` : ''}{a.name} (+{a.ap})</option>
           ))}
-          {inventoryArmorItems.map(inv => {
+          {slotInventoryArmorItems.map(inv => {
             const { ap, quality } = resolveInventoryArmorStats(inv);
             return (
               <option key={`inv-${inv.id}`} value={`inv:${inv.id}`} disabled={!templatesLoaded}>
