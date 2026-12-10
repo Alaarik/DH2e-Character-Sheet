@@ -206,6 +206,14 @@ router.get('/:id', (req: Request, res: Response) => {
     SELECT * FROM requisition_slip_log WHERE character_id = ? ORDER BY id DESC LIMIT 100
   `).all(charId);
 
+  const xp_log = db.prepare(`
+    SELECT * FROM xp_log WHERE character_id = ? ORDER BY id DESC LIMIT 100
+  `).all(charId);
+
+  const influence_log = db.prepare(`
+    SELECT * FROM influence_log WHERE character_id = ? ORDER BY id DESC LIMIT 100
+  `).all(charId);
+
   let parsedChargenLog: any = null;
   if (typeof character.chargen_log === 'string') {
     try {
@@ -238,6 +246,8 @@ router.get('/:id', (req: Request, res: Response) => {
     talents,
     xp_purchases,
     slip_log,
+    xp_log,
+    influence_log,
   });
 });
 
@@ -964,6 +974,154 @@ router.post('/import', async (req: Request, res: Response) => {
     console.error('Import error:', error);
     res.status(400).json({ error: error.message || 'Failed to import character' });
   }
+});
+
+// POST /api/characters/:id/xp-log — Adjust total_xp by delta with a required reason and log it
+router.post('/:id/xp-log', (req: Request, res: Response) => {
+  const user = req.user!;
+  const charId = parseInt(String(req.params.id), 10);
+  const canAccessAll = isGmOrAdmin(user.role);
+  const delta = Math.trunc(Number(req.body?.delta));
+  const reason = String(req.body?.reason || '').trim().substring(0, 240);
+
+  if (!Number.isFinite(delta) || delta === 0) {
+    res.status(400).json({ error: 'A non-zero XP amount is required.' });
+    return;
+  }
+  if (!reason) {
+    res.status(400).json({ error: 'A reason is required to adjust XP.' });
+    return;
+  }
+
+  const character = (canAccessAll
+    ? db.prepare(`SELECT id, discord_user_id, total_xp FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id, discord_user_id, total_xp FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, user.discord_id)) as
+    | { id: number; discord_user_id: string; total_xp?: number }
+    | undefined;
+
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const source = canAccessAll && character.discord_user_id !== user.discord_id ? 'gm' : 'manual';
+  const result = db.transaction(() => {
+    const cur = Number(character.total_xp ?? 0) || 0;
+    const next = Math.max(0, cur + delta);
+    db.prepare(`UPDATE characters SET total_xp = ?, updated_at = datetime('now') WHERE id = ?`).run(next, character.id);
+    db.prepare(`
+      INSERT INTO xp_log (character_id, delta, balance_after, source, reason, actor_discord_id, actor_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(character.id, delta, next, source, reason, user.discord_id, user.username || null);
+    const xp_log = db.prepare(`SELECT * FROM xp_log WHERE character_id = ? ORDER BY id DESC LIMIT 100`).all(character.id);
+    return { total_xp: next, xp_log };
+  })();
+
+  res.json(result);
+});
+
+// DELETE /api/characters/:id/xp-log/:logId — GM/Admin only: delete a log row and reverse its delta
+router.delete('/:id/xp-log/:logId', (req: Request, res: Response) => {
+  const user = req.user!;
+  if (!isGmOrAdmin(user.role)) {
+    res.status(403).json({ error: 'Only GMs or Admins can delete XP log entries.' });
+    return;
+  }
+  const charId = parseInt(String(req.params.id), 10);
+  const logId = parseInt(String(req.params.logId), 10);
+  const row = db.prepare(`SELECT id, delta FROM xp_log WHERE id = ? AND character_id = ?`).get(logId, charId) as
+    | { id: number; delta: number }
+    | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'XP log entry not found' });
+    return;
+  }
+
+  const result = db.transaction(() => {
+    const ch = db.prepare(`SELECT total_xp FROM characters WHERE id = ?`).get(charId) as { total_xp?: number } | undefined;
+    const cur = Number(ch?.total_xp ?? 0) || 0;
+    const next = Math.max(0, cur - row.delta);
+    db.prepare(`DELETE FROM xp_log WHERE id = ? AND character_id = ?`).run(logId, charId);
+    db.prepare(`UPDATE characters SET total_xp = ?, updated_at = datetime('now') WHERE id = ?`).run(next, charId);
+    const xp_log = db.prepare(`SELECT * FROM xp_log WHERE character_id = ? ORDER BY id DESC LIMIT 100`).all(charId);
+    return { total_xp: next, xp_log };
+  })();
+
+  res.json(result);
+});
+
+// POST /api/characters/:id/influence-log — Adjust influence by delta with a required reason and log it
+router.post('/:id/influence-log', (req: Request, res: Response) => {
+  const user = req.user!;
+  const charId = parseInt(String(req.params.id), 10);
+  const canAccessAll = isGmOrAdmin(user.role);
+  const delta = Math.trunc(Number(req.body?.delta));
+  const reason = String(req.body?.reason || '').trim().substring(0, 240);
+
+  if (!Number.isFinite(delta) || delta === 0) {
+    res.status(400).json({ error: 'A non-zero Influence amount is required.' });
+    return;
+  }
+  if (!reason) {
+    res.status(400).json({ error: 'A reason is required to adjust Influence.' });
+    return;
+  }
+
+  const character = (canAccessAll
+    ? db.prepare(`SELECT id, discord_user_id, influence FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id, discord_user_id, influence FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, user.discord_id)) as
+    | { id: number; discord_user_id: string; influence?: number }
+    | undefined;
+
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const source = canAccessAll && character.discord_user_id !== user.discord_id ? 'gm' : 'manual';
+  const result = db.transaction(() => {
+    const cur = Number(character.influence ?? 0) || 0;
+    const next = Math.max(0, cur + delta);
+    db.prepare(`UPDATE characters SET influence = ?, updated_at = datetime('now') WHERE id = ?`).run(next, character.id);
+    db.prepare(`
+      INSERT INTO influence_log (character_id, delta, balance_after, source, reason, actor_discord_id, actor_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(character.id, delta, next, source, reason, user.discord_id, user.username || null);
+    const influence_log = db.prepare(`SELECT * FROM influence_log WHERE character_id = ? ORDER BY id DESC LIMIT 100`).all(character.id);
+    return { influence: next, influence_log };
+  })();
+
+  res.json(result);
+});
+
+// DELETE /api/characters/:id/influence-log/:logId — GM/Admin only: delete a log row and reverse its delta
+router.delete('/:id/influence-log/:logId', (req: Request, res: Response) => {
+  const user = req.user!;
+  if (!isGmOrAdmin(user.role)) {
+    res.status(403).json({ error: 'Only GMs or Admins can delete Influence log entries.' });
+    return;
+  }
+  const charId = parseInt(String(req.params.id), 10);
+  const logId = parseInt(String(req.params.logId), 10);
+  const row = db.prepare(`SELECT id, delta FROM influence_log WHERE id = ? AND character_id = ?`).get(logId, charId) as
+    | { id: number; delta: number }
+    | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Influence log entry not found' });
+    return;
+  }
+
+  const result = db.transaction(() => {
+    const ch = db.prepare(`SELECT influence FROM characters WHERE id = ?`).get(charId) as { influence?: number } | undefined;
+    const cur = Number(ch?.influence ?? 0) || 0;
+    const next = Math.max(0, cur - row.delta);
+    db.prepare(`DELETE FROM influence_log WHERE id = ? AND character_id = ?`).run(logId, charId);
+    db.prepare(`UPDATE characters SET influence = ?, updated_at = datetime('now') WHERE id = ?`).run(next, charId);
+    const influence_log = db.prepare(`SELECT * FROM influence_log WHERE character_id = ? ORDER BY id DESC LIMIT 100`).all(charId);
+    return { influence: next, influence_log };
+  })();
+
+  res.json(result);
 });
 
 export default router;

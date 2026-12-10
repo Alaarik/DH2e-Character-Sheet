@@ -606,4 +606,150 @@ router.patch('/users/:discordId/characters/:name/slips/log/:reqId', (req: Reques
   res.json({ ok: info.changes > 0, updated: info.changes });
 });
 
+/**
+ * POST /api/bot/mission-rewards
+ * Atomically distribute Mission Rewards (XP, Influence, and Requisition Slips) to participating characters.
+ * Idempotent per (missionId, character_id) so retries or duplicate clicks never double-award.
+ */
+router.post('/mission-rewards', (req: Request, res: Response) => {
+  const missionId = String(req.body?.missionId || '').trim().substring(0, 80);
+  const missionTitle = String(req.body?.missionTitle || 'Mission').trim().substring(0, 140);
+  const gmDiscordId = String(req.body?.gmDiscordId || '').trim() || null;
+  const gmName = String(req.body?.gmName || 'GM').trim().substring(0, 80);
+  const rewards = Array.isArray(req.body?.rewards) ? req.body.rewards : [];
+
+  if (!missionId || rewards.length === 0) {
+    res.status(400).json({ error: 'missionId and non-empty rewards array are required' });
+    return;
+  }
+
+  const slipCols: Record<string, string> = {
+    reprobate: 'req_slips_reprobate',
+    auric: 'req_slips_auric',
+    exemplar: 'req_slips_exemplar',
+  };
+
+  const results: Array<{
+    characterName: string;
+    discordUserId: string;
+    status: 'applied' | 'already_applied' | 'not_found';
+    xpDelta: number;
+    xpAfter?: number;
+    influenceDelta: number;
+    influenceAfter?: number;
+    slipClass?: string;
+    slipDelta?: number;
+    slipsAfter?: number;
+  }> = [];
+
+  for (const r of rewards) {
+    const discordUserId = String(r?.discordUserId || '').trim();
+    const characterName = String(r?.characterName || '').trim();
+    const xpDelta = Math.trunc(Number(r?.xpDelta || 0)) || 0;
+    const influenceDelta = Math.trunc(Number(r?.influenceDelta || 0)) || 0;
+    const slipDelta = Math.max(0, Math.trunc(Number(r?.slipDelta || 0)) || 0);
+    const slipClassRaw = String(r?.slipClass || '').trim().toLowerCase();
+    const slipCol = slipCols[slipClassRaw] || null;
+    const note = String(r?.note || '').trim().substring(0, 160);
+    const reason = note ? `Mission: ${missionTitle} — ${note}` : `Mission: ${missionTitle}`;
+
+    let character = (discordUserId
+      ? db.prepare(`
+          SELECT id, name, discord_user_id, total_xp, influence, req_slips_reprobate, req_slips_auric, req_slips_exemplar
+          FROM characters WHERE discord_user_id = ? AND LOWER(name) = LOWER(?) LIMIT 1
+        `).get(discordUserId, characterName)
+      : undefined) as any;
+
+    if (!character && characterName) {
+      character = db.prepare(`
+        SELECT id, name, discord_user_id, total_xp, influence, req_slips_reprobate, req_slips_auric, req_slips_exemplar
+        FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1
+      `).get(characterName) as any;
+    }
+
+    if (!character) {
+      results.push({
+        characterName: characterName || 'Unknown',
+        discordUserId,
+        status: 'not_found',
+        xpDelta,
+        influenceDelta,
+        slipClass: slipCol ? slipClassRaw : undefined,
+        slipDelta,
+      });
+      continue;
+    }
+
+    // Idempotency check across xp_log, influence_log, and requisition_slip_log
+    const dupXp = db.prepare(`SELECT id FROM xp_log WHERE character_id = ? AND mission_id = ? LIMIT 1`).get(character.id, missionId);
+    const dupInf = db.prepare(`SELECT id FROM influence_log WHERE character_id = ? AND mission_id = ? LIMIT 1`).get(character.id, missionId);
+    const dupSlip = db.prepare(`SELECT id FROM requisition_slip_log WHERE character_id = ? AND req_id = ? LIMIT 1`).get(character.id, `mission:${missionId}`);
+    if (dupXp || dupInf || dupSlip) {
+      results.push({
+        characterName: character.name,
+        discordUserId: character.discord_user_id,
+        status: 'already_applied',
+        xpDelta,
+        xpAfter: Number(character.total_xp ?? 0) || 0,
+        influenceDelta,
+        influenceAfter: Number(character.influence ?? 0) || 0,
+        slipClass: slipCol ? slipClassRaw : undefined,
+        slipDelta,
+      });
+      continue;
+    }
+
+    const applied = db.transaction(() => {
+      const curXp = Number(character.total_xp ?? 0) || 0;
+      const curInf = Number(character.influence ?? 0) || 0;
+      const nextXp = Math.max(0, curXp + xpDelta);
+      const nextInf = Math.max(0, curInf + influenceDelta);
+
+      if (xpDelta !== 0) {
+        db.prepare(`UPDATE characters SET total_xp = ?, updated_at = datetime('now') WHERE id = ?`).run(nextXp, character.id);
+        db.prepare(`
+          INSERT INTO xp_log (character_id, delta, balance_after, source, reason, mission_id, actor_discord_id, actor_name)
+          VALUES (?, ?, ?, 'mission', ?, ?, ?, ?)
+        `).run(character.id, xpDelta, nextXp, reason, missionId, gmDiscordId, gmName);
+      }
+
+      if (influenceDelta !== 0) {
+        db.prepare(`UPDATE characters SET influence = ?, updated_at = datetime('now') WHERE id = ?`).run(nextInf, character.id);
+        db.prepare(`
+          INSERT INTO influence_log (character_id, delta, balance_after, source, reason, mission_id, actor_discord_id, actor_name)
+          VALUES (?, ?, ?, 'mission', ?, ?, ?, ?)
+        `).run(character.id, influenceDelta, nextInf, reason, missionId, gmDiscordId, gmName);
+      }
+
+      let slipsAfter: number | undefined;
+      if (slipDelta > 0 && slipCol) {
+        const curSlips = Number(character[slipCol] ?? 0) || 0;
+        slipsAfter = curSlips + slipDelta;
+        db.prepare(`UPDATE characters SET ${slipCol} = ?, updated_at = datetime('now') WHERE id = ?`).run(slipsAfter, character.id);
+        db.prepare(`
+          INSERT INTO requisition_slip_log (character_id, slip_class, delta, action, mission_name, note, req_id)
+          VALUES (?, ?, ?, 'mission', ?, ?, ?)
+        `).run(character.id, slipClassRaw, slipDelta, missionTitle, note || `Awarded by ${gmName}`, `mission:${missionId}`);
+      }
+
+      return { nextXp, nextInf, slipsAfter };
+    })();
+
+    results.push({
+      characterName: character.name,
+      discordUserId: character.discord_user_id,
+      status: 'applied',
+      xpDelta,
+      xpAfter: applied.nextXp,
+      influenceDelta,
+      influenceAfter: applied.nextInf,
+      slipClass: slipCol ? slipClassRaw : undefined,
+      slipDelta,
+      slipsAfter: applied.slipsAfter,
+    });
+  }
+
+  res.json({ ok: true, missionId, results });
+});
+
 export default router;

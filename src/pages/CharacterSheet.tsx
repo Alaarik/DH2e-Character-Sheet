@@ -15,6 +15,7 @@ import FeaturesTab from '../components/FeaturesTab';
 import SendRollModal, { PendingRoll } from '../components/SendRollModal';
 import RequisitionModal from '../components/RequisitionModal';
 import RequisitionSlipsModal from '../components/RequisitionSlipsModal';
+import ResourceLogModal from '../components/ResourceLogModal';
 import PortraitModal from '../components/PortraitModal';
 import PortraitLightbox from '../components/PortraitLightbox';
 import OperativeFlairBadge from '../components/OperativeFlairBadge';
@@ -79,6 +80,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
   const [pendingRoll, setPendingRoll] = useState<PendingRoll | null>(null);
   const [showRequisitionModal, setShowRequisitionModal] = useState(false);
   const [showSlipsModal, setShowSlipsModal] = useState(false);
+  const [showInfluenceLogModal, setShowInfluenceLogModal] = useState(false);
   const [showPortraitModal, setShowPortraitModal] = useState(false);
   const [showPortraitLightbox, setShowPortraitLightbox] = useState(false);
 
@@ -659,7 +661,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                 </div>
               </div>
 
-              <div className="resource-item" onClick={() => { setEditField('influence'); setEditValue(String(character.influence || 0)); }}>
+              <div className="resource-item" onClick={() => setShowInfluenceLogModal(true)} title="Click to adjust Influence and view Influence Log">
                 <span className="resource-item__icon">⚔</span>
                 <div className="resource-item__info">
                   <div className="resource-item__label">Influence</div>
@@ -880,7 +882,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
         })()}
 
         {activeTab === 'advancement' && (
-          <AdvancementTab character={character} update={update} />
+          <AdvancementTab character={character} update={update} isGmOrAdmin={isGmOrAdmin} onReload={reload} />
         )}
       </div>
 
@@ -1801,6 +1803,23 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
           }}
           onOpenSlipTracker={() => setShowSlipsModal(true)}
           toast={toast}
+        />
+      )}
+
+      {/* Influence Ledger Modal */}
+      {showInfluenceLogModal && (
+        <ResourceLogModal
+          mode="influence"
+          characterId={character.id}
+          characterName={character.name}
+          currentValue={character.influence || 0}
+          entries={character.influence_log || []}
+          isGmOrAdmin={isGmOrAdmin}
+          onClose={() => setShowInfluenceLogModal(false)}
+          onUpdated={async () => {
+            await reload();
+            toast.success('Influence updated & logged.');
+          }}
         />
       )}
 

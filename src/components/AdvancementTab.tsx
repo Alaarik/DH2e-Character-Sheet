@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { CharacterFull } from '../hooks/useCharacter';
 import EditModal from './EditModal';
+import ResourceLogModal from './ResourceLogModal';
 import { BASE_SKILLS } from './SkillList';
 import { SPECIALIST_SKILL_OPTIONS } from '../data/specialistSkills';
 import {
@@ -73,6 +74,8 @@ export interface EliteAdvanceTemplate {
 interface Props {
   character: CharacterFull;
   update: (updates: Record<string, unknown>) => Promise<void>;
+  isGmOrAdmin?: boolean;
+  onReload?: () => Promise<void>;
 }
 
 type DistributiveOmit<T, K extends keyof any> = T extends any ? Omit<T, K> : never;
@@ -80,7 +83,7 @@ type PendingCartDraft = DistributiveOmit<CartItem, 'id' | 'isFree' | 'freeReason
 
 const STACKABLE_TALENT_RE = /^(infused knowledge|jaded|undisciplined psyker|armour-monger)/i;
 
-export default function AdvancementTab({ character, update }: Props) {
+export default function AdvancementTab({ character, update, isGmOrAdmin = false, onReload }: Props) {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [advisory, setAdvisory] = useState<{
     removedSource: string;
@@ -1239,20 +1242,21 @@ export default function AdvancementTab({ character, update }: Props) {
         )}
       </div>
 
-      {/* Edit Total XP Modal */}
+      {/* XP Ledger Modal */}
       {editingXp && (
-        <EditModal title="Edit Total XP" onClose={() => setEditingXp(false)}>
-          <div className="stat-edit-form">
-            <label className="stat-edit-form__label">
-              Total Experience Points
-              <input className="input" type="number" value={xpValue} onChange={e => setXpValue(parseInt(e.target.value) || 0)} autoFocus />
-            </label>
-          </div>
-          <div className="modal-sheet__actions">
-            <button className="btn" onClick={() => setEditingXp(false)}>Cancel</button>
-            <button className="btn btn--primary" onClick={async () => { await update({ total_xp: xpValue }); setEditingXp(false); }}>Save</button>
-          </div>
-        </EditModal>
+        <ResourceLogModal
+          mode="xp"
+          characterId={character.id}
+          characterName={character.name}
+          currentValue={character.total_xp || 0}
+          secondaryNote={`Spent: ${xpUsed.toLocaleString()} XP · Remaining: ${xpRemaining.toLocaleString()} XP`}
+          entries={character.xp_log || []}
+          isGmOrAdmin={Boolean(isGmOrAdmin)}
+          onClose={() => setEditingXp(false)}
+          onUpdated={async () => {
+            if (onReload) await onReload();
+          }}
+        />
       )}
 
       {/* Add Aptitude Modal */}

@@ -234,6 +234,8 @@ export interface CharacterFull {
   req_slips_auric?: number;
   req_slips_exemplar?: number;
   slip_log?: any[];
+  xp_log?: any[];
+  influence_log?: any[];
   current_focus: 'Fettered' | 'Unfettered' | 'Push';
   current_push_amount: number;
   heretic_pips: number;
