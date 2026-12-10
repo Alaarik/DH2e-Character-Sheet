@@ -67,6 +67,15 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
     }
   }, [showTemplateModal]);
 
+  // Fetch armor templates once so Equip on Armor rows knows covered hit locations
+  useEffect(() => {
+    if (armorTemplates.length > 0) return;
+    fetch('/api/armor/templates', { credentials: 'include' })
+      .then(res => res.json())
+      .then(data => { if (Array.isArray(data)) setArmorTemplates(data); })
+      .catch(() => {});
+  }, []);
+
   const inventory = character.inventory || [];
   const weapons = character.weapons || [];
   const armor = character.armor || [];
@@ -173,17 +182,94 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
   };
 
   const handleEdit = (item: any) => {
-    if (item._type === 'weapon') {
-      setEditingWeapon(item);
-    } else if (item._type === 'armor') {
-      // For now, no edit armor modal exists, just allow delete
-      if (window.confirm(`Delete ${item.name}?`)) {
-        update({ armor: armor.filter(a => a.id !== item.id) });
-      }
-    } else {
-      setIsNew(false);
-      setEditingItem(item);
+    // Weapons and Armor are edited in the Combat / Armor tabs; only Gear items open the Gear edit modal
+    if (item._type === 'weapon' || item._type === 'armor') {
+      return;
     }
+    setIsNew(false);
+    setEditingItem(item);
+  };
+
+  const handleToggleEquipWeapon = async (weaponId: number) => {
+    const updated = weapons.map(w =>
+      w.id === weaponId ? { ...w, is_equipped: !w.is_equipped } : w
+    );
+    await update({ weapons: updated });
+  };
+
+  const getArmorCoveredLocations = (armorName: string): string[] => {
+    const allLocs = ['Head', 'Left Arm', 'Body', 'Right Arm', 'Left Leg', 'Right Leg'];
+    const parseLocs = (str: string): string[] => {
+      const s = str.toLowerCase();
+      if (s.includes('all')) return [...allLocs];
+      const res: string[] = [];
+      if (s.includes('head')) res.push('Head');
+      if (s.includes('body') || s.includes('torso')) res.push('Body');
+      if (s.includes('l.arm') || s.includes('left arm')) res.push('Left Arm');
+      if (s.includes('r.arm') || s.includes('right arm')) res.push('Right Arm');
+      if (s.includes('arms')) {
+        if (!res.includes('Left Arm')) res.push('Left Arm');
+        if (!res.includes('Right Arm')) res.push('Right Arm');
+      }
+      if (s.includes('l.leg') || s.includes('left leg')) res.push('Left Leg');
+      if (s.includes('r.leg') || s.includes('right leg')) res.push('Right Leg');
+      if (s.includes('legs')) {
+        if (!res.includes('Left Leg')) res.push('Left Leg');
+        if (!res.includes('Right Leg')) res.push('Right Leg');
+      }
+      return res;
+    };
+    const suffixMatch = armorName.match(/\(([^)]+)\)\s*$/);
+    const suffixRaw = suffixMatch ? suffixMatch[1].toLowerCase() : '';
+    if (suffixRaw && /(?:head|body|torso|arms|legs|l\.arm|r\.arm|l\.leg|r\.leg|left arm|right arm|left leg|right leg)/.test(suffixRaw)) {
+      const parsed = parseLocs(suffixRaw);
+      if (parsed.length > 0) return parsed;
+    }
+    const clean = armorName
+      .replace(/\s*\((?:(?:head|body|arms|legs|left arm|right arm|left leg|right leg|l\.arm|r\.arm|l\.leg|r\.leg)(?:\s*\/\s*)?)+\)\s*$/i, '')
+      .trim()
+      .toLowerCase();
+    const tmpl = armorTemplates.find((t: any) => String(t.name || '').toLowerCase() === armorName.toLowerCase())
+      || armorTemplates.find((t: any) => String(t.name || '').toLowerCase() === clean);
+    if (tmpl?.location) {
+      const parsed = parseLocs(String(tmpl.location));
+      if (parsed.length > 0) return parsed;
+    }
+    return ['Body'];
+  };
+
+  const handleToggleEquipArmor = async (armorId: number) => {
+    const target = armor.find(a => a.id === armorId);
+    if (!target) return;
+    const isEquipped = Boolean(target.location && target.location !== 'Unequipped');
+    if (isEquipped) {
+      const updated = armor.map(a => a.id === armorId ? { ...a, location: 'Unequipped' } : a);
+      await update({ armor: updated });
+      return;
+    }
+
+    const coveredLocations = getArmorCoveredLocations(target.name);
+    let newArmorList = armor.map(a =>
+      a.id !== armorId && a.location && coveredLocations.includes(a.location)
+        ? { ...a, location: 'Unequipped' }
+        : a
+    );
+    newArmorList = newArmorList.map(a =>
+      a.id === armorId ? { ...a, location: coveredLocations[0] } : a
+    );
+    for (let i = 1; i < coveredLocations.length; i++) {
+      const loc = coveredLocations[i];
+      const alreadySame = newArmorList.some(a => a.location === loc && a.name === target.name);
+      if (!alreadySame) {
+        newArmorList.push({
+          ...target,
+          id: Date.now() + i,
+          location: loc,
+          mods: target.mods ? [...target.mods] : [],
+        });
+      }
+    }
+    await update({ armor: newArmorList });
   };
 
   const handleSaveItem = async () => {
@@ -811,10 +897,17 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
             <div className="skill-category">{category}</div>
             {groups[category].map(item => (
               <div
-                key={item.id}
+                key={`${item._type}-${item.id}`}
                 className="skill-row"
                 onClick={() => handleEdit(item)}
-                style={{ cursor: 'pointer' }}
+                style={{ cursor: item._type === 'item' ? 'pointer' : 'default' }}
+                title={
+                  item._type === 'weapon'
+                    ? 'Equip/Unequip here · Edit in Combat tab'
+                    : item._type === 'armor'
+                      ? 'Equip/Unequip here · Edit in Armor tab'
+                      : undefined
+                }
               >
                 <span className="skill-row__name" style={{ flex: 1 }}>
                   {item.name || item.display_name}
@@ -875,6 +968,51 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                     <option value="combat_vest">🦺 Combat Vest</option>
                   </select>
                 )}
+                {item._type === 'weapon' && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{
+                      padding: '2px 8px',
+                      fontSize: '0.7rem',
+                      minWidth: '64px',
+                      textAlign: 'center',
+                      flexShrink: 0,
+                      borderColor: item.is_equipped ? 'var(--theme-color)' : undefined,
+                      color: item.is_equipped ? 'var(--theme-color)' : undefined,
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleEquipWeapon(item.id);
+                    }}
+                  >
+                    {item.is_equipped ? 'Unequip' : 'Equip'}
+                  </button>
+                )}
+                {item._type === 'armor' && (() => {
+                  const isArmorEq = Boolean(item.location && item.location !== 'Unequipped');
+                  return (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{
+                        padding: '2px 8px',
+                        fontSize: '0.7rem',
+                        minWidth: '64px',
+                        textAlign: 'center',
+                        flexShrink: 0,
+                        borderColor: isArmorEq ? 'var(--theme-color)' : undefined,
+                        color: isArmorEq ? 'var(--theme-color)' : undefined,
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleEquipArmor(item.id);
+                      }}
+                    >
+                      {isArmorEq ? 'Unequip' : 'Equip'}
+                    </button>
+                  );
+                })()}
                 {item._type === 'item' && isInventoryItemEquippable(item) && (
                   <button
                     type="button"
