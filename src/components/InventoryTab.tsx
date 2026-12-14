@@ -242,6 +242,31 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
     await update({ weapons: updated });
   };
 
+  const handleDeleteWeapon = async (weaponId: number, label: string) => {
+    if (!window.confirm(`Delete weapon "${label}" from your character?`)) return;
+    await update({ weapons: weapons.filter(w => w.id !== weaponId) });
+  };
+
+  const handleDeleteArmor = async (armorId: number, label: string) => {
+    const target = armor.find(a => a.id === armorId);
+    if (!target) return;
+    if (!window.confirm(`Delete armor "${label}" from your character?`)) return;
+    const isEq = Boolean(target.location && target.location !== 'Unequipped');
+    if (isEq) {
+      // Remove all equipped hit-location rows belonging to this worn piece/suit
+      const targetNameLow = (target.name || '').trim().toLowerCase();
+      const targetQualLow = (target.quality || 'common').trim().toLowerCase();
+      const updated = armor.filter(a => !(
+        Boolean(a.location && a.location !== 'Unequipped') &&
+        (a.name || '').trim().toLowerCase() === targetNameLow &&
+        (a.quality || 'common').trim().toLowerCase() === targetQualLow
+      ));
+      await update({ armor: updated });
+    } else {
+      await update({ armor: armor.filter(a => a.id !== armorId) });
+    }
+  };
+
   const getArmorCoveredLocations = (armorName: string): string[] => {
     const allLocs = ['Head', 'Left Arm', 'Body', 'Right Arm', 'Left Leg', 'Right Leg'];
     const setPiece = lookupArmorSetPiece(armorName);
@@ -1049,38 +1074,66 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                     </select>
                   )}
                   {item._type === 'weapon' && (
-                    <button
-                      type="button"
-                      className="btn gear-row__btn"
-                      style={{
-                        borderColor: item.is_equipped ? 'var(--theme-color)' : undefined,
-                        color: item.is_equipped ? 'var(--theme-color)' : undefined,
-                      }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleToggleEquipWeapon(item.id);
-                      }}
-                    >
-                      {item.is_equipped ? 'Unequip' : 'Equip'}
-                    </button>
-                  )}
-                  {item._type === 'armor' && (() => {
-                    const isArmorEq = Boolean(item.location && item.location !== 'Unequipped');
-                    return (
+                    <>
                       <button
                         type="button"
                         className="btn gear-row__btn"
                         style={{
-                          borderColor: isArmorEq ? 'var(--theme-color)' : undefined,
-                          color: isArmorEq ? 'var(--theme-color)' : undefined,
+                          borderColor: item.is_equipped ? 'var(--theme-color)' : undefined,
+                          color: item.is_equipped ? 'var(--theme-color)' : undefined,
                         }}
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleToggleEquipArmor(item.id);
+                          handleToggleEquipWeapon(item.id);
                         }}
                       >
-                        {isArmorEq ? 'Unequip' : 'Equip'}
+                        {item.is_equipped ? 'Unequip' : 'Equip'}
                       </button>
+                      <button
+                        type="button"
+                        className="btn btn--danger"
+                        style={{ padding: '3px 6px', fontSize: '0.72rem', minHeight: 26, flexShrink: 0 }}
+                        title="Delete weapon"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteWeapon(item.id, item.display_name || item.name);
+                        }}
+                      >
+                        🗑️
+                      </button>
+                    </>
+                  )}
+                  {item._type === 'armor' && (() => {
+                    const isArmorEq = Boolean(item.location && item.location !== 'Unequipped');
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          className="btn gear-row__btn"
+                          style={{
+                            borderColor: isArmorEq ? 'var(--theme-color)' : undefined,
+                            color: isArmorEq ? 'var(--theme-color)' : undefined,
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleEquipArmor(item.id);
+                          }}
+                        >
+                          {isArmorEq ? 'Unequip' : 'Equip'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--danger"
+                          style={{ padding: '3px 6px', fontSize: '0.72rem', minHeight: 26, flexShrink: 0 }}
+                          title="Delete armor"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteArmor(item.id, item.name);
+                          }}
+                        >
+                          🗑️
+                        </button>
+                      </>
                     );
                   })()}
                   {item._type === 'item' && isInventoryItemEquippable(item) && (
