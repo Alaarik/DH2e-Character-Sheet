@@ -102,7 +102,7 @@ export default function App() {
           <div className="dataslate-bezel-left-label">
             <div className="dataslate-aquila-isolate">
               <div className="dataslate-bezel-aquila-wrapper">
-                <img src="/crt-aquila.png" className="dataslate-bezel-aquila-img" alt="" />
+                <img src="/crt-aquila.png?v=2" className="dataslate-bezel-aquila-img" alt="" />
               </div>
             </div>
             <span className="dataslate-bezel-text">IMPERIUM DATA SLATE Model 75.RT&#8209;E1.41K</span>
@@ -197,7 +197,7 @@ export default function App() {
           {/* Mobile Top Command Bar (visible only on <= 768px where left bezel is hidden) */}
           <div className="mobile-top-bar">
             <div className="mobile-top-bar__brand">
-              <img src="/crt-aquila.png" alt="" className="mobile-top-bar__aquila" />
+              <img src="/crt-aquila.png?v=2" alt="" className="mobile-top-bar__aquila" />
               <span>G-1289</span>
             </div>
             <div className="mobile-top-bar__actions">

@@ -99,7 +99,7 @@ body {
   background-color: #0f1011;
   background-image: 
     radial-gradient(circle at 50% 50%, rgba(20, 20, 20, 0.6) 0%, rgba(0, 0, 0, 0.9) 100%),
-    url('/crt-aquila.png');
+    url('/crt-aquila.png?v=2');
   background-size: cover, 500px;
   background-position: center, center top 50px;
   background-repeat: no-repeat, no-repeat;
@@ -333,13 +333,14 @@ a {
   right: 10px;
   width: 120px;
   height: 160px;
-  background-image: url('/crt-inquisition.png');
+  background-image: url('/crt-inquisition.png?v=2');
   background-size: contain;
   background-position: center;
   background-repeat: no-repeat;
   opacity: 0.3;
   pointer-events: none;
   z-index: 1;
+  mix-blend-mode: screen;
   filter: drop-shadow(0 0 6px rgba(51, 255, 51, 0.35));
   animation: crt-inq-flicker 4s ease-in-out infinite;
 }
@@ -360,13 +361,14 @@ a {
   right: 12px;
   width: 130px;
   height: 64px;
-  background-image: url('/crt-aquila.png');
+  background-image: url('/crt-aquila.png?v=2');
   background-size: contain;
   background-position: center;
   background-repeat: no-repeat;
   opacity: 0.28;
   pointer-events: none;
   z-index: 1;
+  mix-blend-mode: screen;
   filter: drop-shadow(0 0 6px rgba(51, 255, 51, 0.35));
   animation: crt-aquila-flicker 5s ease-in-out infinite;
 }

@@ -39,7 +39,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
           <div className="dataslate-bezel-left-label">
             <div className="dataslate-aquila-isolate">
               <div className="dataslate-bezel-aquila-wrapper">
-                <img src="/crt-aquila.png" className="dataslate-bezel-aquila-img" alt="" />
+                <img src="/crt-aquila.png?v=2" className="dataslate-bezel-aquila-img" alt="" />
               </div>
             </div>
             <span className="dataslate-bezel-text">IMPERIUM DATA SLATE Model 75.RT&#8209;E1.41K</span>
@@ -60,7 +60,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
 
               <div className="dataslate-login-card">
                 <div className="dataslate-login-emblem">
-                  <img src="/crt-aquila.png" alt="Imperial Aquila" className="dataslate-login-aquila" />
+                  <img src="/crt-aquila.png?v=2" alt="Imperial Aquila" className="dataslate-login-aquila" />
                 </div>
 
                 <div className="dataslate-login-kicker">INQUISITORIAL TASK FORCE G-1289</div>
