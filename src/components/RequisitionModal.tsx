@@ -126,6 +126,7 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
   const [useFellowship, setUseFellowship] = useState<boolean>(false);
   const [selectedAvailIds, setSelectedAvailIds] = useState<string[]>([]);
   const [tradeIns, setTradeIns] = useState<TradeInEntry[]>([]);
+  const [tradeSearch, setTradeSearch] = useState<string>('');
   const [tradeName, setTradeName] = useState<string>('');
   const [tradeAvail, setTradeAvail] = useState<string>('Common');
   const [commerceMod, setCommerceMod] = useState<number>(0);
@@ -493,8 +494,17 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
         maxQty: Math.max(1, Number(inv.quantity ?? 1) || 1),
       });
     }
+    items.sort((a, b) => b.bonus - a.bonus || a.name.localeCompare(b.name));
     return items;
   }, [catalog, character?.weapons, character?.armor, character?.inventory]);
+
+  const filteredOwnedTradeables = useMemo(() => {
+    const q = tradeSearch.trim().toLowerCase();
+    if (!q) return ownedTradeables;
+    return ownedTradeables.filter(
+      o => o.name.toLowerCase().includes(q) || o.tag.toLowerCase().includes(q) || o.availability.toLowerCase().includes(q)
+    );
+  }, [ownedTradeables, tradeSearch]);
 
   const handleAddOwnedTradeIn = (key: string) => {
     if (!key || tradeIns.length >= 10) return;
@@ -1273,26 +1283,67 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
               Trade-In Items (2.5E: Req Mod –10 or harder = |Mod|/2, +0 or easier = +5 · Removed on Success)
             </label>
             {ownedTradeables.length > 0 && (
-              <select
-                className="input"
-                value=""
-                disabled={tradeIns.length >= 10}
-                onChange={e => {
-                  if (e.target.value) handleAddOwnedTradeIn(e.target.value);
-                }}
-              >
-                <option value="">🎒 Pick an item from {character.name}'s Inventory…</option>
-                {ownedTradeables.map(o => {
-                  const used = tradeIns.filter(t => t.sourceType === o.sourceType && t.sourceId === o.sourceId).length;
-                  const rem = o.maxQty - used;
-                  const qtyLabel = o.maxQty > 1 ? ` (×${rem} left)` : '';
-                  return (
-                    <option key={o.key} value={o.key} disabled={rem <= 0}>
-                      [{o.tag}] {o.name}{qtyLabel} — {o.availability} (+{o.bonus}){rem <= 0 ? ' [offered]' : ''}
-                    </option>
-                  );
-                })}
-              </select>
+              <div style={{ border: '1px solid var(--border-subtle)', borderRadius: 6, padding: 6, background: 'rgba(255,255,255,0.02)', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input
+                    className="input"
+                    style={{ fontSize: '0.78rem', padding: '4px 8px', flex: 1 }}
+                    placeholder={`🔍 Filter ${character.name}'s ${ownedTradeables.length} sheet items (Weapons, Armour, Gear)…`}
+                    value={tradeSearch}
+                    onChange={e => setTradeSearch(e.target.value)}
+                  />
+                  <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                    {filteredOwnedTradeables.length}/{ownedTradeables.length}
+                  </span>
+                </div>
+                <div style={{ maxHeight: 170, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  {filteredOwnedTradeables.length === 0 ? (
+                    <div style={{ fontSize: '0.74rem', color: 'var(--text-muted)', padding: '6px 4px' }}>
+                      No sheet items match "{tradeSearch}".
+                    </div>
+                  ) : (
+                    filteredOwnedTradeables.map(o => {
+                      const used = tradeIns.filter(t => t.sourceType === o.sourceType && t.sourceId === o.sourceId).length;
+                      const rem = o.maxQty - used;
+                      const qtyLabel = o.maxQty > 1 ? ` (×${rem}/${o.maxQty})` : '';
+                      const disabled = rem <= 0 || tradeIns.length >= 10;
+                      return (
+                        <div
+                          key={o.key}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 6,
+                            padding: '4px 6px',
+                            borderRadius: 4,
+                            background: 'rgba(255,255,255,0.025)',
+                            border: '1px solid rgba(255,255,255,0.05)',
+                            fontSize: '0.75rem',
+                            opacity: rem <= 0 ? 0.55 : 1,
+                          }}
+                        >
+                          <div style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <span style={{ color: 'var(--text-muted)', marginRight: 4 }}>[{o.tag}]</span>
+                            <strong>{o.name}</strong>
+                            {qtyLabel && <span style={{ color: 'var(--text-secondary)' }}>{qtyLabel}</span>}
+                            <span style={{ color: 'var(--text-muted)', marginLeft: 5 }}>— {o.availability}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn--sm"
+                            style={{ padding: '2px 7px', fontSize: '0.7rem', flexShrink: 0 }}
+                            disabled={disabled}
+                            onClick={() => handleAddOwnedTradeIn(o.key)}
+                          >
+                            {rem <= 0 ? 'Offered' : `+ Offer (+${o.bonus})`}
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
             )}
             <div style={{ display: 'flex', gap: 5 }}>
               <input
