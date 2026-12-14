@@ -476,8 +476,21 @@ router.delete('/users/:discordId/characters/:name/trade-item', (req: Request, re
     const info = db.prepare(`DELETE FROM weapons WHERE id = ? AND character_id = ?`).run(sourceId, character.id);
     removed = info.changes > 0;
   } else if (sourceType === 'armor') {
-    const info = db.prepare(`DELETE FROM character_armor WHERE id = ? AND character_id = ?`).run(sourceId, character.id);
-    removed = info.changes > 0;
+    const target = db.prepare(
+      `SELECT id, name, location, quality FROM character_armor WHERE id = ? AND character_id = ?`
+    ).get(sourceId, character.id) as { id: number; name: string; location: string; quality: string } | undefined;
+    if (target) {
+      const isEquipped = Boolean(target.location && target.location.toLowerCase() !== 'unequipped');
+      if (isEquipped) {
+        const info = db.prepare(
+          `DELETE FROM character_armor WHERE character_id = ? AND lower(name) = lower(?) AND lower(coalesce(quality, 'common')) = lower(coalesce(?, 'common')) AND lower(location) != 'unequipped'`
+        ).run(character.id, target.name, target.quality || 'Common');
+        removed = info.changes > 0;
+      } else {
+        const info = db.prepare(`DELETE FROM character_armor WHERE id = ? AND character_id = ?`).run(sourceId, character.id);
+        removed = info.changes > 0;
+      }
+    }
   }
 
   if (removed) {

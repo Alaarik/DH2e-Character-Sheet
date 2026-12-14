@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import EditModal from './EditModal';
 import ChannelSearchSelect, { DiscordChannelOption } from './ChannelSearchSelect';
 import { resolveOperativeFlair } from '../data/operativeFlair';
+import { lookupArmorSetPiece } from '../data/armorSets';
 import {
   AVAILABILITY_LADDER,
   CRAFTSMANSHIP_MODS,
@@ -413,7 +414,9 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
         .trim()
         .toLowerCase();
       const found = allCatalog.find(i => i.name.trim().toLowerCase() === clean);
-      return found?.availability || 'Average';
+      if (found?.availability) return found.availability;
+      const setPiece = lookupArmorSetPiece(rawName);
+      return setPiece?.availability || 'Average';
     };
 
     const items: {
@@ -450,8 +453,15 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
         maxQty: 1,
       });
     }
+    const seenEquippedArmor = new Set<string>();
     for (const a of (character?.armor || [])) {
       if (!a?.id || !a?.name) continue;
+      const isEq = Boolean(a.location && String(a.location).toLowerCase() !== 'unequipped');
+      if (isEq) {
+        const dedupKey = `${String(a.name).trim().toLowerCase()}|${String(a.quality || 'common').trim().toLowerCase()}`;
+        if (seenEquippedArmor.has(dedupKey)) continue;
+        seenEquippedArmor.add(dedupKey);
+      }
       const avail = normalizeAvailability(lookupAvail(a.name));
       const tiVal = computeSheetItemTradeInValue({
         baseAvailName: avail.name,

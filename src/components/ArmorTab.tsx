@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { CharacterFull, Armor } from '../hooks/useCharacter';
 import { computeTraitArmorBonus, computeArmorSlotEffects } from '../data/derivedStats';
 import { computeCustomFeatureArmorBonus } from '../data/customFeatures';
+import { lookupArmorSetPiece } from '../data/armorSets';
 
 interface Props {
   character: CharacterFull;
@@ -81,6 +82,10 @@ export default function ArmorTab({ character, update }: Props) {
   };
 
   const getCoveredLocations = (armorName: string): Location[] => {
+    const setPiece = lookupArmorSetPiece(armorName);
+    if (setPiece) {
+      return parseLocationsFromStr(setPiece.location);
+    }
     const locSuffixMatch = armorName.match(/\(([^)]+)\)\s*$/);
     const locSuffixRaw = locSuffixMatch ? locSuffixMatch[1].toLowerCase() : '';
     const hasLocationSuffix = Boolean(

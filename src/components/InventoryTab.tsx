@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { CharacterFull, InventoryItem, Weapon, Armor, WeaponMagazine } from '../hooks/useCharacter';
 import { computeCarryCapacity, computeEffectiveMagazine, getEquippableGearAutoEffectBadge } from '../data/derivedStats';
+import { lookupArmorSetComponents, lookupArmorSetPiece } from '../data/armorSets';
 import {
   createMagazine,
   ensureInitializedMagazines,
@@ -92,18 +93,62 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
   const combatVestItems = inventory.filter(i => i.container === 'combat_vest').map(i => ({ ...i, _type: 'item' }));
   const looseInventory = inventory.filter(i => i.container !== 'backpack' && i.container !== 'combat_vest');
 
+  // Collapse multi-slot equipped armor rows (e.g. Left Arm + Right Arm for Gauntlets, Left Leg + Right Leg for Greaves)
+  // into 1 single display & weight unit while keeping separate unequipped pieces distinct.
+  const groupedArmor = (() => {
+    const equippedMap = new Map<string, any & { _locs: string[] }>();
+    const out: any[] = [];
+    const formatLocSummary = (locs: string[]): string => {
+      const set = new Set(locs);
+      if (set.size >= 6) return 'All';
+      const parts: string[] = [];
+      if (set.has('Head')) parts.push('Head');
+      if (set.has('Body')) parts.push('Body');
+      if (set.has('Left Arm') && set.has('Right Arm')) parts.push('Arms');
+      else {
+        if (set.has('Left Arm')) parts.push('Left Arm');
+        if (set.has('Right Arm')) parts.push('Right Arm');
+      }
+      if (set.has('Left Leg') && set.has('Right Leg')) parts.push('Legs');
+      else {
+        if (set.has('Left Leg')) parts.push('Left Leg');
+        if (set.has('Right Leg')) parts.push('Right Leg');
+      }
+      return parts.join(', ') || locs.join(', ');
+    };
+    for (const a of armor) {
+      const loc = a.location || '';
+      const isEq = Boolean(loc && loc !== 'Unequipped');
+      if (!isEq) {
+        out.push({ ...a, _type: 'armor' });
+        continue;
+      }
+      const key = `${(a.name || '').trim().toLowerCase()}|${(a.quality || 'common').trim().toLowerCase()}`;
+      const existing = equippedMap.get(key);
+      if (existing) {
+        if (!existing._locs.includes(loc)) existing._locs.push(loc);
+        existing.location = formatLocSummary(existing._locs);
+      } else {
+        const entry = { ...a, _type: 'armor', _locs: [loc], location: formatLocSummary([loc]) };
+        equippedMap.set(key, entry);
+        out.push(entry);
+      }
+    }
+    return out;
+  })();
+
   // Combine all items for weight & total count
   const items: any[] = [
     ...inventory.map(i => ({ ...i, _type: 'item' })),
     ...weapons.map(w => ({ ...w, _type: 'weapon' })),
-    ...armor.map(a => ({ ...a, _type: 'armor' }))
+    ...groupedArmor
   ];
 
   // Loose items grouped by category (stowed items live in their Backpack / Combat Vest sections)
   const looseItems: any[] = [
     ...looseInventory.map(i => ({ ...i, _type: 'item' })),
     ...weapons.map(w => ({ ...w, _type: 'weapon' })),
-    ...armor.map(a => ({ ...a, _type: 'armor' }))
+    ...groupedArmor
   ];
 
   const groups: Record<string, any[]> = {};
@@ -199,6 +244,13 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
 
   const getArmorCoveredLocations = (armorName: string): string[] => {
     const allLocs = ['Head', 'Left Arm', 'Body', 'Right Arm', 'Left Leg', 'Right Leg'];
+    const setPiece = lookupArmorSetPiece(armorName);
+    if (setPiece) {
+      if (setPiece.location === 'Head') return ['Head'];
+      if (setPiece.location === 'Body') return ['Body'];
+      if (setPiece.location === 'Arms') return ['Left Arm', 'Right Arm'];
+      if (setPiece.location === 'Legs') return ['Left Leg', 'Right Leg'];
+    }
     const parseLocs = (str: string): string[] => {
       const s = str.toLowerCase();
       if (s.includes('all')) return [...allLocs];
@@ -243,7 +295,20 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
     if (!target) return;
     const isEquipped = Boolean(target.location && target.location !== 'Unequipped');
     if (isEquipped) {
-      const updated = armor.map(a => a.id === armorId ? { ...a, location: 'Unequipped' } : a);
+      // Collapse all equipped sibling hit-location rows of this piece/suit (e.g. Left Arm + Right Arm for Gauntlets)
+      // into ONE single Unequipped row so unequipping never duplicates items or leaves half equipped.
+      const targetNameLow = (target.name || '').trim().toLowerCase();
+      const targetQualLow = (target.quality || 'common').trim().toLowerCase();
+      const updated = armor
+        .filter(a => {
+          if (a.id === armorId) return true;
+          const isSiblingEq =
+            Boolean(a.location && a.location !== 'Unequipped') &&
+            (a.name || '').trim().toLowerCase() === targetNameLow &&
+            (a.quality || 'common').trim().toLowerCase() === targetQualLow;
+          return !isSiblingEq;
+        })
+        .map(a => (a.id === armorId ? { ...a, location: 'Unequipped' } : a));
       await update({ armor: updated });
       return;
     }
@@ -398,16 +463,30 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
         finalAp += 1;
       }
 
-      await update({
-        armor: [...armor, {
-          id: Date.now(),
-          name: modifiedArmor.name,
-          ap: finalAp,
+      const modularPieces = lookupArmorSetComponents(modifiedArmor.name);
+      if (modularPieces && modularPieces.length > 0) {
+        const baseId = Date.now();
+        const newPieces = modularPieces.map((mp, idx) => ({
+          id: baseId + idx,
+          name: mp.name,
+          ap: mp.ap + (selectedQuality === 'Best' ? 1 : 0),
           location: 'Unequipped',
           quality: selectedQuality,
-          mods: armorMods
-        }]
-      });
+          mods: [...armorMods],
+        }));
+        await update({ armor: [...armor, ...newPieces] });
+      } else {
+        await update({
+          armor: [...armor, {
+            id: Date.now(),
+            name: modifiedArmor.name,
+            ap: finalAp,
+            location: 'Unequipped',
+            quality: selectedQuality,
+            mods: armorMods
+          }]
+        });
+      }
     }
     setShowTemplateModal(false);
     setSelectedQuality('Common'); // Reset
