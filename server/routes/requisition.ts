@@ -276,6 +276,10 @@ router.post('/slips/:characterId', (req: Request, res: Response) => {
   const action = ['mission', 'adjust', 'transfer'].includes(rawAction) ? rawAction : 'adjust';
   const missionName = String(body.missionName || '').trim().substring(0, 120) || null;
   const note = String(body.note || '').trim().substring(0, 240) || null;
+  if ((action === 'adjust' || action === 'transfer') && !note) {
+    res.status(400).json({ error: 'A reason is required for manual slip adjustments or transfers.' });
+    return;
+  }
   const col = SLIP_COLUMN_MAP[slipClass];
 
   try {
@@ -309,6 +313,57 @@ router.post('/slips/:characterId', (req: Request, res: Response) => {
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Failed to update slips' });
   }
+});
+
+// DELETE /api/requisition/slips/:characterId/log/:logId — GM/Admin only: delete a slip log entry and reverse its delta
+router.delete('/slips/:characterId/log/:logId', (req: Request, res: Response) => {
+  const user = req.user!;
+  if (!isGmOrAdmin(user.role)) {
+    res.status(403).json({ error: 'Only GMs or Admins can delete Requisition Slip log entries.' });
+    return;
+  }
+  const charId = parseInt(String(req.params.characterId), 10);
+  const logId = parseInt(String(req.params.logId), 10);
+  if (isNaN(charId) || isNaN(logId)) {
+    res.status(400).json({ error: 'Invalid characterId or logId' });
+    return;
+  }
+
+  const result = db.transaction(() => {
+    const row = db.prepare(`SELECT id, slip_class, delta FROM requisition_slip_log WHERE id = ? AND character_id = ?`).get(logId, charId) as
+      | { id: number; slip_class: SlipClassKey; delta: number }
+      | undefined;
+    if (!row) return { status: 404 as const, error: 'Slip log entry not found' };
+
+    const col = SLIP_COLUMN_MAP[row.slip_class];
+    if (!col) return { status: 400 as const, error: 'Invalid slip class on log entry' };
+
+    const del = db.prepare(`DELETE FROM requisition_slip_log WHERE id = ? AND character_id = ?`).run(logId, charId);
+    if (del.changes === 0) return { status: 404 as const, error: 'Slip log entry not found' };
+
+    const fresh = db.prepare(`SELECT req_slips_reprobate, req_slips_auric, req_slips_exemplar FROM characters WHERE id = ?`).get(charId) as any;
+    const current = Number(fresh?.[col] ?? 0) || 0;
+    const next = Math.max(0, current - row.delta);
+    db.prepare(`UPDATE characters SET ${col} = ?, updated_at = datetime('now') WHERE id = ?`).run(next, charId);
+    const updated = db.prepare(`SELECT req_slips_reprobate, req_slips_auric, req_slips_exemplar FROM characters WHERE id = ?`).get(charId) as any;
+    const slip_log = db.prepare(`SELECT * FROM requisition_slip_log WHERE character_id = ? ORDER BY id DESC LIMIT 100`).all(charId);
+    return {
+      status: 200 as const,
+      slips: {
+        reprobate: Number(updated?.req_slips_reprobate ?? 0) || 0,
+        auric: Number(updated?.req_slips_auric ?? 0) || 0,
+        exemplar: Number(updated?.req_slips_exemplar ?? 0) || 0,
+      },
+      slip_log,
+    };
+  })();
+
+  if (result.status !== 200) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+
+  res.json({ ok: true, slips: result.slips, slip_log: result.slip_log });
 });
 
 // POST /api/requisition — Create and post a live 2.5E Requisition Panel to Discord

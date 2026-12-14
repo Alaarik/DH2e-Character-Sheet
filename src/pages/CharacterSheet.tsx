@@ -1827,6 +1827,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
       {showSlipsModal && (
         <RequisitionSlipsModal
           character={character}
+          isGmOrAdmin={isGmOrAdmin}
           onClose={() => setShowSlipsModal(false)}
           onChanged={() => reload()}
           onOpenRequisition={() => setShowRequisitionModal(true)}
