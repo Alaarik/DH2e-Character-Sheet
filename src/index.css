@@ -337,53 +337,47 @@ a {
   background-size: contain;
   background-position: center;
   background-repeat: no-repeat;
-  opacity: 0.45;
+  opacity: 0.3;
   pointer-events: none;
-  z-index: 39;
-  filter: contrast(3) brightness(1.2);
-  mix-blend-mode: screen;
-  -webkit-mask-image: radial-gradient(ellipse at center, black 50%, transparent 70%);
-  mask-image: radial-gradient(ellipse at center, black 50%, transparent 70%);
+  z-index: 1;
+  filter: drop-shadow(0 0 6px rgba(51, 255, 51, 0.35));
   animation: crt-inq-flicker 4s ease-in-out infinite;
 }
 
 @keyframes crt-inq-flicker {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 0.35; }
-  92% { opacity: 0.45; }
-  93% { opacity: 0.25; }
-  94% { opacity: 0.55; }
-  95% { opacity: 0.45; }
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 0.22; }
+  92% { opacity: 0.3; }
+  93% { opacity: 0.16; }
+  94% { opacity: 0.36; }
+  95% { opacity: 0.3; }
 }
 
 /* CRT Aquila Watermark - persistent on-screen symbol at bottom right */
 .crt-aquila-watermark {
   position: absolute;
-  bottom: 20px;
-  right: 3px;
-  width: 140px;
-  height: 100px;
+  bottom: 18px;
+  right: 12px;
+  width: 130px;
+  height: 64px;
   background-image: url('/crt-aquila.png');
   background-size: contain;
   background-position: center;
   background-repeat: no-repeat;
-  opacity: 0.35;
+  opacity: 0.28;
   pointer-events: none;
-  z-index: 39;
-  filter: contrast(3) brightness(1.2);
-  mix-blend-mode: screen;
-  -webkit-mask-image: radial-gradient(ellipse at center, black 50%, transparent 70%);
-  mask-image: radial-gradient(ellipse at center, black 50%, transparent 70%);
+  z-index: 1;
+  filter: drop-shadow(0 0 6px rgba(51, 255, 51, 0.35));
   animation: crt-aquila-flicker 5s ease-in-out infinite;
 }
 
 @keyframes crt-aquila-flicker {
-  0%, 100% { opacity: 0.35; }
-  45% { opacity: 0.25; }
-  85% { opacity: 0.35; }
-  86% { opacity: 0.15; }
-  88% { opacity: 0.45; }
-  90% { opacity: 0.35; }
+  0%, 100% { opacity: 0.28; }
+  45% { opacity: 0.2; }
+  85% { opacity: 0.28; }
+  86% { opacity: 0.12; }
+  88% { opacity: 0.34; }
+  90% { opacity: 0.28; }
 }
 
 /* Ventilation grooves on left bezel */
@@ -428,17 +422,17 @@ a {
   overflow: visible;
 }
 
-/* Inner img: 120×80px rotated 90° = visually 80px wide × 120px tall */
+/* Inner img: 96×46px rotated 90° = visually 46px wide × 96px tall (fits cleanly inside left bezel) */
 .dataslate-bezel-aquila-img {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 120px;
-  height: 80px;
+  width: 96px;
+  height: 46px;
   transform: translate(-50%, -50%) rotate(90deg);
   object-fit: contain;
-  filter: grayscale(1) brightness(0.7) contrast(4);
-  mix-blend-mode: screen;
+  opacity: 0.7;
+  filter: grayscale(1) brightness(1.1);
 }
 
 /* Vertical model text */
@@ -2355,9 +2349,9 @@ a {
   }
 
   .mobile-top-bar__aquila {
-    width: 22px;
+    width: 28px;
     height: auto;
-    opacity: 0.85;
+    opacity: 0.9;
   }
 
   .mobile-top-bar__actions {
