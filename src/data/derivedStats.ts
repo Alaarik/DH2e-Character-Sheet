@@ -581,7 +581,10 @@ export function getEquippableGearAutoEffectBadge(
     return psyRating > 0 ? `+${focusBonusForCraft(q)} Focus Power` : 'Psykers only';
   }
   if (/\bpsychic[\s-]*hood\b/i.test(n)) {
-    return psyRating > 0 ? `+${focusBonusForCraft(q)} Focus Power` : 'Psykers only';
+    if (psyRating <= 0) return 'Psykers only';
+    const prBonus = q === 'best' ? 2 : 1;
+    const poorNote = q === 'poor' ? ' · +10 Phenom.' : '';
+    return `+${prBonus} Eff. PR${poorNote}`;
   }
   if (/\brecoil[\s-]*glove\b/i.test(n)) {
     if (q === 'poor') return 'Unwieldy 1H –10';

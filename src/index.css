@@ -2494,17 +2494,151 @@ a {
 }
 
 /* ═══════════════════════════════════════════════════════
+   GM / Admin Character List Toolbar
+   ═══════════════════════════════════════════════════════ */
+.gm-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: var(--space-md);
+  padding: 8px;
+  border-radius: var(--radius-md);
+  background: rgba(0, 20, 0, 0.45);
+  border: 1px solid rgba(51, 255, 51, 0.22);
+}
+
+.gm-toolbar__tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(51, 255, 51, 0.16);
+}
+
+.gm-toolbar__tab {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gm-toolbar__tab:hover {
+  color: var(--text-primary);
+  background: rgba(51, 255, 51, 0.08);
+}
+
+.gm-toolbar__tab--active {
+  background: var(--phosphor, #33ff33);
+  color: #000 !important;
+  border-color: var(--phosphor, #33ff33);
+  text-shadow: none;
+  box-shadow: 0 0 10px rgba(51, 255, 51, 0.4);
+}
+
+.gm-toolbar__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gm-toolbar__role {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
+
+.gm-toolbar__role--admin {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.4);
+}
+
+.gm-toolbar__btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.gm-toolbar__btn {
+  height: 30px;
+  padding: 0 10px !important;
+  font-size: 0.74rem !important;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* ═══════════════════════════════════════════════════════
+   Gear Tab Slips / Requisition Action Bar
+   ═══════════════════════════════════════════════════════ */
+.gear-req-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: var(--space-sm);
+}
+
+.gear-req-bar__btn {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px !important;
+  font-size: 0.76rem !important;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  line-height: 1.2;
+  text-align: center;
+  overflow: hidden;
+  white-space: normal;
+}
+
+.gear-req-bar__sub {
+  font-size: 0.66rem;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+/* ═══════════════════════════════════════════════════════
    Responsive Gear Rows, Armor Diagram & Requisition Grid
    ═══════════════════════════════════════════════════════ */
 .gear-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px 10px;
 }
 
 .gear-row__main {
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 0;
   display: flex;
   flex-wrap: wrap;
@@ -2543,6 +2677,7 @@ a {
   gap: 6px;
   flex-shrink: 0;
   flex-wrap: wrap;
+  margin-left: auto;
 }
 
 .gear-row__select {
@@ -2654,6 +2789,11 @@ a {
     align-items: stretch;
     gap: 6px;
     padding: 9px 10px;
+  }
+
+  .gear-row__main {
+    flex: 0 0 auto;
+    width: 100%;
   }
 
   .gear-row__controls {

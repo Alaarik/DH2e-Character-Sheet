@@ -292,63 +292,47 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
 
       {/* GM / Admin Mode Controls */}
       {isGmOrAdmin && (
-        <div style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: 'var(--space-sm)',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          marginBottom: 'var(--space-md)',
-          padding: 'var(--space-sm)',
-          borderRadius: 'var(--radius-md)',
-          background: 'rgba(255, 255, 255, 0.04)',
-          border: '1px solid var(--border-color)',
-        }}>
-          <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="gm-toolbar">
+          <div className="gm-toolbar__tabs">
             <button
-              className={`btn ${!gmMode ? 'btn--primary' : ''}`}
+              type="button"
+              className={`gm-toolbar__tab ${!gmMode ? 'gm-toolbar__tab--active' : ''}`}
               onClick={() => setGmMode(false)}
-              style={{ fontSize: '0.8rem', padding: '6px 12px' }}
             >
               My Sheets
             </button>
             <button
-              className={`btn ${gmMode ? 'btn--primary' : ''}`}
+              type="button"
+              className={`gm-toolbar__tab ${gmMode ? 'gm-toolbar__tab--active' : ''}`}
               onClick={() => setGmMode(true)}
-              style={{ fontSize: '0.8rem', padding: '6px 12px' }}
             >
-              ⚜ {isAdmin ? 'All Sheets (GM / Admin)' : 'All Sheets (GM Mode)'}
+              ⚜ {isAdmin ? 'All Sheets' : 'All Sheets (GM)'}
             </button>
           </div>
 
-          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-            <span className="badge" style={{
-              fontSize: '0.7rem',
-              background: isAdmin ? 'rgba(239, 68, 68, 0.2)' : 'rgba(245, 158, 11, 0.2)',
-              color: isAdmin ? '#fca5a5' : '#fcd34d',
-              border: `1px solid ${isAdmin ? 'rgba(239, 68, 68, 0.45)' : 'rgba(245, 158, 11, 0.45)'}`,
-            }}>
+          <div className="gm-toolbar__actions">
+            <span className={`gm-toolbar__role ${isAdmin ? 'gm-toolbar__role--admin' : ''}`}>
               {isAdmin ? '⚙ ADMIN' : '⚜ GM'}
             </span>
             {isAdmin && (
-              <>
+              <div className="gm-toolbar__btns">
                 <button
-                  className="btn"
+                  type="button"
+                  className="btn gm-toolbar__btn"
                   onClick={handleRefreshRulesData}
                   disabled={refreshingData}
-                  style={{ fontSize: '0.8rem', padding: '6px 10px' }}
                   title="Clear Sheet caches and trigger Discord Bot Google Sheets refresh"
                 >
-                  {refreshingData ? 'Refreshing...' : '🔄 Refresh Data'}
+                  {refreshingData ? 'Refreshing…' : '↻ Refresh'}
                 </button>
                 <button
-                  className="btn"
+                  type="button"
+                  className="btn gm-toolbar__btn"
                   onClick={() => setShowAdminModal(true)}
-                  style={{ fontSize: '0.8rem', padding: '6px 10px' }}
                 >
                   Manage Roles
                 </button>
-              </>
+              </div>
             )}
           </div>
         </div>

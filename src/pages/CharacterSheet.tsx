@@ -848,23 +848,23 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
           const totSlips = rSlips + aSlips + eSlips;
           return (
             <>
-              <div style={{ display: 'flex', alignItems: 'stretch', gap: 'var(--space-sm)', marginBottom: 'var(--space-sm)' }}>
+              <div className="gear-req-bar">
                 <button
                   type="button"
-                  className="btn"
-                  style={{ flex: 1, minWidth: 0, padding: '6px 10px', fontSize: '0.78rem', whiteSpace: 'nowrap' }}
+                  className="btn gear-req-bar__btn"
                   onClick={() => setShowSlipsModal(true)}
                   title="View and manage Requisition Slips"
                 >
-                  🎫 Slips: <strong style={{ color: totSlips > 0 ? undefined : '#f87171' }}>{totSlips}</strong>
-                  <span style={{ color: 'var(--text-muted)', fontSize: '0.7rem' }}>
-                    (R:{rSlips} · A:{aSlips} · E:{eSlips})
+                  <span>
+                    🎫 Slips: <strong style={{ color: totSlips > 0 ? undefined : '#f87171' }}>{totSlips}</strong>
+                  </span>
+                  <span className="gear-req-bar__sub">
+                    R:{rSlips} · A:{aSlips} · E:{eSlips}
                   </span>
                 </button>
                 <button
                   type="button"
-                  className="btn btn--primary"
-                  style={{ flex: 1, minWidth: 0, padding: '6px 10px', fontSize: '0.78rem', whiteSpace: 'nowrap' }}
+                  className="btn btn--primary gear-req-bar__btn"
                   onClick={() => setShowRequisitionModal(true)}
                   title="Start a 2.5E Requisition Test in Discord"
                 >
