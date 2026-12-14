@@ -443,17 +443,7 @@ export default function ArmorTab({ character, update }: Props) {
           🛡️ Armour in Inventory ready to equip: <strong>{inventoryArmorItems.map(i => i.name).join(', ')}</strong> — select it from any location dropdown below.
         </div>
       )}
-      <div style={{ 
-        display: 'grid', 
-        gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)', 
-        gridTemplateRows: 'auto auto auto',
-        gap: 'var(--space-sm)',
-        gridTemplateAreas: `
-          ". head ."
-          "larm body rarm"
-          "lleg . rleg"
-        `
-      }}>
+      <div className="armor-body-grid">
         {renderSlot('Head', 'head')}
         {renderSlot('Left Arm', 'larm')}
         {renderSlot('Body', 'body')}

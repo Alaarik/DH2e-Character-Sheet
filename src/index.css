@@ -2398,7 +2398,8 @@ a {
   }
 
   .dataslate-screen-container {
-    padding: 12px 10px 20px;
+    padding: 12px 10px 24px;
+    overflow-x: hidden;
   }
 
   /* Compact Bottom Tab Bezel for Mobile */
@@ -2420,28 +2421,31 @@ a {
   }
 
   .physical-tabs-container {
-    gap: 5px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
     padding: 0;
   }
 
   .physical-tabs-row {
-    width: 100%;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 4px;
+    display: contents;
   }
 
   .physical-tab {
-    flex: 1 1 auto;
-    min-width: 58px;
-    padding: 7px 6px;
-    font-size: 0.62rem;
+    width: 100%;
+    min-width: 0;
+    padding: 7px 4px;
+    font-size: 0.6rem;
     text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* Character Header & Grids on Mobile */
   .char-header {
     gap: 10px;
+    flex-wrap: wrap;
   }
 
   .char-header__portrait {
@@ -2489,6 +2493,113 @@ a {
   }
 }
 
+/* ═══════════════════════════════════════════════════════
+   Responsive Gear Rows, Armor Diagram & Requisition Grid
+   ═══════════════════════════════════════════════════════ */
+.gear-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gear-row__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  line-height: 1.3;
+}
+
+.gear-row__title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: break-word;
+}
+
+.gear-row__tag {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.gear-row__tag--active {
+  color: var(--theme-color);
+  font-weight: 600;
+}
+
+.gear-row__desc {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  overflow-wrap: break-word;
+}
+
+.gear-row__controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.gear-row__select {
+  width: auto !important;
+  padding: 3px 6px !important;
+  font-size: 0.72rem !important;
+  min-height: 26px !important;
+  flex-shrink: 0;
+}
+
+.gear-row__btn {
+  padding: 3px 8px !important;
+  font-size: 0.72rem !important;
+  min-width: 64px;
+  min-height: 26px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.gear-row__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.gear-row__qty {
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  min-width: 24px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.gear-row__weight {
+  min-width: 48px;
+  text-align: right;
+}
+
+.armor-body-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  gap: var(--space-sm);
+  grid-template-areas:
+    ". head ."
+    "larm body rarm"
+    "lleg . rleg";
+}
+
+.req-trade-grid {
+  display: grid;
+  grid-template-columns: 1.6fr 0.7fr;
+  gap: 8px;
+}
+
 @media (max-width: 640px) {
   /* Stack Stats 3x3 grid above a 2-column Resources grid */
   .stats-layout {
@@ -2523,6 +2634,73 @@ a {
 
   .resource-row--side .resource-item__value {
     font-size: 0.85rem;
+  }
+
+  /* Skill rows: tighter spacing + clean wrap on narrow phones */
+  .skill-row {
+    padding: 8px 8px;
+    gap: 6px;
+  }
+
+  .skill-row__name {
+    font-size: 0.82rem;
+    line-height: 1.25;
+    overflow-wrap: break-word;
+  }
+
+  /* Gear rows stack into clean 2-line cards on mobile */
+  .gear-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 9px 10px;
+  }
+
+  .gear-row__controls {
+    width: 100%;
+    justify-content: space-between;
+    padding-top: 5px;
+    border-top: 1px dashed rgba(51, 255, 51, 0.14);
+  }
+
+  .gear-row__select {
+    flex: 1;
+    max-width: 165px;
+  }
+
+  /* Weapon cards wrap cleanly */
+  .weapon-card {
+    padding: 10px;
+  }
+
+  .weapon-card__header {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  /* Character list cards fit narrow screens cleanly */
+  .char-card {
+    padding: 12px 10px;
+  }
+
+  .char-card__name {
+    font-size: 0.92rem;
+    line-height: 1.2;
+    word-break: break-word;
+  }
+
+  /* Armor body diagram switches to spacious 2-col on mobile */
+  .armor-body-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "head body"
+      "larm rarm"
+      "lleg rleg";
+  }
+
+  /* Requisition Trade-In + Commerce stacks on mobile */
+  .req-trade-grid {
+    grid-template-columns: 1fr;
   }
 }
 

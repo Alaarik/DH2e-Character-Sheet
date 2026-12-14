@@ -420,7 +420,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
     <div style={{ paddingBottom: '32px' }}>
       {/* Weight Summary */}
       <div style={{
-        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+        display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px',
         padding: 'var(--space-sm) var(--space-md)',
         background: 'var(--bg-secondary)', borderRadius: 'var(--radius-md)',
         marginBottom: 'var(--space-md)', border: '1px solid var(--border-color)'
@@ -787,40 +787,41 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                 </div>
               ) : (
                 backpackItems.map(item => (
-                  <div key={item.id} className="skill-row" onClick={() => handleEdit(item)} style={{ cursor: 'pointer' }}>
-                    <span className="skill-row__name" style={{ flex: 1 }}>
-                      {item.name}
+                  <div key={item.id} className="skill-row gear-row" onClick={() => handleEdit(item)} style={{ cursor: 'pointer' }}>
+                    <div className="gear-row__main">
+                      <span className="gear-row__title">{item.name}</span>
                       {item.quality && item.quality !== 'Common' && (
-                        <span style={{ marginLeft: '8px', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>[{item.quality}]</span>
+                        <span className="gear-row__tag">[{item.quality}]</span>
                       )}
                       {item.description && (
-                        <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginLeft: '8px' }}>
+                        <span className="gear-row__desc">
                           — {item.description.length > 36 ? item.description.slice(0, 36) + '…' : item.description}
                         </span>
                       )}
-                    </span>
-                    <select
-                      className="input"
-                      style={{ width: 'auto', padding: '2px 6px', fontSize: '0.7rem', minHeight: 0, flexShrink: 0 }}
-                      value={item.container || ''}
-                      onClick={e => e.stopPropagation()}
-                      onChange={e => {
-                        e.stopPropagation();
-                        const v = e.target.value;
-                        handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' ? v : null);
-                      }}
-                      title="Move item storage location"
-                    >
-                      <option value="">On Person</option>
-                      <option value="backpack">🎒 Backpack</option>
-                      <option value="combat_vest">🦺 Combat Vest</option>
-                    </select>
-                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', minWidth: '28px', textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-                      ×{item.quantity || 1}
-                    </span>
-                    <span className="skill-row__value" style={{ minWidth: '54px' }}>
-                      {item.weight ? (item.weight.toString().includes('kg') ? item.weight : `${item.weight} kg`) : '—'}
-                    </span>
+                    </div>
+                    <div className="gear-row__controls">
+                      <select
+                        className="input gear-row__select"
+                        value={item.container || ''}
+                        onClick={e => e.stopPropagation()}
+                        onChange={e => {
+                          e.stopPropagation();
+                          const v = e.target.value;
+                          handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' ? v : null);
+                        }}
+                        title="Move item storage location"
+                      >
+                        <option value="">On Person</option>
+                        <option value="backpack">🎒 Backpack</option>
+                        <option value="combat_vest">🦺 Combat Vest</option>
+                      </select>
+                      <span className="gear-row__meta">
+                        <span className="gear-row__qty">×{item.quantity || 1}</span>
+                        <span className="skill-row__value gear-row__weight">
+                          {item.weight ? (item.weight.toString().includes('kg') ? item.weight : `${item.weight} kg`) : '—'}
+                        </span>
+                      </span>
+                    </div>
                   </div>
                 ))
               )}
@@ -843,40 +844,41 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                 </div>
               ) : (
                 combatVestItems.map(item => (
-                  <div key={item.id} className="skill-row" onClick={() => handleEdit(item)} style={{ cursor: 'pointer' }}>
-                    <span className="skill-row__name" style={{ flex: 1 }}>
-                      {item.name}
+                  <div key={item.id} className="skill-row gear-row" onClick={() => handleEdit(item)} style={{ cursor: 'pointer' }}>
+                    <div className="gear-row__main">
+                      <span className="gear-row__title">{item.name}</span>
                       {item.quality && item.quality !== 'Common' && (
-                        <span style={{ marginLeft: '8px', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>[{item.quality}]</span>
+                        <span className="gear-row__tag">[{item.quality}]</span>
                       )}
                       {item.description && (
-                        <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginLeft: '8px' }}>
+                        <span className="gear-row__desc">
                           — {item.description.length > 36 ? item.description.slice(0, 36) + '…' : item.description}
                         </span>
                       )}
-                    </span>
-                    <select
-                      className="input"
-                      style={{ width: 'auto', padding: '2px 6px', fontSize: '0.7rem', minHeight: 0, flexShrink: 0 }}
-                      value={item.container || ''}
-                      onClick={e => e.stopPropagation()}
-                      onChange={e => {
-                        e.stopPropagation();
-                        const v = e.target.value;
-                        handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' ? v : null);
-                      }}
-                      title="Move item storage location"
-                    >
-                      <option value="">On Person</option>
-                      <option value="backpack">🎒 Backpack</option>
-                      <option value="combat_vest">🦺 Combat Vest</option>
-                    </select>
-                    <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', minWidth: '28px', textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-                      ×{item.quantity || 1}
-                    </span>
-                    <span className="skill-row__value" style={{ minWidth: '54px' }}>
-                      {item.weight ? (item.weight.toString().includes('kg') ? item.weight : `${item.weight} kg`) : '—'}
-                    </span>
+                    </div>
+                    <div className="gear-row__controls">
+                      <select
+                        className="input gear-row__select"
+                        value={item.container || ''}
+                        onClick={e => e.stopPropagation()}
+                        onChange={e => {
+                          e.stopPropagation();
+                          const v = e.target.value;
+                          handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' ? v : null);
+                        }}
+                        title="Move item storage location"
+                      >
+                        <option value="">On Person</option>
+                        <option value="backpack">🎒 Backpack</option>
+                        <option value="combat_vest">🦺 Combat Vest</option>
+                      </select>
+                      <span className="gear-row__meta">
+                        <span className="gear-row__qty">×{item.quantity || 1}</span>
+                        <span className="skill-row__value gear-row__weight">
+                          {item.weight ? (item.weight.toString().includes('kg') ? item.weight : `${item.weight} kg`) : '—'}
+                        </span>
+                      </span>
+                    </div>
                   </div>
                 ))
               )}
@@ -898,7 +900,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
             {groups[category].map(item => (
               <div
                 key={`${item._type}-${item.id}`}
-                className="skill-row"
+                className="skill-row gear-row"
                 onClick={() => handleEdit(item)}
                 style={{ cursor: item._type === 'item' ? 'pointer' : 'default' }}
                 title={
@@ -909,16 +911,16 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                       : undefined
                 }
               >
-                <span className="skill-row__name" style={{ flex: 1 }}>
-                  {item.name || item.display_name}
+                <div className="gear-row__main">
+                  <span className="gear-row__title">{item.name || item.display_name}</span>
                   {item.quality && item.quality !== 'Common' && (
-                    <span style={{ marginLeft: '8px', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>[{item.quality}]</span>
+                    <span className="gear-row__tag">[{item.quality}]</span>
                   )}
                   {item._type === 'weapon' && Boolean(item.is_equipped) && (
-                    <span style={{ marginLeft: '8px', color: 'var(--theme-color)', fontSize: '0.8rem' }}>[Equipped]</span>
+                    <span className="gear-row__tag gear-row__tag--active">[Equipped]</span>
                   )}
                   {item._type === 'item' && Boolean(item.is_equipped) && (
-                    <span style={{ marginLeft: '8px', color: 'var(--theme-color)', fontSize: '0.8rem', fontWeight: 600 }}>[Equipped]</span>
+                    <span className="gear-row__tag gear-row__tag--active">[Equipped]</span>
                   )}
                   {item._type === 'item' && (() => {
                     const effectBadge = getEquippableGearAutoEffectBadge(item, character.psy_rating || 0);
@@ -926,7 +928,6 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                     return (
                       <span
                         style={{
-                          marginLeft: '8px',
                           fontSize: '0.68rem',
                           padding: '1px 6px',
                           borderRadius: 10,
@@ -942,104 +943,90 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                     );
                   })()}
                   {item._type === 'armor' && item.location !== 'Unequipped' && item.location && (
-                    <span style={{ marginLeft: '8px', color: 'var(--theme-color)', fontSize: '0.8rem' }}>[{item.location}]</span>
+                    <span className="gear-row__tag gear-row__tag--active">[{item.location}]</span>
                   )}
                   {item.description && (
-                    <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginLeft: '8px' }}>
+                    <span className="gear-row__desc">
                       — {item.description.length > 40 ? item.description.slice(0, 40) + '…' : item.description}
                     </span>
                   )}
-                </span>
-                {item._type === 'item' && !isContainerGear(item.name) && (
-                  <select
-                    className="input"
-                    style={{ width: 'auto', padding: '2px 6px', fontSize: '0.7rem', minHeight: 0, flexShrink: 0 }}
-                    value={item.container || ''}
-                    onClick={e => e.stopPropagation()}
-                    onChange={e => {
-                      e.stopPropagation();
-                      const v = e.target.value;
-                      handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' ? v : null);
-                    }}
-                    title="Move item into Backpack or Combat Vest"
-                  >
-                    <option value="">On Person</option>
-                    <option value="backpack">🎒 Backpack</option>
-                    <option value="combat_vest">🦺 Combat Vest</option>
-                  </select>
-                )}
-                {item._type === 'weapon' && (
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{
-                      padding: '2px 8px',
-                      fontSize: '0.7rem',
-                      minWidth: '64px',
-                      textAlign: 'center',
-                      flexShrink: 0,
-                      borderColor: item.is_equipped ? 'var(--theme-color)' : undefined,
-                      color: item.is_equipped ? 'var(--theme-color)' : undefined,
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleToggleEquipWeapon(item.id);
-                    }}
-                  >
-                    {item.is_equipped ? 'Unequip' : 'Equip'}
-                  </button>
-                )}
-                {item._type === 'armor' && (() => {
-                  const isArmorEq = Boolean(item.location && item.location !== 'Unequipped');
-                  return (
+                </div>
+                <div className="gear-row__controls">
+                  {item._type === 'item' && !isContainerGear(item.name) && (
+                    <select
+                      className="input gear-row__select"
+                      value={item.container || ''}
+                      onClick={e => e.stopPropagation()}
+                      onChange={e => {
+                        e.stopPropagation();
+                        const v = e.target.value;
+                        handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' ? v : null);
+                      }}
+                      title="Move item into Backpack or Combat Vest"
+                    >
+                      <option value="">On Person</option>
+                      <option value="backpack">🎒 Backpack</option>
+                      <option value="combat_vest">🦺 Combat Vest</option>
+                    </select>
+                  )}
+                  {item._type === 'weapon' && (
                     <button
                       type="button"
-                      className="btn"
+                      className="btn gear-row__btn"
                       style={{
-                        padding: '2px 8px',
-                        fontSize: '0.7rem',
-                        minWidth: '64px',
-                        textAlign: 'center',
-                        flexShrink: 0,
-                        borderColor: isArmorEq ? 'var(--theme-color)' : undefined,
-                        color: isArmorEq ? 'var(--theme-color)' : undefined,
+                        borderColor: item.is_equipped ? 'var(--theme-color)' : undefined,
+                        color: item.is_equipped ? 'var(--theme-color)' : undefined,
                       }}
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleToggleEquipArmor(item.id);
+                        handleToggleEquipWeapon(item.id);
                       }}
                     >
-                      {isArmorEq ? 'Unequip' : 'Equip'}
+                      {item.is_equipped ? 'Unequip' : 'Equip'}
                     </button>
-                  );
-                })()}
-                {item._type === 'item' && isInventoryItemEquippable(item) && (
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{
-                      padding: '2px 8px',
-                      fontSize: '0.7rem',
-                      minWidth: '64px',
-                      textAlign: 'center',
-                      flexShrink: 0,
-                      borderColor: item.is_equipped ? 'var(--theme-color)' : undefined,
-                      color: item.is_equipped ? 'var(--theme-color)' : undefined,
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleToggleEquipItem(item.id);
-                    }}
-                  >
-                    {item.is_equipped ? 'Unequip' : 'Equip'}
-                  </button>
-                )}
-                <span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', minWidth: '28px', textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-                  ×{item.quantity || 1}
-                </span>
-                <span className="skill-row__value" style={{ minWidth: '54px' }}>
-                  {item.weight ? (item.weight.toString().includes('kg') ? item.weight : `${item.weight} kg`) : '—'}
-                </span>
+                  )}
+                  {item._type === 'armor' && (() => {
+                    const isArmorEq = Boolean(item.location && item.location !== 'Unequipped');
+                    return (
+                      <button
+                        type="button"
+                        className="btn gear-row__btn"
+                        style={{
+                          borderColor: isArmorEq ? 'var(--theme-color)' : undefined,
+                          color: isArmorEq ? 'var(--theme-color)' : undefined,
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleEquipArmor(item.id);
+                        }}
+                      >
+                        {isArmorEq ? 'Unequip' : 'Equip'}
+                      </button>
+                    );
+                  })()}
+                  {item._type === 'item' && isInventoryItemEquippable(item) && (
+                    <button
+                      type="button"
+                      className="btn gear-row__btn"
+                      style={{
+                        borderColor: item.is_equipped ? 'var(--theme-color)' : undefined,
+                        color: item.is_equipped ? 'var(--theme-color)' : undefined,
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleToggleEquipItem(item.id);
+                      }}
+                    >
+                      {item.is_equipped ? 'Unequip' : 'Equip'}
+                    </button>
+                  )}
+                  <span className="gear-row__meta">
+                    <span className="gear-row__qty">×{item.quantity || 1}</span>
+                    <span className="skill-row__value gear-row__weight">
+                      {item.weight ? (item.weight.toString().includes('kg') ? item.weight : `${item.weight} kg`) : '—'}
+                    </span>
+                  </span>
+                </div>
               </div>
             ))}
           </div>

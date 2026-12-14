@@ -1277,7 +1277,7 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
           </label>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.7fr', gap: 8 }}>
+        <div className="req-trade-grid">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
             <label style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', display: 'block' }}>
               Trade-In Items (2.5E: Req Mod –10 or harder = |Mod|/2, +0 or easier = +5 · Removed on Success)
