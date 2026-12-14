@@ -47,7 +47,6 @@ export default function ResourceLogModal({
   onClose,
   onUpdated,
 }: Props) {
-  const [direction, setDirection] = useState<'add' | 'sub'>('add');
   const [amountStr, setAmountStr] = useState<string>('');
   const [reason, setReason] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
@@ -60,13 +59,14 @@ export default function ResourceLogModal({
     ? `/api/characters/${characterId}/xp-log`
     : `/api/characters/${characterId}/influence-log`;
 
-  const parsedAmt = Math.abs(Math.trunc(Number(amountStr) || 0));
-  const signedDelta = direction === 'add' ? parsedAmt : -parsedAmt;
+  const trimmedAmt = amountStr.trim().replace(/[–—−]/g, '-');
+  const rawNum = /^[+-]?\d+$/.test(trimmedAmt) ? parseInt(trimmedAmt, 10) : 0;
+  const signedDelta = Number.isFinite(rawNum) ? rawNum : 0;
   const previewNext = Math.max(0, currentValue + signedDelta);
 
   const handleSubmit = async () => {
-    if (parsedAmt <= 0) {
-      setError(`Enter an amount greater than 0.`);
+    if (signedDelta === 0) {
+      setError(`Enter a non-zero amount (e.g. ${isXp ? '200 or -100' : '2 or -2'}).`);
       return;
     }
     if (!reason.trim()) {
@@ -151,9 +151,9 @@ export default function ResourceLogModal({
             </div>
             <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--theme-color)', fontVariantNumeric: 'tabular-nums' }}>
               {currentValue.toLocaleString()}
-              {parsedAmt > 0 && (
-                <span style={{ fontSize: '0.88rem', fontWeight: 700, marginLeft: 8, color: direction === 'add' ? '#4ade80' : '#f87171' }}>
-                  → {previewNext.toLocaleString()} ({direction === 'add' ? `+${parsedAmt}` : `-${parsedAmt}`})
+              {signedDelta !== 0 && (
+                <span style={{ fontSize: '0.88rem', fontWeight: 700, marginLeft: 8, color: signedDelta > 0 ? '#4ade80' : '#f87171' }}>
+                  → {previewNext.toLocaleString()} ({signedDelta > 0 ? `+${signedDelta}` : `${signedDelta}`})
                 </span>
               )}
             </div>
@@ -180,35 +180,19 @@ export default function ResourceLogModal({
             gap: 8,
           }}
         >
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <button
-              type="button"
-              className={`btn btn--sm ${direction === 'add' ? 'btn--primary' : ''}`}
-              onClick={() => setDirection('add')}
-              style={{ flex: 1 }}
-            >
-              ➕ Add {label}
-            </button>
-            <button
-              type="button"
-              className={`btn btn--sm ${direction === 'sub' ? 'btn--danger' : ''}`}
-              onClick={() => setDirection('sub')}
-              style={{ flex: 1 }}
-            >
-              ➖ Subtract {label}
-            </button>
-          </div>
-
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <input
-              type="number"
-              min={1}
-              step={isXp ? 50 : 1}
+              type="text"
               className="input"
-              style={{ width: 110 }}
-              placeholder={isXp ? 'e.g. 200' : 'e.g. 2'}
+              style={{ width: 120 }}
+              placeholder={isXp ? 'e.g. 200 or -100' : 'e.g. 2 or -2'}
               value={amountStr}
               onChange={e => setAmountStr(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && signedDelta !== 0 && reason.trim() && !submitting) {
+                  handleSubmit();
+                }
+              }}
               autoFocus
             />
             <input
@@ -220,7 +204,7 @@ export default function ResourceLogModal({
               maxLength={240}
               onChange={e => setReason(e.target.value)}
               onKeyDown={e => {
-                if (e.key === 'Enter' && parsedAmt > 0 && reason.trim() && !submitting) {
+                if (e.key === 'Enter' && signedDelta !== 0 && reason.trim() && !submitting) {
                   handleSubmit();
                 }
               }}
@@ -232,13 +216,15 @@ export default function ResourceLogModal({
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
             <button
               type="button"
-              className="btn btn--primary"
-              disabled={submitting || parsedAmt <= 0 || !reason.trim()}
+              className={`btn ${signedDelta < 0 ? 'btn--danger' : 'btn--primary'}`}
+              disabled={submitting || signedDelta === 0 || !reason.trim()}
               onClick={handleSubmit}
             >
               {submitting
                 ? 'Saving…'
-                : `${direction === 'add' ? 'Add' : 'Subtract'} ${parsedAmt > 0 ? parsedAmt : ''} ${label}`}
+                : signedDelta !== 0
+                  ? `Apply ${signedDelta > 0 ? `+${signedDelta}` : signedDelta} ${label}`
+                  : `Apply ${label}`}
             </button>
           </div>
         </div>
