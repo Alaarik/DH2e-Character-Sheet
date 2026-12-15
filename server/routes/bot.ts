@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import db from '../db.js';
 import { resolveUserRole } from '../middleware/auth.js';
+import { computeDowntimeAllowance } from '../downtimeUtils.js';
 
 const router = Router();
 
@@ -653,6 +654,7 @@ router.post('/mission-rewards', (req: Request, res: Response) => {
     slipClass?: string;
     slipDelta?: number;
     slipsAfter?: number;
+    downtimeAfter?: number;
   }> = [];
 
   for (const r of rewards) {
@@ -668,14 +670,14 @@ router.post('/mission-rewards', (req: Request, res: Response) => {
 
     let character = (discordUserId
       ? db.prepare(`
-          SELECT id, name, discord_user_id, total_xp, influence, req_slips_reprobate, req_slips_auric, req_slips_exemplar
+          SELECT id, name, discord_user_id, total_xp, influence, downtime_actions, req_slips_reprobate, req_slips_auric, req_slips_exemplar
           FROM characters WHERE discord_user_id = ? AND LOWER(name) = LOWER(?) LIMIT 1
         `).get(discordUserId, characterName)
       : undefined) as any;
 
     if (!character && characterName) {
       character = db.prepare(`
-        SELECT id, name, discord_user_id, total_xp, influence, req_slips_reprobate, req_slips_auric, req_slips_exemplar
+        SELECT id, name, discord_user_id, total_xp, influence, downtime_actions, req_slips_reprobate, req_slips_auric, req_slips_exemplar
         FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1
       `).get(characterName) as any;
     }
@@ -693,11 +695,12 @@ router.post('/mission-rewards', (req: Request, res: Response) => {
       continue;
     }
 
-    // Idempotency check across xp_log, influence_log, and requisition_slip_log
+    // Idempotency check across xp_log, influence_log, requisition_slip_log, and downtime_log
     const dupXp = db.prepare(`SELECT id FROM xp_log WHERE character_id = ? AND mission_id = ? LIMIT 1`).get(character.id, missionId);
     const dupInf = db.prepare(`SELECT id FROM influence_log WHERE character_id = ? AND mission_id = ? LIMIT 1`).get(character.id, missionId);
     const dupSlip = db.prepare(`SELECT id FROM requisition_slip_log WHERE character_id = ? AND req_id = ? LIMIT 1`).get(character.id, `mission:${missionId}`);
-    if (dupXp || dupInf || dupSlip) {
+    const dupDt = db.prepare(`SELECT id FROM downtime_log WHERE character_id = ? AND mission_id = ? LIMIT 1`).get(character.id, missionId);
+    if (dupXp || dupInf || dupSlip || dupDt) {
       results.push({
         characterName: character.name,
         discordUserId: character.discord_user_id,
@@ -745,7 +748,21 @@ router.post('/mission-rewards', (req: Request, res: Response) => {
         `).run(character.id, slipClassRaw, slipDelta, missionTitle, note || `Awarded by ${gmName}`, `mission:${missionId}`);
       }
 
-      return { nextXp, nextInf, slipsAfter };
+      // Automatically reset Downtime Actions to the character's 5-day Narrative Cycle allowance
+      const dtAllowance = computeDowntimeAllowance(db, character.id);
+      const curDt =
+        character.downtime_actions !== null && character.downtime_actions !== undefined
+          ? Number(character.downtime_actions)
+          : dtAllowance.cycleDowntime;
+      const nextDt = dtAllowance.cycleDowntime;
+      const dtDelta = nextDt - curDt;
+      db.prepare(`UPDATE characters SET downtime_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(nextDt, character.id);
+      db.prepare(`
+        INSERT INTO downtime_log (character_id, delta, balance_after, source, reason, mission_id, actor_discord_id, actor_name)
+        VALUES (?, ?, ?, 'mission', ?, ?, ?, ?)
+      `).run(character.id, dtDelta, nextDt, `Mission Cycle Reset: ${missionTitle}`, missionId, gmDiscordId, gmName);
+
+      return { nextXp, nextInf, slipsAfter, downtimeAfter: nextDt };
     })();
 
     results.push({
@@ -759,10 +776,122 @@ router.post('/mission-rewards', (req: Request, res: Response) => {
       slipClass: slipCol ? slipClassRaw : undefined,
       slipDelta,
       slipsAfter: applied.slipsAfter,
+      downtimeAfter: applied.downtimeAfter,
     });
   }
 
   res.json({ ok: true, missionId, results });
+});
+
+/**
+ * POST /api/bot/downtime
+ * View, adjust (+/-), or reset a character's Downtime Actions from Discord /downtime.
+ */
+router.post('/downtime', (req: Request, res: Response) => {
+  const action = String(req.body?.action || 'status').toLowerCase();
+  const discordUserId = String(req.body?.discordUserId || '').trim();
+  const characterName = String(req.body?.characterName || '').trim();
+  const delta = Math.trunc(Number(req.body?.delta ?? 0));
+  const reason = String(req.body?.reason || '').trim().substring(0, 240);
+  const actorDiscordId = String(req.body?.actorDiscordId || discordUserId).trim();
+  const actorName = String(req.body?.actorName || '').trim() || null;
+  const isGm = Boolean(req.body?.isGm);
+
+  if (!characterName) {
+    res.status(400).json({ error: 'characterName is required.' });
+    return;
+  }
+
+  let character = (discordUserId
+    ? db.prepare(`SELECT id, name, discord_user_id, downtime_actions FROM characters WHERE discord_user_id = ? AND LOWER(name) = LOWER(?) LIMIT 1`).get(discordUserId, characterName)
+    : undefined) as { id: number; name: string; discord_user_id: string; downtime_actions?: number | null } | undefined;
+
+  if (!character && isGm) {
+    character = db.prepare(`SELECT id, name, discord_user_id, downtime_actions FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1`).get(characterName) as
+      | { id: number; name: string; discord_user_id: string; downtime_actions?: number | null }
+      | undefined;
+  }
+
+  if (!character) {
+    res.status(404).json({ error: `Character "${characterName}" not found.` });
+    return;
+  }
+
+  if (!isGm && character.discord_user_id !== actorDiscordId) {
+    res.status(403).json({ error: 'You can only manage Downtime Actions for your own characters (unless you are a GM).' });
+    return;
+  }
+
+  const allowance = computeDowntimeAllowance(db, character.id);
+  const current =
+    character.downtime_actions !== null && character.downtime_actions !== undefined
+      ? Number(character.downtime_actions)
+      : allowance.cycleDowntime;
+
+  if (action === 'status') {
+    const recentLog = db.prepare(`SELECT * FROM downtime_log WHERE character_id = ? ORDER BY id DESC LIMIT 5`).all(character.id);
+    res.json({
+      ok: true,
+      characterName: character.name,
+      downtime_actions: current,
+      downtime_allowance: allowance,
+      recentLog,
+    });
+    return;
+  }
+
+  if (action === 'reset') {
+    const resetReason = reason || 'Narrative Cycle Reset (via /downtime)';
+    const source = isGm && character.discord_user_id !== actorDiscordId ? 'gm' : 'reset';
+    const result = db.transaction(() => {
+      const next = allowance.cycleDowntime;
+      const diff = next - current;
+      db.prepare(`UPDATE characters SET downtime_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(next, character.id);
+      db.prepare(`
+        INSERT INTO downtime_log (character_id, delta, balance_after, source, reason, actor_discord_id, actor_name)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(character.id, diff, next, source, resetReason, actorDiscordId, actorName);
+      return { before: current, after: next, delta: diff };
+    })();
+    res.json({
+      ok: true,
+      characterName: character.name,
+      downtime_actions: result.after,
+      previous: result.before,
+      delta: result.delta,
+      downtime_allowance: allowance,
+    });
+    return;
+  }
+
+  if (action === 'adjust') {
+    if (!Number.isFinite(delta) || delta === 0) {
+      res.status(400).json({ error: 'A non-zero amount is required.' });
+      return;
+    }
+    const adjustReason = reason || (delta < 0 ? 'Downtime Action spent (via /downtime)' : 'Downtime Action adjusted (via /downtime)');
+    const source = isGm && character.discord_user_id !== actorDiscordId ? 'gm' : 'bot';
+    const result = db.transaction(() => {
+      const next = Math.max(0, current + delta);
+      db.prepare(`UPDATE characters SET downtime_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(next, character.id);
+      db.prepare(`
+        INSERT INTO downtime_log (character_id, delta, balance_after, source, reason, actor_discord_id, actor_name)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(character.id, delta, next, source, adjustReason, actorDiscordId, actorName);
+      return { before: current, after: next, delta };
+    })();
+    res.json({
+      ok: true,
+      characterName: character.name,
+      downtime_actions: result.after,
+      previous: result.before,
+      delta: result.delta,
+      downtime_allowance: allowance,
+    });
+    return;
+  }
+
+  res.status(400).json({ error: `Unknown action "${action}". Expected status, adjust, or reset.` });
 });
 
 export default router;

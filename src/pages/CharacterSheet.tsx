@@ -60,7 +60,17 @@ interface Props {
 }
 
 export default function CharacterSheet({ characterId, onBack, toast, currentUser }: Props) {
-  const { character, loading, update, reload } = useCharacter(characterId);
+  const { character, loading, update: rawUpdate, reload } = useCharacter(characterId);
+  const [savedIndicator, setSavedIndicator] = useState(false);
+  const update = async (updates: Record<string, unknown>) => {
+    await rawUpdate(updates);
+    setSavedIndicator(true);
+  };
+  useEffect(() => {
+    if (!savedIndicator) return;
+    const t = window.setTimeout(() => setSavedIndicator(false), 2400);
+    return () => window.clearTimeout(t);
+  }, [savedIndicator]);
   const [activeTab, setActiveTab] = useState<Tab>('stats');
   const [editField, setEditField] = useState<string | null>(null);
   const [editValue, setEditValue] = useState('');
@@ -81,6 +91,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
   const [showRequisitionModal, setShowRequisitionModal] = useState(false);
   const [showSlipsModal, setShowSlipsModal] = useState(false);
   const [showInfluenceLogModal, setShowInfluenceLogModal] = useState(false);
+  const [showDowntimeLogModal, setShowDowntimeLogModal] = useState(false);
   const [showPortraitModal, setShowPortraitModal] = useState(false);
   const [showPortraitLightbox, setShowPortraitLightbox] = useState(false);
 
@@ -461,6 +472,19 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
               ) : (character.insanity_points || 0) >= 40 ? (
                 <span className="badge" style={{ background: '#a855f7', color: 'white' }}>⛧ Disturbed</span>
               ) : null}
+              {savedIndicator && (
+                <span
+                  className="badge"
+                  style={{
+                    background: 'rgba(34, 197, 94, 0.16)',
+                    color: '#4ade80',
+                    border: '1px solid rgba(34, 197, 94, 0.45)',
+                    fontSize: '0.68rem',
+                  }}
+                >
+                  ✓ Saved
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -666,6 +690,17 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                 <div className="resource-item__info">
                   <div className="resource-item__label">Influence</div>
                   <div className="resource-item__value">{character.influence || 0}</div>
+                </div>
+              </div>
+
+              <div className="resource-item" onClick={() => setShowDowntimeLogModal(true)} title="Click to spend, adjust, or reset Narrative Cycle Downtime Actions">
+                <span className="resource-item__icon">⏳</span>
+                <div className="resource-item__info">
+                  <div className="resource-item__label">Downtime</div>
+                  <div className="resource-item__value">
+                    {character.downtime_actions ?? character.downtime_allowance?.cycleDowntime ?? 5}
+                    {character.downtime_allowance ? ` / ${character.downtime_allowance.cycleDowntime}` : ''}
+                  </div>
                 </div>
               </div>
             </div>
@@ -882,7 +917,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
         })()}
 
         {activeTab === 'advancement' && (
-          <AdvancementTab character={character} update={update} isGmOrAdmin={isGmOrAdmin} onReload={reload} />
+          <AdvancementTab character={character} update={update} isGmOrAdmin={isGmOrAdmin} onReload={reload} toast={toast} />
         )}
       </div>
 
@@ -1819,6 +1854,33 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
           onUpdated={async () => {
             await reload();
             toast.success('Influence updated & logged.');
+          }}
+        />
+      )}
+
+      {/* Downtime Actions Ledger Modal */}
+      {showDowntimeLogModal && (
+        <ResourceLogModal
+          mode="downtime"
+          characterId={character.id}
+          characterName={character.name}
+          currentValue={character.downtime_actions ?? character.downtime_allowance?.cycleDowntime ?? 5}
+          cycleMax={character.downtime_allowance?.cycleDowntime ?? 5}
+          secondaryNote={
+            character.downtime_allowance
+              ? `Daily: ${character.downtime_allowance.dailyDowntime}/day · 5-Day Cycle: ${character.downtime_allowance.cycleDowntime} · Social: ${character.downtime_allowance.dailySocial}/day${
+                  character.downtime_allowance.reprobateTrainActions > 0
+                    ? ` · +${character.downtime_allowance.reprobateTrainActions} Reprobate Train (1 Physical, 1 Mental)`
+                    : ''
+                }`
+              : undefined
+          }
+          entries={character.downtime_log || []}
+          isGmOrAdmin={isGmOrAdmin}
+          onClose={() => setShowDowntimeLogModal(false)}
+          onUpdated={async () => {
+            await reload();
+            toast.success('Downtime Actions updated.');
           }}
         />
       )}

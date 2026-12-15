@@ -72,11 +72,18 @@ export interface EliteAdvanceTemplate {
   otherChanges?: string;
 }
 
+interface ToastAPI {
+  success: (msg: string) => void;
+  error: (msg: string) => void;
+  info: (msg: string) => void;
+}
+
 interface Props {
   character: CharacterFull;
   update: (updates: Record<string, unknown>) => Promise<void>;
   isGmOrAdmin?: boolean;
   onReload?: () => Promise<void>;
+  toast?: ToastAPI;
 }
 
 type DistributiveOmit<T, K extends keyof any> = T extends any ? Omit<T, K> : never;
@@ -84,7 +91,10 @@ type PendingCartDraft = DistributiveOmit<CartItem, 'id' | 'isFree' | 'freeReason
 
 const STACKABLE_TALENT_RE = /^(infused knowledge|jaded|undisciplined psyker|armour-monger)/i;
 
-export default function AdvancementTab({ character, update, isGmOrAdmin = false, onReload }: Props) {
+export default function AdvancementTab({ character, update, isGmOrAdmin = false, onReload, toast }: Props) {
+  const notify = (msg: string) => {
+    if (toast) toast.info(msg);
+  };
   const [cart, setCart] = useState<CartItem[]>([]);
   const [advisory, setAdvisory] = useState<{
     removedSource: string;
@@ -248,7 +258,7 @@ export default function AdvancementTab({ character, update, isGmOrAdmin = false,
 
   const removeXpPurchase = async (purchaseId: number) => {
     if (cart.length > 0) {
-      window.alert('Please checkout or clear your Pending Advances cart before refunding a saved purchase.');
+      notify('Please checkout or clear your Pending Advances cart before refunding a saved purchase.');
       return;
     }
     const purchase = savedPurchases.find(p => p.id === purchaseId);
@@ -311,7 +321,7 @@ export default function AdvancementTab({ character, update, isGmOrAdmin = false,
         /^auric[\s-]*class\s+operative(?:\s*\(|$)/i.test(purchase.name) &&
         (character.elite_advances || []).some(e => /^exemplar[\s-]*class\s+operative(?:\s*\(|$)/i.test(e))
       ) {
-        window.alert('Please refund Exemplar-Class Operative first before refunding Auric-Class Operative.');
+        notify('Please refund Exemplar-Class Operative first before refunding Auric-Class Operative.');
         return;
       }
       updates.elite_advances = (character.elite_advances || []).filter(
@@ -450,7 +460,7 @@ export default function AdvancementTab({ character, update, isGmOrAdmin = false,
 
   const removeTalent = async (talentId: number) => {
     if (cart.length > 0) {
-      window.alert('Please checkout or clear your Pending Advances cart before removing a saved talent.');
+      notify('Please checkout or clear your Pending Advances cart before removing a saved talent.');
       return;
     }
     const talent = (character.talents || []).find(t => t.id === talentId);
@@ -670,7 +680,7 @@ export default function AdvancementTab({ character, update, isGmOrAdmin = false,
             <span key={apt} className="badge" style={{ cursor: 'pointer', fontSize: '0.8rem' }}
               onClick={() => {
                 if (cart.length > 0) {
-                  window.alert('Please checkout or clear your Pending Advances cart before changing Aptitudes.');
+                  notify('Please checkout or clear your Pending Advances cart before changing Aptitudes.');
                   return;
                 }
                 update({ aptitudes: aptitudes.filter(a => a !== apt) });
@@ -682,7 +692,7 @@ export default function AdvancementTab({ character, update, isGmOrAdmin = false,
           <button className="btn" style={{ padding: '2px 10px', fontSize: '0.8rem', borderStyle: 'dashed' }}
             onClick={() => {
               if (cart.length > 0) {
-                window.alert('Please checkout or clear your Pending Advances cart before changing Aptitudes.');
+                notify('Please checkout or clear your Pending Advances cart before changing Aptitudes.');
                 return;
               }
               setAddingAptitude(true);
@@ -757,7 +767,7 @@ export default function AdvancementTab({ character, update, isGmOrAdmin = false,
                   value={basePotential}
                   onChange={e => {
                     if (cart.some(c => c.category === 'Psy Rating' || c.category === 'Talent')) {
-                      window.alert('Please checkout or clear pending Psy Rating / Talent advances from your cart before changing Psychic Potential.');
+                      notify('Please checkout or clear pending Psy Rating / Talent advances from your cart before changing Psychic Potential.');
                       return;
                     }
                     update({ psychic_potential: parseInt(e.target.value, 10) || 4 });

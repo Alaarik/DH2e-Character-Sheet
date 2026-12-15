@@ -357,8 +357,18 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
           <p className="empty-state__text">
             {gmMode
               ? 'No matching player characters found.'
-              : 'No characters yet. Import from Google Sheets or create a new one!'}
+              : 'Welcome to the G-1289 Primer! Create your first Operative to begin.'}
           </p>
+          {!gmMode && (
+            <button
+              type="button"
+              className="btn btn--primary"
+              style={{ marginTop: 'var(--space-md)', padding: '10px 20px', fontSize: '0.92rem' }}
+              onClick={() => setShowChargen(true)}
+            >
+              + Create New Character
+            </button>
+          )}
         </div>
       ) : (
         <div className="char-card-grid">
@@ -408,6 +418,19 @@ export default function CharacterList({ user, onSelectCharacter, toast, onAddCha
           })}
         </div>
       )}
+
+      <div
+        style={{
+          marginTop: 'var(--space-lg)',
+          paddingTop: 'var(--space-sm)',
+          borderTop: '1px solid rgba(51, 255, 51, 0.12)',
+          textAlign: 'center',
+          fontSize: '0.72rem',
+          color: 'var(--text-muted)',
+        }}
+      >
+        G-1289 Primer · <strong>Public Beta</strong> — Spot a bug or rough edge? Send a screenshot to an Admin/GM on Discord.
+      </div>
 
       {/* Admin Role Management Modal */}
       {isAdmin && showAdminModal && (

@@ -236,6 +236,19 @@ export interface CharacterFull {
   slip_log?: any[];
   xp_log?: any[];
   influence_log?: any[];
+  downtime_actions?: number;
+  downtime_allowance?: {
+    tier: 'reprobate' | 'auric' | 'exemplar';
+    intBonus: number;
+    wpBonus: number;
+    felBonus: number;
+    dailyNarrative: number;
+    dailyDowntime: number;
+    cycleDowntime: number;
+    dailySocial: number;
+    reprobateTrainActions: number;
+  };
+  downtime_log?: any[];
   current_focus: 'Fettered' | 'Unfettered' | 'Push';
   current_push_amount: number;
   heretic_pips: number;

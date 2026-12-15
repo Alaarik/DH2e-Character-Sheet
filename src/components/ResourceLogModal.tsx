@@ -16,11 +16,12 @@ export interface ResourceLogEntry {
 }
 
 interface Props {
-  mode: 'xp' | 'influence';
+  mode: 'xp' | 'influence' | 'downtime';
   characterId: number;
   characterName: string;
   currentValue: number;
   secondaryNote?: string;
+  cycleMax?: number;
   entries: ResourceLogEntry[];
   isGmOrAdmin: boolean;
   onClose: () => void;
@@ -32,6 +33,7 @@ const SOURCE_META: Record<string, { label: string; color: string; bg: string }> 
   gm: { label: 'GM', color: '#c4b5fd', bg: 'rgba(139, 92, 246, 0.18)' },
   requisition: { label: 'Requisition', color: '#fbbf24', bg: 'rgba(251, 191, 36, 0.14)' },
   commerce: { label: 'Commerce', color: '#fbbf24', bg: 'rgba(251, 191, 36, 0.14)' },
+  reset: { label: 'Cycle Reset', color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.15)' },
   bot: { label: 'Bot', color: '#60a5fa', bg: 'rgba(96, 165, 250, 0.14)' },
   manual: { label: 'Manual', color: 'var(--text-secondary)', bg: 'rgba(255, 255, 255, 0.06)' },
 };
@@ -42,6 +44,7 @@ export default function ResourceLogModal({
   characterName,
   currentValue,
   secondaryNote,
+  cycleMax,
   entries,
   isGmOrAdmin,
   onClose,
@@ -50,14 +53,18 @@ export default function ResourceLogModal({
   const [amountStr, setAmountStr] = useState<string>('');
   const [reason, setReason] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const isXp = mode === 'xp';
-  const label = isXp ? 'XP' : 'Influence';
+  const isDowntime = mode === 'downtime';
+  const label = isXp ? 'XP' : isDowntime ? 'Downtime' : 'Influence';
   const endpoint = isXp
     ? `/api/characters/${characterId}/xp-log`
-    : `/api/characters/${characterId}/influence-log`;
+    : isDowntime
+      ? `/api/characters/${characterId}/downtime-log`
+      : `/api/characters/${characterId}/influence-log`;
 
   const trimmedAmt = amountStr.trim().replace(/[–—−]/g, '-');
   const rawNum = /^[+-]?\d+$/.test(trimmedAmt) ? parseInt(trimmedAmt, 10) : 0;
@@ -66,7 +73,7 @@ export default function ResourceLogModal({
 
   const handleSubmit = async () => {
     if (signedDelta === 0) {
-      setError(`Enter a non-zero amount (e.g. ${isXp ? '200 or -100' : '2 or -2'}).`);
+      setError(`Enter a non-zero amount (e.g. ${isXp ? '200 or -100' : isDowntime ? '-5 or +1' : '2 or -2'}).`);
       return;
     }
     if (!reason.trim()) {
@@ -87,10 +94,13 @@ export default function ResourceLogModal({
         setError(data.error || `Failed to update ${label}.`);
         return;
       }
-      const nextVal = isXp ? Number(data.total_xp ?? previewNext) : Number(data.influence ?? previewNext);
-      const nextLog = Array.isArray(isXp ? data.xp_log : data.influence_log)
-        ? (isXp ? data.xp_log : data.influence_log)
-        : entries;
+      const nextVal = isXp
+        ? Number(data.total_xp ?? previewNext)
+        : isDowntime
+          ? Number(data.downtime_actions ?? previewNext)
+          : Number(data.influence ?? previewNext);
+      const rawLog = isXp ? data.xp_log : isDowntime ? data.downtime_log : data.influence_log;
+      const nextLog = Array.isArray(rawLog) ? rawLog : entries;
       setAmountStr('');
       setReason('');
       onUpdated(nextVal, nextLog);
@@ -116,10 +126,13 @@ export default function ResourceLogModal({
         setError(data.error || 'Failed to delete log entry.');
         return;
       }
-      const nextVal = isXp ? Number(data.total_xp ?? currentValue) : Number(data.influence ?? currentValue);
-      const nextLog = Array.isArray(isXp ? data.xp_log : data.influence_log)
-        ? (isXp ? data.xp_log : data.influence_log)
-        : entries.filter(e => e.id !== logId);
+      const nextVal = isXp
+        ? Number(data.total_xp ?? currentValue)
+        : isDowntime
+          ? Number(data.downtime_actions ?? currentValue)
+          : Number(data.influence ?? currentValue);
+      const rawLog = isXp ? data.xp_log : isDowntime ? data.downtime_log : data.influence_log;
+      const nextLog = Array.isArray(rawLog) ? rawLog : entries.filter(e => e.id !== logId);
       onUpdated(nextVal, nextLog);
     } catch {
       setError('Network error reaching server.');
@@ -128,8 +141,33 @@ export default function ResourceLogModal({
     }
   };
 
+  const handleResetCycle = async () => {
+    if (!isDowntime) return;
+    setResetting(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/characters/${characterId}/downtime-reset`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reason.trim() || 'Narrative Cycle Reset (5-day allowance)' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || 'Failed to reset Downtime Actions.');
+        return;
+      }
+      setReason('');
+      onUpdated(Number(data.downtime_actions ?? cycleMax ?? currentValue), Array.isArray(data.downtime_log) ? data.downtime_log : entries);
+    } catch {
+      setError('Network error reaching server.');
+    } finally {
+      setResetting(false);
+    }
+  };
+
   return (
-    <EditModal title={`${isXp ? '⭐' : '👑'} ${label} Ledger — ${characterName}`} onClose={onClose}>
+    <EditModal title={`${isXp ? '⭐' : isDowntime ? '⏳' : '👑'} ${label} Ledger — ${characterName}`} onClose={onClose}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '76vh', overflowY: 'auto', paddingRight: 4 }}>
         {/* Balance Banner */}
         <div
@@ -147,10 +185,15 @@ export default function ResourceLogModal({
         >
           <div>
             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Current {isXp ? 'Total XP' : 'Influence'}
+              Current {isXp ? 'Total XP' : isDowntime ? 'Downtime Actions' : 'Influence'}
             </div>
             <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--theme-color)', fontVariantNumeric: 'tabular-nums' }}>
               {currentValue.toLocaleString()}
+              {isDowntime && typeof cycleMax === 'number' && (
+                <span style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-muted)', marginLeft: 4 }}>
+                  / {cycleMax}
+                </span>
+              )}
               {signedDelta !== 0 && (
                 <span style={{ fontSize: '0.88rem', fontWeight: 700, marginLeft: 8, color: signedDelta > 0 ? '#4ade80' : '#f87171' }}>
                   → {previewNext.toLocaleString()} ({signedDelta > 0 ? `+${signedDelta}` : `${signedDelta}`})
@@ -161,11 +204,21 @@ export default function ResourceLogModal({
               <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>{secondaryNote}</div>
             )}
           </div>
-          {!isGmOrAdmin && (
+          {isDowntime && typeof cycleMax === 'number' ? (
+            <button
+              type="button"
+              className="btn btn--sm"
+              disabled={resetting}
+              onClick={handleResetCycle}
+              title="Reset Downtime Actions to your 5-day Narrative Cycle allowance (does not cumulate)"
+            >
+              {resetting ? 'Resetting…' : `🔄 Reset to ${cycleMax}`}
+            </button>
+          ) : !isGmOrAdmin ? (
             <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', maxWidth: 180, textAlign: 'right' }}>
               Log entries are permanent. Fix mistakes with a correcting <strong>−</strong> entry.
             </div>
-          )}
+          ) : null}
         </div>
 
         {/* Adjustment Form */}
@@ -185,7 +238,7 @@ export default function ResourceLogModal({
               type="text"
               className="input"
               style={{ width: 120 }}
-              placeholder={isXp ? 'e.g. 200 or -100' : 'e.g. 2 or -2'}
+              placeholder={isXp ? 'e.g. 200 or -100' : isDowntime ? 'e.g. -5 or +1' : 'e.g. 2 or -2'}
               value={amountStr}
               onChange={e => setAmountStr(e.target.value)}
               onKeyDown={e => {
@@ -199,7 +252,13 @@ export default function ResourceLogModal({
               type="text"
               className="input"
               style={{ flex: 1, minWidth: 180 }}
-              placeholder={isXp ? 'Reason (required, e.g. Mission reward, Downtime training...)' : 'Reason (required, e.g. Mission reward, Clock-in/out, Sacrifice...)'}
+              placeholder={
+                isXp
+                  ? 'Reason (required, e.g. Mission reward, Downtime training...)'
+                  : isDowntime
+                    ? 'Reason (required, e.g. Clock-in/out, Modify/Craft, Inquire, Network...)'
+                    : 'Reason (required, e.g. Mission reward, Clock-in/out, Sacrifice...)'
+              }
               value={reason}
               maxLength={240}
               onChange={e => setReason(e.target.value)}
