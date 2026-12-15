@@ -92,6 +92,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
   const [showSlipsModal, setShowSlipsModal] = useState(false);
   const [showInfluenceLogModal, setShowInfluenceLogModal] = useState(false);
   const [showDowntimeLogModal, setShowDowntimeLogModal] = useState(false);
+  const [showSocialLogModal, setShowSocialLogModal] = useState(false);
   const [showPortraitModal, setShowPortraitModal] = useState(false);
   const [showPortraitLightbox, setShowPortraitLightbox] = useState(false);
 
@@ -700,6 +701,17 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                   <div className="resource-item__value">
                     {character.downtime_actions ?? character.downtime_allowance?.cycleDowntime ?? 5}
                     {character.downtime_allowance ? ` / ${character.downtime_allowance.cycleDowntime}` : ''}
+                  </div>
+                </div>
+              </div>
+
+              <div className="resource-item" onClick={() => setShowSocialLogModal(true)} title="Click to spend, adjust, or reset Narrative Cycle Social Actions">
+                <span className="resource-item__icon">🗣️</span>
+                <div className="resource-item__info">
+                  <div className="resource-item__label">Social</div>
+                  <div className="resource-item__value">
+                    {character.social_actions ?? character.downtime_allowance?.cycleSocial ?? 5}
+                    {character.downtime_allowance ? ` / ${character.downtime_allowance.cycleSocial}` : ''}
                   </div>
                 </div>
               </div>
@@ -1868,7 +1880,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
           cycleMax={character.downtime_allowance?.cycleDowntime ?? 5}
           secondaryNote={
             character.downtime_allowance
-              ? `Daily: ${character.downtime_allowance.dailyDowntime}/day · 5-Day Cycle: ${character.downtime_allowance.cycleDowntime} · Social: ${character.downtime_allowance.dailySocial}/day${
+              ? `Daily: ${character.downtime_allowance.dailyDowntime}/day · 5-Day Cycle: ${character.downtime_allowance.cycleDowntime}${
                   character.downtime_allowance.reprobateTrainActions > 0
                     ? ` · +${character.downtime_allowance.reprobateTrainActions} Reprobate Train (1 Physical, 1 Mental)`
                     : ''
@@ -1881,6 +1893,29 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
           onUpdated={async () => {
             await reload();
             toast.success('Downtime Actions updated.');
+          }}
+        />
+      )}
+
+      {/* Social Actions Ledger Modal */}
+      {showSocialLogModal && (
+        <ResourceLogModal
+          mode="social"
+          characterId={character.id}
+          characterName={character.name}
+          currentValue={character.social_actions ?? character.downtime_allowance?.cycleSocial ?? 5}
+          cycleMax={character.downtime_allowance?.cycleSocial ?? 5}
+          secondaryNote={
+            character.downtime_allowance
+              ? `Daily: ${character.downtime_allowance.dailySocial}/day · 5-Day Cycle: ${character.downtime_allowance.cycleSocial} (WPB ${character.downtime_allowance.wpBonus} + FelB ${character.downtime_allowance.felBonus})`
+              : undefined
+          }
+          entries={character.social_log || []}
+          isGmOrAdmin={isGmOrAdmin}
+          onClose={() => setShowSocialLogModal(false)}
+          onUpdated={async () => {
+            await reload();
+            toast.success('Social Actions updated.');
           }}
         />
       )}

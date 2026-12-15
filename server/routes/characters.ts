@@ -219,11 +219,19 @@ router.get('/:id', (req: Request, res: Response) => {
     SELECT * FROM downtime_log WHERE character_id = ? ORDER BY id DESC LIMIT 100
   `).all(charId);
 
+  const social_log = db.prepare(`
+    SELECT * FROM social_log WHERE character_id = ? ORDER BY id DESC LIMIT 100
+  `).all(charId);
+
   const downtime_allowance = computeDowntimeAllowance(db, charId);
   const downtime_actions =
     character.downtime_actions !== null && character.downtime_actions !== undefined
       ? Number(character.downtime_actions)
       : downtime_allowance.cycleDowntime;
+  const social_actions =
+    character.social_actions !== null && character.social_actions !== undefined
+      ? Number(character.social_actions)
+      : downtime_allowance.cycleSocial;
 
   let parsedChargenLog: any = null;
   if (typeof character.chargen_log === 'string') {
@@ -262,6 +270,8 @@ router.get('/:id', (req: Request, res: Response) => {
     downtime_actions,
     downtime_allowance,
     downtime_log,
+    social_actions,
+    social_log,
   });
 });
 
@@ -1251,6 +1261,124 @@ router.delete('/:id/downtime-log/:logId', (req: Request, res: Response) => {
     db.prepare(`UPDATE characters SET downtime_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(next, charId);
     const downtime_log = db.prepare(`SELECT * FROM downtime_log WHERE character_id = ? ORDER BY id DESC LIMIT 100`).all(charId);
     return { downtime_actions: next, downtime_allowance: allowance, downtime_log };
+  })();
+
+  res.json(result);
+});
+
+// POST /api/characters/:id/social-log — Adjust social_actions by delta with a required reason and log it
+router.post('/:id/social-log', (req: Request, res: Response) => {
+  const user = req.user!;
+  const charId = parseInt(String(req.params.id), 10);
+  const canAccessAll = isGmOrAdmin(user.role);
+  const delta = Math.trunc(Number(req.body?.delta));
+  const reason = String(req.body?.reason || '').trim().substring(0, 240);
+
+  if (!Number.isFinite(delta) || delta === 0) {
+    res.status(400).json({ error: 'A non-zero Social Actions amount is required.' });
+    return;
+  }
+  if (!reason) {
+    res.status(400).json({ error: 'A reason is required to adjust Social Actions.' });
+    return;
+  }
+
+  const character = (canAccessAll
+    ? db.prepare(`SELECT id, discord_user_id, social_actions FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id, discord_user_id, social_actions FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, user.discord_id)) as
+    | { id: number; discord_user_id: string; social_actions?: number | null }
+    | undefined;
+
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const source = canAccessAll && character.discord_user_id !== user.discord_id ? 'gm' : 'manual';
+  const allowance = computeDowntimeAllowance(db, character.id);
+  const result = db.transaction(() => {
+    const cur =
+      character.social_actions !== null && character.social_actions !== undefined
+        ? Number(character.social_actions)
+        : allowance.cycleSocial;
+    const next = Math.max(0, cur + delta);
+    db.prepare(`UPDATE characters SET social_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(next, character.id);
+    db.prepare(`
+      INSERT INTO social_log (character_id, delta, balance_after, source, reason, actor_discord_id, actor_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(character.id, delta, next, source, reason, user.discord_id, user.username || null);
+    const social_log = db.prepare(`SELECT * FROM social_log WHERE character_id = ? ORDER BY id DESC LIMIT 100`).all(character.id);
+    return { social_actions: next, downtime_allowance: allowance, social_log };
+  })();
+
+  res.json(result);
+});
+
+// POST /api/characters/:id/social-reset — Reset social_actions to the character's 5-day Narrative Cycle allowance
+router.post('/:id/social-reset', (req: Request, res: Response) => {
+  const user = req.user!;
+  const charId = parseInt(String(req.params.id), 10);
+  const canAccessAll = isGmOrAdmin(user.role);
+  const reason = String(req.body?.reason || '').trim().substring(0, 240) || 'Narrative Cycle Reset (5-day Social allowance)';
+
+  const character = (canAccessAll
+    ? db.prepare(`SELECT id, discord_user_id, social_actions FROM characters WHERE id = ?`).get(charId)
+    : db.prepare(`SELECT id, discord_user_id, social_actions FROM characters WHERE id = ? AND discord_user_id = ?`).get(charId, user.discord_id)) as
+    | { id: number; discord_user_id: string; social_actions?: number | null }
+    | undefined;
+
+  if (!character) {
+    res.status(404).json({ error: 'Character not found' });
+    return;
+  }
+
+  const source = canAccessAll && character.discord_user_id !== user.discord_id ? 'gm' : 'reset';
+  const allowance = computeDowntimeAllowance(db, character.id);
+  const result = db.transaction(() => {
+    const cur =
+      character.social_actions !== null && character.social_actions !== undefined
+        ? Number(character.social_actions)
+        : allowance.cycleSocial;
+    const next = allowance.cycleSocial;
+    const delta = next - cur;
+    db.prepare(`UPDATE characters SET social_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(next, character.id);
+    db.prepare(`
+      INSERT INTO social_log (character_id, delta, balance_after, source, reason, actor_discord_id, actor_name)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(character.id, delta, next, source, reason, user.discord_id, user.username || null);
+    const social_log = db.prepare(`SELECT * FROM social_log WHERE character_id = ? ORDER BY id DESC LIMIT 100`).all(character.id);
+    return { social_actions: next, downtime_allowance: allowance, social_log };
+  })();
+
+  res.json(result);
+});
+
+// DELETE /api/characters/:id/social-log/:logId — GM/Admin only: delete a log row and reverse its delta
+router.delete('/:id/social-log/:logId', (req: Request, res: Response) => {
+  const user = req.user!;
+  if (!isGmOrAdmin(user.role)) {
+    res.status(403).json({ error: 'Only GMs or Admins can delete Social log entries.' });
+    return;
+  }
+  const charId = parseInt(String(req.params.id), 10);
+  const logId = parseInt(String(req.params.logId), 10);
+  const row = db.prepare(`SELECT id, delta FROM social_log WHERE id = ? AND character_id = ?`).get(logId, charId) as
+    | { id: number; delta: number }
+    | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Social log entry not found' });
+    return;
+  }
+
+  const allowance = computeDowntimeAllowance(db, charId);
+  const result = db.transaction(() => {
+    const ch = db.prepare(`SELECT social_actions FROM characters WHERE id = ?`).get(charId) as { social_actions?: number | null } | undefined;
+    const cur = ch?.social_actions !== null && ch?.social_actions !== undefined ? Number(ch.social_actions) : allowance.cycleSocial;
+    const next = Math.max(0, cur - row.delta);
+    db.prepare(`DELETE FROM social_log WHERE id = ? AND character_id = ?`).run(logId, charId);
+    db.prepare(`UPDATE characters SET social_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(next, charId);
+    const social_log = db.prepare(`SELECT * FROM social_log WHERE character_id = ? ORDER BY id DESC LIMIT 100`).all(charId);
+    return { social_actions: next, downtime_allowance: allowance, social_log };
   })();
 
   res.json(result);

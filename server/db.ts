@@ -229,6 +229,19 @@ db.exec(`
     created_at TEXT DEFAULT (datetime('now'))
   );
 
+  CREATE TABLE IF NOT EXISTS social_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    delta INTEGER NOT NULL,
+    balance_after INTEGER NOT NULL,
+    source TEXT NOT NULL DEFAULT 'manual',
+    reason TEXT NOT NULL,
+    mission_id TEXT,
+    actor_discord_id TEXT,
+    actor_name TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
   CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -250,6 +263,11 @@ try {
 }
 try {
   db.exec(`ALTER TABLE characters ADD COLUMN downtime_actions INTEGER`);
+} catch {
+  // Column already exists
+}
+try {
+  db.exec(`ALTER TABLE characters ADD COLUMN social_actions INTEGER`);
 } catch {
   // Column already exists
 }

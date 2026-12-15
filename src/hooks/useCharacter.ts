@@ -246,9 +246,12 @@ export interface CharacterFull {
     dailyDowntime: number;
     cycleDowntime: number;
     dailySocial: number;
+    cycleSocial: number;
     reprobateTrainActions: number;
   };
   downtime_log?: any[];
+  social_actions?: number;
+  social_log?: any[];
   current_focus: 'Fettered' | 'Unfettered' | 'Push';
   current_push_amount: number;
   heretic_pips: number;

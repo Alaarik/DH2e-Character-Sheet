@@ -16,7 +16,7 @@ export interface ResourceLogEntry {
 }
 
 interface Props {
-  mode: 'xp' | 'influence' | 'downtime';
+  mode: 'xp' | 'influence' | 'downtime' | 'social';
   characterId: number;
   characterName: string;
   currentValue: number;
@@ -59,12 +59,19 @@ export default function ResourceLogModal({
 
   const isXp = mode === 'xp';
   const isDowntime = mode === 'downtime';
-  const label = isXp ? 'XP' : isDowntime ? 'Downtime' : 'Influence';
+  const isSocial = mode === 'social';
+  const isCyclePool = isDowntime || isSocial;
+  const label = isXp ? 'XP' : isDowntime ? 'Downtime' : isSocial ? 'Social Actions' : 'Influence';
   const endpoint = isXp
     ? `/api/characters/${characterId}/xp-log`
     : isDowntime
       ? `/api/characters/${characterId}/downtime-log`
-      : `/api/characters/${characterId}/influence-log`;
+      : isSocial
+        ? `/api/characters/${characterId}/social-log`
+        : `/api/characters/${characterId}/influence-log`;
+  const resetEndpoint = isSocial
+    ? `/api/characters/${characterId}/social-reset`
+    : `/api/characters/${characterId}/downtime-reset`;
 
   const trimmedAmt = amountStr.trim().replace(/[–—−]/g, '-');
   const rawNum = /^[+-]?\d+$/.test(trimmedAmt) ? parseInt(trimmedAmt, 10) : 0;
@@ -73,7 +80,7 @@ export default function ResourceLogModal({
 
   const handleSubmit = async () => {
     if (signedDelta === 0) {
-      setError(`Enter a non-zero amount (e.g. ${isXp ? '200 or -100' : isDowntime ? '-5 or +1' : '2 or -2'}).`);
+      setError(`Enter a non-zero amount (e.g. ${isXp ? '200 or -100' : isCyclePool ? '-1 or +1' : '2 or -2'}).`);
       return;
     }
     if (!reason.trim()) {
@@ -98,8 +105,10 @@ export default function ResourceLogModal({
         ? Number(data.total_xp ?? previewNext)
         : isDowntime
           ? Number(data.downtime_actions ?? previewNext)
-          : Number(data.influence ?? previewNext);
-      const rawLog = isXp ? data.xp_log : isDowntime ? data.downtime_log : data.influence_log;
+          : isSocial
+            ? Number(data.social_actions ?? previewNext)
+            : Number(data.influence ?? previewNext);
+      const rawLog = isXp ? data.xp_log : isDowntime ? data.downtime_log : isSocial ? data.social_log : data.influence_log;
       const nextLog = Array.isArray(rawLog) ? rawLog : entries;
       setAmountStr('');
       setReason('');
@@ -130,8 +139,10 @@ export default function ResourceLogModal({
         ? Number(data.total_xp ?? currentValue)
         : isDowntime
           ? Number(data.downtime_actions ?? currentValue)
-          : Number(data.influence ?? currentValue);
-      const rawLog = isXp ? data.xp_log : isDowntime ? data.downtime_log : data.influence_log;
+          : isSocial
+            ? Number(data.social_actions ?? currentValue)
+            : Number(data.influence ?? currentValue);
+      const rawLog = isXp ? data.xp_log : isDowntime ? data.downtime_log : isSocial ? data.social_log : data.influence_log;
       const nextLog = Array.isArray(rawLog) ? rawLog : entries.filter(e => e.id !== logId);
       onUpdated(nextVal, nextLog);
     } catch {
@@ -142,23 +153,29 @@ export default function ResourceLogModal({
   };
 
   const handleResetCycle = async () => {
-    if (!isDowntime) return;
+    if (!isCyclePool) return;
     setResetting(true);
     setError(null);
     try {
-      const res = await fetch(`/api/characters/${characterId}/downtime-reset`, {
+      const res = await fetch(resetEndpoint, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: reason.trim() || 'Narrative Cycle Reset (5-day allowance)' }),
+        body: JSON.stringify({ reason: reason.trim() || `Narrative Cycle Reset (5-day ${isSocial ? 'Social' : 'Downtime'} allowance)` }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || 'Failed to reset Downtime Actions.');
+        setError(data.error || `Failed to reset ${label}.`);
         return;
       }
       setReason('');
-      onUpdated(Number(data.downtime_actions ?? cycleMax ?? currentValue), Array.isArray(data.downtime_log) ? data.downtime_log : entries);
+      const nextVal = isSocial
+        ? Number(data.social_actions ?? cycleMax ?? currentValue)
+        : Number(data.downtime_actions ?? cycleMax ?? currentValue);
+      const nextLog = Array.isArray(isSocial ? data.social_log : data.downtime_log)
+        ? (isSocial ? data.social_log : data.downtime_log)
+        : entries;
+      onUpdated(nextVal, nextLog);
     } catch {
       setError('Network error reaching server.');
     } finally {
@@ -167,7 +184,7 @@ export default function ResourceLogModal({
   };
 
   return (
-    <EditModal title={`${isXp ? '⭐' : isDowntime ? '⏳' : '👑'} ${label} Ledger — ${characterName}`} onClose={onClose}>
+    <EditModal title={`${isXp ? '⭐' : isDowntime ? '⏳' : isSocial ? '🗣️' : '👑'} ${label} Ledger — ${characterName}`} onClose={onClose}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '76vh', overflowY: 'auto', paddingRight: 4 }}>
         {/* Balance Banner */}
         <div
@@ -185,11 +202,11 @@ export default function ResourceLogModal({
         >
           <div>
             <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Current {isXp ? 'Total XP' : isDowntime ? 'Downtime Actions' : 'Influence'}
+              Current {isXp ? 'Total XP' : isDowntime ? 'Downtime Actions' : isSocial ? 'Social Actions' : 'Influence'}
             </div>
             <div style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--theme-color)', fontVariantNumeric: 'tabular-nums' }}>
               {currentValue.toLocaleString()}
-              {isDowntime && typeof cycleMax === 'number' && (
+              {isCyclePool && typeof cycleMax === 'number' && (
                 <span style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-muted)', marginLeft: 4 }}>
                   / {cycleMax}
                 </span>
@@ -204,13 +221,13 @@ export default function ResourceLogModal({
               <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: 2 }}>{secondaryNote}</div>
             )}
           </div>
-          {isDowntime && typeof cycleMax === 'number' ? (
+          {isCyclePool && typeof cycleMax === 'number' ? (
             <button
               type="button"
               className="btn btn--sm"
               disabled={resetting}
               onClick={handleResetCycle}
-              title="Reset Downtime Actions to your 5-day Narrative Cycle allowance (does not cumulate)"
+              title={`Reset ${label} to your 5-day Narrative Cycle allowance (does not cumulate)`}
             >
               {resetting ? 'Resetting…' : `🔄 Reset to ${cycleMax}`}
             </button>
@@ -238,7 +255,7 @@ export default function ResourceLogModal({
               type="text"
               className="input"
               style={{ width: 120 }}
-              placeholder={isXp ? 'e.g. 200 or -100' : isDowntime ? 'e.g. -5 or +1' : 'e.g. 2 or -2'}
+              placeholder={isXp ? 'e.g. 200 or -100' : isDowntime ? 'e.g. -5 or +1' : isSocial ? 'e.g. -1 or -3' : 'e.g. 2 or -2'}
               value={amountStr}
               onChange={e => setAmountStr(e.target.value)}
               onKeyDown={e => {
@@ -256,8 +273,10 @@ export default function ResourceLogModal({
                 isXp
                   ? 'Reason (required, e.g. Mission reward, Downtime training...)'
                   : isDowntime
-                    ? 'Reason (required, e.g. Clock-in/out, Modify/Craft, Inquire, Network...)'
-                    : 'Reason (required, e.g. Mission reward, Clock-in/out, Sacrifice...)'
+                    ? 'Reason (required, e.g. Clock-in/out, Modify/Craft, Psycho-Indoctrination...)'
+                    : isSocial
+                      ? 'Reason (required, e.g. Inquire, Network, Lay Low...)'
+                      : 'Reason (required, e.g. Mission reward, Clock-in/out, Sacrifice...)'
               }
               value={reason}
               maxLength={240}

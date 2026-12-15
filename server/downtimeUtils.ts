@@ -11,6 +11,7 @@ export interface DowntimeAllowance {
   dailyDowntime: number;
   cycleDowntime: number;
   dailySocial: number;
+  cycleSocial: number;
   reprobateTrainActions: number;
 }
 
@@ -67,13 +68,15 @@ export function computeDowntimeAllowance(db: DatabaseType, characterId: number):
   const wpBonus = getBonus('WP');
   const felBonus = getBonus('Fel');
 
-  const dailyNarrative = Math.min(5, Math.max(1, Math.floor((intBonus + wpBonus) / 2)));
+  const dailyNarrative = Math.min(5, Math.max(1, Math.ceil((intBonus + wpBonus) / 2)));
   const isReprobate = tier === 'reprobate';
   const dailyDowntime = Math.max(1, dailyNarrative - (isReprobate ? 2 : 1));
   const cycleDowntime = dailyDowntime * 5;
 
   const rawSocial = (wpBonus + felBonus) / 4;
-  const dailySocial = Math.max(1, Math.min(3, isReprobate ? Math.floor(rawSocial) : Math.round(rawSocial)));
+  // Standard DH2e rounds up on divisions; Reprobate-Class explicitly rounds down for Social Actions
+  const dailySocial = Math.max(1, Math.min(3, isReprobate ? Math.floor(rawSocial) : Math.ceil(rawSocial)));
+  const cycleSocial = dailySocial * 5;
   const reprobateTrainActions = isReprobate ? 2 : 0;
 
   return {
@@ -85,6 +88,7 @@ export function computeDowntimeAllowance(db: DatabaseType, characterId: number):
     dailyDowntime,
     cycleDowntime,
     dailySocial,
+    cycleSocial,
     reprobateTrainActions,
   };
 }

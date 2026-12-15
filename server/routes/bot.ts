@@ -655,6 +655,7 @@ router.post('/mission-rewards', (req: Request, res: Response) => {
     slipDelta?: number;
     slipsAfter?: number;
     downtimeAfter?: number;
+    socialAfter?: number;
   }> = [];
 
   for (const r of rewards) {
@@ -670,14 +671,14 @@ router.post('/mission-rewards', (req: Request, res: Response) => {
 
     let character = (discordUserId
       ? db.prepare(`
-          SELECT id, name, discord_user_id, total_xp, influence, downtime_actions, req_slips_reprobate, req_slips_auric, req_slips_exemplar
+          SELECT id, name, discord_user_id, total_xp, influence, downtime_actions, social_actions, req_slips_reprobate, req_slips_auric, req_slips_exemplar
           FROM characters WHERE discord_user_id = ? AND LOWER(name) = LOWER(?) LIMIT 1
         `).get(discordUserId, characterName)
       : undefined) as any;
 
     if (!character && characterName) {
       character = db.prepare(`
-        SELECT id, name, discord_user_id, total_xp, influence, downtime_actions, req_slips_reprobate, req_slips_auric, req_slips_exemplar
+        SELECT id, name, discord_user_id, total_xp, influence, downtime_actions, social_actions, req_slips_reprobate, req_slips_auric, req_slips_exemplar
         FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1
       `).get(characterName) as any;
     }
@@ -748,7 +749,7 @@ router.post('/mission-rewards', (req: Request, res: Response) => {
         `).run(character.id, slipClassRaw, slipDelta, missionTitle, note || `Awarded by ${gmName}`, `mission:${missionId}`);
       }
 
-      // Automatically reset Downtime Actions to the character's 5-day Narrative Cycle allowance
+      // Automatically reset Downtime & Social Actions to the character's 5-day Narrative Cycle allowances
       const dtAllowance = computeDowntimeAllowance(db, character.id);
       const curDt =
         character.downtime_actions !== null && character.downtime_actions !== undefined
@@ -756,13 +757,25 @@ router.post('/mission-rewards', (req: Request, res: Response) => {
           : dtAllowance.cycleDowntime;
       const nextDt = dtAllowance.cycleDowntime;
       const dtDelta = nextDt - curDt;
-      db.prepare(`UPDATE characters SET downtime_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(nextDt, character.id);
+
+      const curSoc =
+        character.social_actions !== null && character.social_actions !== undefined
+          ? Number(character.social_actions)
+          : dtAllowance.cycleSocial;
+      const nextSoc = dtAllowance.cycleSocial;
+      const socDelta = nextSoc - curSoc;
+
+      db.prepare(`UPDATE characters SET downtime_actions = ?, social_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(nextDt, nextSoc, character.id);
       db.prepare(`
         INSERT INTO downtime_log (character_id, delta, balance_after, source, reason, mission_id, actor_discord_id, actor_name)
         VALUES (?, ?, ?, 'mission', ?, ?, ?, ?)
       `).run(character.id, dtDelta, nextDt, `Mission Cycle Reset: ${missionTitle}`, missionId, gmDiscordId, gmName);
+      db.prepare(`
+        INSERT INTO social_log (character_id, delta, balance_after, source, reason, mission_id, actor_discord_id, actor_name)
+        VALUES (?, ?, ?, 'mission', ?, ?, ?, ?)
+      `).run(character.id, socDelta, nextSoc, `Mission Cycle Reset: ${missionTitle}`, missionId, gmDiscordId, gmName);
 
-      return { nextXp, nextInf, slipsAfter, downtimeAfter: nextDt };
+      return { nextXp, nextInf, slipsAfter, downtimeAfter: nextDt, socialAfter: nextSoc };
     })();
 
     results.push({
@@ -777,6 +790,7 @@ router.post('/mission-rewards', (req: Request, res: Response) => {
       slipDelta,
       slipsAfter: applied.slipsAfter,
       downtimeAfter: applied.downtimeAfter,
+      socialAfter: applied.socialAfter,
     });
   }
 
@@ -785,10 +799,11 @@ router.post('/mission-rewards', (req: Request, res: Response) => {
 
 /**
  * POST /api/bot/downtime
- * View, adjust (+/-), or reset a character's Downtime Actions from Discord /downtime.
+ * View, adjust (+/-), or reset a character's Downtime & Social Actions from Discord /downtime.
  */
 router.post('/downtime', (req: Request, res: Response) => {
   const action = String(req.body?.action || 'status').toLowerCase();
+  const resource = String(req.body?.resource || (action === 'reset' ? 'both' : 'downtime')).toLowerCase() as 'downtime' | 'social' | 'both';
   const discordUserId = String(req.body?.discordUserId || '').trim();
   const characterName = String(req.body?.characterName || '').trim();
   const delta = Math.trunc(Number(req.body?.delta ?? 0));
@@ -803,12 +818,12 @@ router.post('/downtime', (req: Request, res: Response) => {
   }
 
   let character = (discordUserId
-    ? db.prepare(`SELECT id, name, discord_user_id, downtime_actions FROM characters WHERE discord_user_id = ? AND LOWER(name) = LOWER(?) LIMIT 1`).get(discordUserId, characterName)
-    : undefined) as { id: number; name: string; discord_user_id: string; downtime_actions?: number | null } | undefined;
+    ? db.prepare(`SELECT id, name, discord_user_id, downtime_actions, social_actions FROM characters WHERE discord_user_id = ? AND LOWER(name) = LOWER(?) LIMIT 1`).get(discordUserId, characterName)
+    : undefined) as { id: number; name: string; discord_user_id: string; downtime_actions?: number | null; social_actions?: number | null } | undefined;
 
   if (!character && isGm) {
-    character = db.prepare(`SELECT id, name, discord_user_id, downtime_actions FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1`).get(characterName) as
-      | { id: number; name: string; discord_user_id: string; downtime_actions?: number | null }
+    character = db.prepare(`SELECT id, name, discord_user_id, downtime_actions, social_actions FROM characters WHERE LOWER(name) = LOWER(?) LIMIT 1`).get(characterName) as
+      | { id: number; name: string; discord_user_id: string; downtime_actions?: number | null; social_actions?: number | null }
       | undefined;
   }
 
@@ -818,24 +833,31 @@ router.post('/downtime', (req: Request, res: Response) => {
   }
 
   if (!isGm && character.discord_user_id !== actorDiscordId) {
-    res.status(403).json({ error: 'You can only manage Downtime Actions for your own characters (unless you are a GM).' });
+    res.status(403).json({ error: 'You can only manage Downtime/Social Actions for your own characters (unless you are a GM).' });
     return;
   }
 
   const allowance = computeDowntimeAllowance(db, character.id);
-  const current =
+  const currentDt =
     character.downtime_actions !== null && character.downtime_actions !== undefined
       ? Number(character.downtime_actions)
       : allowance.cycleDowntime;
+  const currentSoc =
+    character.social_actions !== null && character.social_actions !== undefined
+      ? Number(character.social_actions)
+      : allowance.cycleSocial;
 
   if (action === 'status') {
     const recentLog = db.prepare(`SELECT * FROM downtime_log WHERE character_id = ? ORDER BY id DESC LIMIT 5`).all(character.id);
+    const recentSocialLog = db.prepare(`SELECT * FROM social_log WHERE character_id = ? ORDER BY id DESC LIMIT 5`).all(character.id);
     res.json({
       ok: true,
       characterName: character.name,
-      downtime_actions: current,
+      downtime_actions: currentDt,
+      social_actions: currentSoc,
       downtime_allowance: allowance,
       recentLog,
+      recentSocialLog,
     });
     return;
   }
@@ -844,21 +866,36 @@ router.post('/downtime', (req: Request, res: Response) => {
     const resetReason = reason || 'Narrative Cycle Reset (via /downtime)';
     const source = isGm && character.discord_user_id !== actorDiscordId ? 'gm' : 'reset';
     const result = db.transaction(() => {
-      const next = allowance.cycleDowntime;
-      const diff = next - current;
-      db.prepare(`UPDATE characters SET downtime_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(next, character.id);
-      db.prepare(`
-        INSERT INTO downtime_log (character_id, delta, balance_after, source, reason, actor_discord_id, actor_name)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(character.id, diff, next, source, resetReason, actorDiscordId, actorName);
-      return { before: current, after: next, delta: diff };
+      let nextDt = currentDt;
+      let nextSoc = currentSoc;
+      if (resource === 'downtime' || resource === 'both') {
+        nextDt = allowance.cycleDowntime;
+        const diffDt = nextDt - currentDt;
+        db.prepare(`UPDATE characters SET downtime_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(nextDt, character!.id);
+        db.prepare(`
+          INSERT INTO downtime_log (character_id, delta, balance_after, source, reason, actor_discord_id, actor_name)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).run(character!.id, diffDt, nextDt, source, resetReason, actorDiscordId, actorName);
+      }
+      if (resource === 'social' || resource === 'both') {
+        nextSoc = allowance.cycleSocial;
+        const diffSoc = nextSoc - currentSoc;
+        db.prepare(`UPDATE characters SET social_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(nextSoc, character!.id);
+        db.prepare(`
+          INSERT INTO social_log (character_id, delta, balance_after, source, reason, actor_discord_id, actor_name)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).run(character!.id, diffSoc, nextSoc, source, resetReason, actorDiscordId, actorName);
+      }
+      return { beforeDt: currentDt, afterDt: nextDt, beforeSoc: currentSoc, afterSoc: nextSoc };
     })();
     res.json({
       ok: true,
+      resource,
       characterName: character.name,
-      downtime_actions: result.after,
-      previous: result.before,
-      delta: result.delta,
+      downtime_actions: result.afterDt,
+      previous: result.beforeDt,
+      social_actions: result.afterSoc,
+      previousSocial: result.beforeSoc,
       downtime_allowance: allowance,
     });
     return;
@@ -869,23 +906,35 @@ router.post('/downtime', (req: Request, res: Response) => {
       res.status(400).json({ error: 'A non-zero amount is required.' });
       return;
     }
-    const adjustReason = reason || (delta < 0 ? 'Downtime Action spent (via /downtime)' : 'Downtime Action adjusted (via /downtime)');
+    const isSocial = resource === 'social';
+    const adjustReason = reason || (delta < 0 ? `${isSocial ? 'Social' : 'Downtime'} Action spent (via /downtime)` : `${isSocial ? 'Social' : 'Downtime'} Action adjusted (via /downtime)`);
     const source = isGm && character.discord_user_id !== actorDiscordId ? 'gm' : 'bot';
     const result = db.transaction(() => {
-      const next = Math.max(0, current + delta);
-      db.prepare(`UPDATE characters SET downtime_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(next, character.id);
+      if (isSocial) {
+        const nextSoc = Math.max(0, currentSoc + delta);
+        db.prepare(`UPDATE characters SET social_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(nextSoc, character!.id);
+        db.prepare(`
+          INSERT INTO social_log (character_id, delta, balance_after, source, reason, actor_discord_id, actor_name)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).run(character!.id, delta, nextSoc, source, adjustReason, actorDiscordId, actorName);
+        return { before: currentSoc, after: nextSoc };
+      }
+      const nextDt = Math.max(0, currentDt + delta);
+      db.prepare(`UPDATE characters SET downtime_actions = ?, updated_at = datetime('now') WHERE id = ?`).run(nextDt, character!.id);
       db.prepare(`
         INSERT INTO downtime_log (character_id, delta, balance_after, source, reason, actor_discord_id, actor_name)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(character.id, delta, next, source, adjustReason, actorDiscordId, actorName);
-      return { before: current, after: next, delta };
+      `).run(character!.id, delta, nextDt, source, adjustReason, actorDiscordId, actorName);
+      return { before: currentDt, after: nextDt };
     })();
     res.json({
       ok: true,
+      resource: isSocial ? 'social' : 'downtime',
       characterName: character.name,
-      downtime_actions: result.after,
+      downtime_actions: isSocial ? currentDt : result.after,
+      social_actions: isSocial ? result.after : currentSoc,
       previous: result.before,
-      delta: result.delta,
+      delta,
       downtime_allowance: allowance,
     });
     return;
