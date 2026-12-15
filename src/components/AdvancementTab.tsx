@@ -18,6 +18,7 @@ import {
   applyCartToCharacter,
   buildCheckoutPayload,
   checkPowerRootPrereq,
+  getEffectiveMainDiscipline,
   getKnownTechniqueTrees,
   getMaxBasePsyRating,
   isCountedTechniqueTree,
@@ -465,12 +466,13 @@ export default function AdvancementTab({ character, update, isGmOrAdmin = false,
   const knownTreesLower = new Set(knownTreesList.map(t => t.toLowerCase()));
   const canLearnNewTree = knownTreesList.length < basePR;
   const isUnboundPsyker = (previewCharacter.psyker_type || 'Bound').toLowerCase() !== 'bound';
+  const effectiveMainDiscipline = getEffectiveMainDiscipline(previewCharacter);
 
   const addablePowers = powerTemplates.filter(t => {
     const discLower = (t.discipline || '').trim().toLowerCase();
     const isMinor = discLower === 'minor' || (t.technique || '').trim().toLowerCase() === 'minor';
     // Bound psykers stick to their main discipline (+ Minor Manifestations); Unbound/Daemonic are unrestricted
-    if (!isUnboundPsyker && !isMinor && previewCharacter.main_discipline && previewCharacter.main_discipline !== 'None' && t.discipline !== previewCharacter.main_discipline) {
+    if (!isUnboundPsyker && !isMinor && effectiveMainDiscipline && discLower !== effectiveMainDiscipline.toLowerCase()) {
       return false;
     }
     if ((previewCharacter.powers || []).some(p => p.name.toLowerCase() === t.name.toLowerCase())) return false;

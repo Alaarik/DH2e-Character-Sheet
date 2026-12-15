@@ -244,6 +244,24 @@ export function getMaxBasePsyRating(char: CharacterFull): number {
  * Always recalculates ALL skill totals from the final characteristic values so
  * buying Characteristic + Skill advances in any order produces exact totals.
  */
+/**
+ * Resolve a Bound Psyker's effective Main Discipline:
+ * uses `main_discipline` if explicitly set (and not 'None'), otherwise infers it from
+ * the character's first non-Minor power so existing sheets with powers don't leak other disciplines.
+ */
+export function getEffectiveMainDiscipline(char: CharacterFull): string | null {
+  const explicit = (char.main_discipline || '').trim();
+  if (explicit && explicit.toLowerCase() !== 'none') return explicit;
+  for (const p of char.powers || []) {
+    const d = (p.discipline || '').trim();
+    const tech = (p.technique || '').trim().toLowerCase();
+    if (d && d.toLowerCase() !== 'minor' && d.toLowerCase() !== 'none' && tech !== 'minor') {
+      return d;
+    }
+  }
+  return null;
+}
+
 export function applyCartToCharacter(baseCharacter: CharacterFull, cart: CartItem[]): CharacterFull {
   const characteristics = (baseCharacter.characteristics || []).map(c => ({ ...c }));
   const skills = (baseCharacter.skills || []).map(s => ({ ...s }));
@@ -254,6 +272,7 @@ export function applyCartToCharacter(baseCharacter: CharacterFull, cart: CartIte
   const armor = (baseCharacter.armor || []).map(a => ({ ...a }));
   const inventory = (baseCharacter.inventory || []).map(i => ({ ...i }));
   let psy_rating = baseCharacter.psy_rating ?? null;
+  let main_discipline = baseCharacter.main_discipline ?? null;
   let fate_points_max = baseCharacter.fate_points_max ?? 0;
   let fate_points_current = baseCharacter.fate_points_current ?? 0;
 
@@ -325,6 +344,18 @@ export function applyCartToCharacter(baseCharacter: CharacterFull, cart: CartIte
         discipline: item.discipline,
         technique: item.technique,
       });
+      // Auto-select main_discipline on first non-Minor power purchase if unset
+      const discTrim = (item.discipline || '').trim();
+      const techLow = (item.technique || '').trim().toLowerCase();
+      if (
+        (!main_discipline || main_discipline === 'None') &&
+        discTrim &&
+        discTrim.toLowerCase() !== 'minor' &&
+        discTrim.toLowerCase() !== 'none' &&
+        techLow !== 'minor'
+      ) {
+        main_discipline = discTrim;
+      }
     } else if (item.category === 'Psy Rating') {
       psy_rating = item.targetPR;
     } else if (item.category === 'Elite Advance') {
@@ -387,6 +418,7 @@ export function applyCartToCharacter(baseCharacter: CharacterFull, cart: CartIte
     armor,
     inventory,
     psy_rating,
+    main_discipline,
     fate_points_max,
     fate_points_current,
   };
@@ -429,7 +461,12 @@ export function buildCheckoutPayload(
   if (hasChar) payload.characteristics = finalChar.characteristics;
   if (hasSkill) payload.skills = finalChar.skills;
   if (hasTalent) payload.talents = finalChar.talents;
-  if (hasPower) payload.powers = finalChar.powers;
+  if (hasPower) {
+    payload.powers = finalChar.powers;
+    if (finalChar.main_discipline && finalChar.main_discipline !== baseCharacter.main_discipline) {
+      payload.main_discipline = finalChar.main_discipline;
+    }
+  }
   if (hasPR) payload.psy_rating = finalChar.psy_rating;
   if (hasEA) payload.elite_advances = finalChar.elite_advances;
   if (hasFateBonus) {
