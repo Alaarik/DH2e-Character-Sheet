@@ -394,7 +394,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                 alt={character.name}
                 className="char-header__portrait"
                 style={{ cursor: 'pointer' }}
-                title="Click to view full character art"
+                title="Click to view or change character art"
                 onClick={() => setShowPortraitLightbox(true)}
                 onError={(e) => {
                   const el = e.currentTarget;
@@ -420,34 +420,6 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
                 <span style={{ fontSize: '0.58rem', textTransform: 'uppercase', letterSpacing: '0.06em', opacity: 0.85 }}>Add Art</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowPortraitModal(true);
-              }}
-              title={character.portrait_url ? 'Change character art' : 'Upload character art'}
-              aria-label={character.portrait_url ? 'Change character art' : 'Upload character art'}
-              style={{
-                position: 'absolute',
-                right: -4,
-                bottom: -4,
-                width: 26,
-                height: 26,
-                borderRadius: '50%',
-                border: '1px solid var(--border-color)',
-                background: 'var(--bg-secondary)',
-                color: 'var(--text-primary)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '0.75rem',
-                cursor: 'pointer',
-                boxShadow: '0 2px 8px rgba(0,0,0,0.45)',
-              }}
-            >
-              📷
-            </button>
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ marginBottom: 4 }}>
