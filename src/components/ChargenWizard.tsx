@@ -52,6 +52,73 @@ const CHAR_FULL_NAMES: Record<string, string> = {
   AG: 'Agility', INT: 'Intelligence', PER: 'Perception', WP: 'Willpower', FEL: 'Fellowship'
 };
 
+// Passion's 2.5E "The Regiment and You" — Associated Characteristic Aptitudes
+// Fieldcraft -> Perception; Finesse -> Agility, Ballistic Skill
+const REGIMENT_ASSOCIATED_APTITUDES: Record<'Fieldcraft' | 'Finesse', string[]> = {
+  Fieldcraft: ['Perception'],
+  Finesse: ['Agility', 'Ballistic Skill'],
+};
+
+function resolveRegimentAptitude(
+  existingAptitudes: string[],
+  primaryChoice: 'Fieldcraft' | 'Finesse',
+  preferredAssoc: string,
+): {
+  grantedAptitude: string | null;
+  xpBonus: number;
+  assocOptions: string[];
+  assocSource: 'Fieldcraft' | 'Finesse' | null;
+  note: string | null;
+} {
+  const has = (a: string) => existingAptitudes.includes(a);
+  const other: 'Fieldcraft' | 'Finesse' = primaryChoice === 'Fieldcraft' ? 'Finesse' : 'Fieldcraft';
+
+  // 1. Primary choice not yet owned -> grant it directly
+  if (!has(primaryChoice)) {
+    return { grantedAptitude: primaryChoice, xpBonus: 0, assocOptions: [], assocSource: null, note: null };
+  }
+
+  // 2. Primary choice already owned -> check its associated Characteristic Aptitudes
+  const primaryMissingAssoc = REGIMENT_ASSOCIATED_APTITUDES[primaryChoice].filter(a => !has(a));
+  if (primaryMissingAssoc.length > 0) {
+    const chosen = primaryMissingAssoc.includes(preferredAssoc) ? preferredAssoc : primaryMissingAssoc[0];
+    return {
+      grantedAptitude: chosen,
+      xpBonus: 0,
+      assocOptions: primaryMissingAssoc,
+      assocSource: primaryChoice,
+      note: `Already have ${primaryChoice} → grants associated ${chosen}`,
+    };
+  }
+
+  // 3. Already have primary + all its associated aptitudes -> check the other Regiment choice
+  if (!has(other)) {
+    return {
+      grantedAptitude: other,
+      xpBonus: 0,
+      assocOptions: [],
+      assocSource: null,
+      note: `Already have ${primaryChoice} & associated → grants ${other}`,
+    };
+  }
+
+  // 4. Already have other choice too -> check other's associated Characteristic Aptitudes
+  const otherMissingAssoc = REGIMENT_ASSOCIATED_APTITUDES[other].filter(a => !has(a));
+  if (otherMissingAssoc.length > 0) {
+    const chosen = otherMissingAssoc.includes(preferredAssoc) ? preferredAssoc : otherMissingAssoc[0];
+    return {
+      grantedAptitude: chosen,
+      xpBonus: 0,
+      assocOptions: otherMissingAssoc,
+      assocSource: other,
+      note: `Already have ${primaryChoice}, ${other} & ${REGIMENT_ASSOCIATED_APTITUDES[primaryChoice].join('/')} → grants associated ${chosen}`,
+    };
+  }
+
+  // 5. Already possess Fieldcraft, Finesse, AND Perception, Agility, Ballistic Skill -> +400 XP
+  return { grantedAptitude: null, xpBonus: 400, assocOptions: [], assocSource: null, note: null };
+}
+
 const WEAPON_TRAINING_GROUPS = [
   'Bolt', 'Chain', 'Flame', 'Heavy', 'Las', 'Launcher',
   'Melta', 'Power', 'Low-Tech', 'Shock', 'Solid Projectile'
@@ -132,6 +199,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
   // "The Regiment and You" choices & Starting Weapon Training Swaps
   const [regimentAptChoice, setRegimentAptChoice] = useState<'Fieldcraft' | 'Finesse'>('Fieldcraft');
+  const [regimentAssocAptChoice, setRegimentAssocAptChoice] = useState<string>('Agility');
   const [regimentTalentChoice, setRegimentTalentChoice] = useState<'Beast of Burden' | 'Resistance (Exhaustion)'>('Beast of Burden');
   const [wtSwaps, setWtSwaps] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -563,12 +631,15 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       }
     }
 
-    // Starting Aptitude: Fieldcraft or Finesse; if already possesses both, gain +400 XP
+    // Starting Aptitude: Fieldcraft (assoc: Perception) or Finesse (assoc: Agility, Ballistic Skill).
+    // Only awards +400 XP if the character already possesses Fieldcraft, Finesse, AND all associated Characteristic Aptitudes.
     let finalTotalXp = 1000 + (keptRolledStats ? 400 : 0);
-    const otherRegApt = regimentAptChoice === 'Fieldcraft' ? 'Finesse' : 'Fieldcraft';
-    if (!aptitudes.includes(regimentAptChoice)) aptitudes.push(regimentAptChoice);
-    else if (!aptitudes.includes(otherRegApt)) aptitudes.push(otherRegApt);
-    else finalTotalXp += 400;
+    const regOutcome = resolveRegimentAptitude(aptitudes, regimentAptChoice, regimentAssocAptChoice);
+    if (regOutcome.grantedAptitude) {
+      if (!aptitudes.includes(regOutcome.grantedAptitude)) aptitudes.push(regOutcome.grantedAptitude);
+    } else if (regOutcome.xpBonus > 0) {
+      finalTotalXp += regOutcome.xpBonus;
+    }
     
     // Characteristic Modifiers: +3 WS, +3 BS, +5 S, +3 AG, +3 INT
     const finalStats = { ...charStats };
@@ -3019,22 +3090,51 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 <div><strong style={{ color: 'var(--text-color)' }}>Skills (stack up to Rank 3 / +20):</strong> Athletics, Awareness (2 Ranks), Navigate (Surface), Stealth</div>
 
                 {/* Regiment Aptitude Choice */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <strong style={{ color: 'var(--text-color)' }}>Starting Aptitude:</strong>
-                  {(['Fieldcraft', 'Finesse'] as const).map(opt => (
-                    <button
-                      key={opt}
-                      className={`btn ${regimentAptChoice === opt ? 'btn--primary' : ''}`}
-                      style={{ fontSize: '0.75rem', padding: '3px 10px' }}
-                      onClick={() => setRegimentAptChoice(opt)}
-                    >
-                      {opt}
-                    </button>
-                  ))}
-                  {getAptitudes().includes('Fieldcraft') && getAptitudes().includes('Finesse') && (
-                    <span style={{ color: '#86efac', fontSize: '0.75rem' }}>(Already have both → +400 XP!)</span>
-                  )}
-                </div>
+                {(() => {
+                  const curApts = getAptitudes();
+                  const regOutcome = resolveRegimentAptitude(curApts, regimentAptChoice, regimentAssocAptChoice);
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <strong style={{ color: 'var(--text-color)' }}>Starting Aptitude:</strong>
+                        {(['Fieldcraft', 'Finesse'] as const).map(opt => (
+                          <button
+                            key={opt}
+                            className={`btn ${regimentAptChoice === opt ? 'btn--primary' : ''}`}
+                            style={{ fontSize: '0.75rem', padding: '3px 10px' }}
+                            onClick={() => setRegimentAptChoice(opt)}
+                          >
+                            {opt}
+                          </button>
+                        ))}
+                        {regOutcome.xpBonus > 0 ? (
+                          <span style={{ color: '#86efac', fontSize: '0.75rem' }}>
+                            (Already have Fieldcraft, Finesse &amp; all associated Aptitudes: Perception, Agility, Ballistic Skill → +{regOutcome.xpBonus} XP!)
+                          </span>
+                        ) : regOutcome.note ? (
+                          <span style={{ color: '#fcd34d', fontSize: '0.75rem' }}>({regOutcome.note})</span>
+                        ) : null}
+                      </div>
+                      {regOutcome.assocOptions.length > 1 && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', paddingLeft: 12 }}>
+                          <strong style={{ color: 'var(--text-color)', fontSize: '0.75rem' }}>
+                            Associated Aptitude ({regOutcome.assocSource}):
+                          </strong>
+                          {regOutcome.assocOptions.map(assoc => (
+                            <button
+                              key={assoc}
+                              className={`btn ${regOutcome.grantedAptitude === assoc ? 'btn--primary' : ''}`}
+                              style={{ fontSize: '0.74rem', padding: '2px 9px' }}
+                              onClick={() => setRegimentAssocAptChoice(assoc)}
+                            >
+                              {assoc}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Regiment Talent Choice */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
