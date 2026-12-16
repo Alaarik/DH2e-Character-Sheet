@@ -187,10 +187,13 @@ router.get('/:id', (req: Request, res: Response) => {
     SELECT * FROM inventory_items WHERE character_id = ? ORDER BY category, name
   `).all(charId) as any[];
 
+  const normalizeContainer = (v: unknown): 'backpack' | 'combat_vest' | 'stashed' | null =>
+    v === 'backpack' || v === 'combat_vest' || v === 'stashed' ? v : null;
+
   const inventory = inventoryRaw.map((item: any) => ({
     ...item,
     is_equipped: Boolean(item.is_equipped),
-    container: item.container === 'backpack' || item.container === 'combat_vest' ? item.container : null,
+    container: normalizeContainer(item.container),
     effects: item.effects ? JSON.parse(item.effects) : undefined,
     usedWith: item.used_with || undefined,
   }));
@@ -412,7 +415,7 @@ router.post('/', (req: Request, res: Response) => {
       `);
       for (const item of inventory) {
         const reqModVal = item.req_mod !== undefined && item.req_mod !== null && Number.isFinite(Number(item.req_mod)) ? Math.trunc(Number(item.req_mod)) : null;
-        const containerVal = item.container === 'backpack' || item.container === 'combat_vest' ? item.container : null;
+        const containerVal = item.container === 'backpack' || item.container === 'combat_vest' || item.container === 'stashed' ? item.container : null;
         insertItem.run(charId, item.name, item.description || null, item.quantity || 1,
           item.weight || null, item.category || 'Gear', item.quality || 'Common',
           item.effects ? JSON.stringify(item.effects) : null,
@@ -597,31 +600,37 @@ router.put('/:id', (req: Request, res: Response) => {
       const priorMagazines = new Map<string, string>();
       const priorWeaponReqModById = new Map<number, number | null>();
       const priorWeaponReqModByKey = new Map<string, number | null>();
-      for (const row of db.prepare(`SELECT id, name, alias, current_ammo, magazines, req_mod FROM weapons WHERE character_id = ?`).all(charId) as any[]) {
+      const priorWeaponContainerById = new Map<number, string | null>();
+      for (const row of db.prepare(`SELECT id, name, alias, current_ammo, magazines, req_mod, container FROM weapons WHERE character_id = ?`).all(charId) as any[]) {
         const key = `${String(row.name).toLowerCase()}|${String(row.alias || '').toLowerCase()}`;
         priorAmmo.set(key, row.current_ammo);
         if (typeof row.magazines === 'string' && row.magazines.trim()) {
           priorMagazines.set(key, row.magazines);
         }
         const rm = row.req_mod !== undefined && row.req_mod !== null ? Number(row.req_mod) : null;
-        if (row.id) priorWeaponReqModById.set(Number(row.id), rm);
+        if (row.id) {
+          priorWeaponReqModById.set(Number(row.id), rm);
+          priorWeaponContainerById.set(Number(row.id), row.container === 'stashed' ? 'stashed' : null);
+        }
         if (rm !== null && !priorWeaponReqModByKey.has(key)) {
           priorWeaponReqModByKey.set(key, rm);
         }
       }
       db.prepare(`DELETE FROM weapons WHERE character_id = ?`).run(charId);
       const insertWeapon = db.prepare(`
-        INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, current_ammo, qualities, weight, mods, ammo, magazines, image_url, is_equipped, quality, req_mod)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO weapons (character_id, name, alias, display_name, category, family, weapon_class, range, rof, damage, type, pen, magazine, current_ammo, qualities, weight, mods, ammo, magazines, image_url, is_equipped, quality, req_mod, container)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const w of weapons) {
         const mag = w.magazine ?? null;
         const ammoKey = `${String(w.name).toLowerCase()}|${String(w.alias || '').toLowerCase()}`;
         const prior = priorAmmo.has(ammoKey) ? priorAmmo.get(ammoKey) : undefined;
-        // Preserve live current_ammo (do NOT clamp down to base magazine because Expanded Magazine / Backpack Ammo Supply multiply capacity)
-        let curAmmo: number | null = prior !== undefined && prior !== null
-          ? prior
-          : (w.current_ammo !== undefined && w.current_ammo !== null ? Number(w.current_ammo) : mag);
+        // Stackable ordnance (magazine === null) lets client update quantity directly; guns preserve live server current_ammo.
+        let curAmmo: number | null = mag === null && w.current_ammo !== undefined && w.current_ammo !== null
+          ? Number(w.current_ammo)
+          : (prior !== undefined && prior !== null
+            ? prior
+            : (w.current_ammo !== undefined && w.current_ammo !== null ? Number(w.current_ammo) : mag));
         if (curAmmo !== null && curAmmo < 0) curAmmo = 0;
         const magsStr = priorMagazines.has(ammoKey)
           ? priorMagazines.get(ammoKey)!
@@ -634,6 +643,9 @@ router.put('/:id', (req: Request, res: Response) => {
         } else {
           reqModVal = priorWeaponReqModByKey.has(ammoKey) ? priorWeaponReqModByKey.get(ammoKey)! : null;
         }
+        const containerVal: string | null = w.container !== undefined
+          ? (w.container === 'stashed' || w.container === 'backpack' || w.container === 'combat_vest' ? w.container : null)
+          : (w.id && priorWeaponContainerById.has(Number(w.id)) ? priorWeaponContainerById.get(Number(w.id))! : null);
         const qualitiesStr = typeof w.qualities === 'string'
           ? w.qualities
           : (w.qualities ? JSON.stringify(w.qualities) : null);
@@ -645,7 +657,7 @@ router.put('/:id', (req: Request, res: Response) => {
           Array.isArray(w.mods) ? JSON.stringify(w.mods) : (typeof w.mods === 'string' ? w.mods : '[]'),
           Array.isArray(w.ammo) ? JSON.stringify(w.ammo) : (typeof w.ammo === 'string' ? w.ammo : '[]'),
           magsStr,
-          w.image_url || null, w.is_equipped ? 1 : 0, w.quality || 'Common', reqModVal);
+          w.image_url || null, w.is_equipped ? 1 : 0, w.quality || 'Common', reqModVal, containerVal);
       }
     }
 
@@ -665,9 +677,13 @@ router.put('/:id', (req: Request, res: Response) => {
     if (armor && Array.isArray(armor)) {
       const priorArmorReqModById = new Map<number, number | null>();
       const priorArmorReqModByKey = new Map<string, number | null>();
-      for (const row of db.prepare(`SELECT id, location, name, req_mod FROM character_armor WHERE character_id = ?`).all(charId) as any[]) {
+      const priorArmorContainerById = new Map<number, string | null>();
+      for (const row of db.prepare(`SELECT id, location, name, req_mod, container FROM character_armor WHERE character_id = ?`).all(charId) as any[]) {
         const rm = row.req_mod !== undefined && row.req_mod !== null ? Number(row.req_mod) : null;
-        if (row.id) priorArmorReqModById.set(Number(row.id), rm);
+        if (row.id) {
+          priorArmorReqModById.set(Number(row.id), rm);
+          priorArmorContainerById.set(Number(row.id), row.container === 'stashed' ? 'stashed' : null);
+        }
         const k = `${String(row.location).toLowerCase()}|${String(row.name).toLowerCase()}`;
         if (rm !== null && !priorArmorReqModByKey.has(k)) {
           priorArmorReqModByKey.set(k, rm);
@@ -675,8 +691,8 @@ router.put('/:id', (req: Request, res: Response) => {
       }
       db.prepare(`DELETE FROM character_armor WHERE character_id = ?`).run(charId);
       const insertArmor = db.prepare(`
-        INSERT INTO character_armor (character_id, location, name, ap, mods, quality, req_mod)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO character_armor (character_id, location, name, ap, mods, quality, req_mod, container)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `);
       for (const a of armor) {
         const aKey = `${String(a.location).toLowerCase()}|${String(a.name).toLowerCase()}`;
@@ -688,7 +704,10 @@ router.put('/:id', (req: Request, res: Response) => {
         } else {
           reqModVal = priorArmorReqModByKey.has(aKey) ? priorArmorReqModByKey.get(aKey)! : null;
         }
-        insertArmor.run(charId, a.location, a.name, a.ap || 0, Array.isArray(a.mods) ? JSON.stringify(a.mods) : (typeof a.mods === 'string' ? a.mods : '[]'), a.quality || 'Common', reqModVal);
+        const containerVal: string | null = a.container !== undefined
+          ? (a.container === 'stashed' || a.container === 'backpack' || a.container === 'combat_vest' ? a.container : null)
+          : (a.id && priorArmorContainerById.has(Number(a.id)) ? priorArmorContainerById.get(Number(a.id))! : null);
+        insertArmor.run(charId, a.location, a.name, a.ap || 0, Array.isArray(a.mods) ? JSON.stringify(a.mods) : (typeof a.mods === 'string' ? a.mods : '[]'), a.quality || 'Common', reqModVal, containerVal);
       }
     }
 
@@ -703,7 +722,7 @@ router.put('/:id', (req: Request, res: Response) => {
       for (const row of db.prepare(`SELECT id, name, category, req_mod, is_equipped, container FROM inventory_items WHERE character_id = ?`).all(charId) as any[]) {
         const rm = row.req_mod !== undefined && row.req_mod !== null ? Number(row.req_mod) : null;
         const eq = row.is_equipped ? 1 : 0;
-        const cont = row.container === 'backpack' || row.container === 'combat_vest' ? row.container : null;
+        const cont = row.container === 'backpack' || row.container === 'combat_vest' || row.container === 'stashed' ? row.container : null;
         if (row.id) {
           priorInvReqModById.set(Number(row.id), rm);
           priorInvEquippedById.set(Number(row.id), eq);
@@ -741,7 +760,7 @@ router.put('/:id', (req: Request, res: Response) => {
               ? priorInvEquippedById.get(Number(item.id))!
               : (priorInvEquippedByKey.get(iKey) ?? 0));
         const containerVal: string | null = item.container !== undefined
-          ? (item.container === 'backpack' || item.container === 'combat_vest' ? item.container : null)
+          ? (item.container === 'backpack' || item.container === 'combat_vest' || item.container === 'stashed' ? item.container : null)
           : (item.id && priorInvContainerById.has(Number(item.id))
               ? (priorInvContainerById.get(Number(item.id)) ?? null)
               : (priorInvContainerByKey.get(iKey) ?? null));

@@ -135,6 +135,7 @@ export interface Weapon {
   image_url: string | null;
   is_equipped: boolean;
   req_mod?: number | null;
+  container?: 'backpack' | 'combat_vest' | 'stashed' | null;
 }
 
 export interface Power {
@@ -152,6 +153,7 @@ export interface Armor {
   quality?: string;
   mods: AttachedMod[];
   req_mod?: number | null;
+  container?: 'backpack' | 'combat_vest' | 'stashed' | null;
 }
 
 export interface InventoryItem {
@@ -164,7 +166,7 @@ export interface InventoryItem {
   quality?: string;
   req_mod?: number | null;
   is_equipped?: boolean;
-  container?: 'backpack' | 'combat_vest' | null;
+  container?: 'backpack' | 'combat_vest' | 'stashed' | null;
   // Quality-specific effects (for Armor Mods)
   effects?: {
     poor: string | null;

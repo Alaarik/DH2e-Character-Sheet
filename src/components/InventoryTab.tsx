@@ -29,6 +29,31 @@ const CATEGORIES = ['Gear', 'Tool', 'Consumable', 'Ammo', 'Weapon Mod', 'Armor M
 
 export default function InventoryTab({ character, update, setEditingWeapon, onUpdateMagazines }: Props) {
   const [editingItem, setEditingItem] = useState<Partial<InventoryItem> | null>(null);
+  const [editingGearWeapon, setEditingGearWeapon] = useState<{
+    id: number;
+    name: string;
+    quality: string;
+    category: string;
+    damage: string | null;
+    pen: number | null;
+    range: string | null;
+    weight: string | null;
+    is_equipped: boolean;
+    container: 'stashed' | null;
+    isOrdnance: boolean;
+    quantity: number;
+    mods: { name: string; quality?: string }[];
+  } | null>(null);
+  const [editingGearArmor, setEditingGearArmor] = useState<{
+    id: number;
+    name: string;
+    quality: string;
+    ap: number;
+    location: string;
+    isEquipped: boolean;
+    container: 'stashed' | null;
+    mods: { name: string; quality?: string }[];
+  } | null>(null);
   const [isNew, setIsNew] = useState(false);
 
   // Inline "+ Add Mag" form state keyed by weapon.id
@@ -92,7 +117,8 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
 
   const backpackItems = inventory.filter(i => i.container === 'backpack').map(i => ({ ...i, _type: 'item' }));
   const combatVestItems = inventory.filter(i => i.container === 'combat_vest').map(i => ({ ...i, _type: 'item' }));
-  const looseInventory = inventory.filter(i => i.container !== 'backpack' && i.container !== 'combat_vest');
+  const stashedInventory = inventory.filter(i => i.container === 'stashed').map(i => ({ ...i, _type: 'item' }));
+  const looseInventory = inventory.filter(i => i.container !== 'backpack' && i.container !== 'combat_vest' && i.container !== 'stashed');
 
   // Collapse multi-slot equipped armor rows (e.g. Left Arm + Right Arm for Gauntlets, Left Leg + Right Leg for Greaves)
   // into 1 single display & weight unit while keeping separate unequipped pieces distinct.
@@ -138,26 +164,36 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
     return out;
   })();
 
-  // Combine all items for weight & total count
-  const items: any[] = [
-    ...inventory.map(i => ({ ...i, _type: 'item' })),
-    ...weapons.map(w => ({
+  const stashedWeapons = weapons
+    .filter(w => w.container === 'stashed')
+    .map(w => ({
       ...w,
       _type: 'weapon',
       quantity: isStackableOrdnanceWeapon(w) ? Math.max(0, w.current_ammo ?? 1) : 1,
-    })),
-    ...groupedArmor
+    }));
+  const carriedWeapons = weapons
+    .filter(w => w.container !== 'stashed')
+    .map(w => ({
+      ...w,
+      _type: 'weapon',
+      quantity: isStackableOrdnanceWeapon(w) ? Math.max(0, w.current_ammo ?? 1) : 1,
+    }));
+  const stashedArmor = groupedArmor.filter(a => a.container === 'stashed');
+  const carriedArmor = groupedArmor.filter(a => a.container !== 'stashed');
+  const stashedAll: any[] = [...stashedInventory, ...stashedWeapons, ...stashedArmor];
+
+  // Carried items only (Not on Person / Stashed items do not count toward Encumbrance)
+  const items: any[] = [
+    ...inventory.filter(i => i.container !== 'stashed').map(i => ({ ...i, _type: 'item' })),
+    ...carriedWeapons,
+    ...carriedArmor
   ];
 
-  // Loose items grouped by category (stowed items live in their Backpack / Combat Vest sections)
+  // Loose items grouped by category (stowed items live in Backpack / Combat Vest / Not on Person sections)
   const looseItems: any[] = [
     ...looseInventory.map(i => ({ ...i, _type: 'item' })),
-    ...weapons.map(w => ({
-      ...w,
-      _type: 'weapon',
-      quantity: isStackableOrdnanceWeapon(w) ? Math.max(0, w.current_ammo ?? 1) : 1,
-    })),
-    ...groupedArmor
+    ...carriedWeapons,
+    ...carriedArmor
   ];
 
   const groups: Record<string, any[]> = {};
@@ -169,10 +205,11 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
     groups[cat].push(item);
   }
 
-  const calcContainerWeight = (list: InventoryItem[]) =>
+  const calcContainerWeight = (list: any[]) =>
     list.reduce((s, it) => s + (parseFloat(it.weight || '0') || 0) * (it.quantity || 1), 0);
   const backpackWeight = calcContainerWeight(backpackItems);
   const combatVestWeight = calcContainerWeight(combatVestItems);
+  const stashedWeight = calcContainerWeight(stashedAll);
 
   // Calculate total weight (including tracked weapon magazines) and DH2e Carry Capacity
   // (with Beast of Burden +1 SB/TB, Compact half weight, Good/Best Suspensors half weight rounded down)
@@ -195,8 +232,9 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
     const q = item.quantity || 1;
     return sum + w * q;
   }, 0);
-  const magsWeight = computeMagazinesWeight(weapons);
-  const totalMagCount = weapons.reduce((sum, w) => sum + (Array.isArray(w.magazines) ? w.magazines.length : 0), 0);
+  const carriedWeaponList = weapons.filter(w => w.container !== 'stashed');
+  const magsWeight = computeMagazinesWeight(carriedWeaponList);
+  const totalMagCount = carriedWeaponList.reduce((sum, w) => sum + (Array.isArray(w.magazines) ? w.magazines.length : 0), 0);
   const totalWeight = itemsWeight + magsWeight;
   const carryCap = computeCarryCapacity(character.characteristics, character.talents);
   const isOverEncumbered = totalWeight > carryCap.maxCarryKg;
@@ -236,8 +274,37 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
   };
 
   const handleEdit = (item: any) => {
-    // Weapons and Armor are edited in the Combat / Armor tabs; only Gear items open the Gear edit modal
-    if (item._type === 'weapon' || item._type === 'armor') {
+    if (item._type === 'weapon') {
+      const isOrd = isStackableOrdnanceWeapon(item);
+      setEditingGearWeapon({
+        id: item.id,
+        name: item.display_name || item.name,
+        quality: item.quality || 'Common',
+        category: item.category || 'Ranged',
+        damage: item.damage || null,
+        pen: item.pen ?? null,
+        range: item.range || null,
+        weight: item.weight || null,
+        is_equipped: Boolean(item.is_equipped),
+        container: item.container === 'stashed' ? 'stashed' : null,
+        isOrdnance: isOrd,
+        quantity: isOrd ? Math.max(0, item.current_ammo ?? 1) : 1,
+        mods: Array.isArray(item.mods) ? item.mods : [],
+      });
+      return;
+    }
+    if (item._type === 'armor') {
+      const isEq = Boolean(item.location && item.location !== 'Unequipped');
+      setEditingGearArmor({
+        id: item.id,
+        name: item.name,
+        quality: item.quality || 'Common',
+        ap: item.ap || 0,
+        location: item.location || 'Unequipped',
+        isEquipped: isEq,
+        container: item.container === 'stashed' ? 'stashed' : null,
+        mods: Array.isArray(item.mods) ? item.mods : [],
+      });
       return;
     }
     setIsNew(false);
@@ -245,10 +312,93 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
   };
 
   const handleToggleEquipWeapon = async (weaponId: number) => {
+    const updated = weapons.map(w => {
+      if (w.id !== weaponId) return w;
+      const nextEq = !w.is_equipped;
+      // Equipping pulls weapon back On Person
+      return { ...w, is_equipped: nextEq, ...(nextEq ? { container: null } : {}) };
+    });
+    await update({ weapons: updated });
+  };
+
+  const handleMoveWeaponContainer = async (weaponId: number, container: 'stashed' | null) => {
     const updated = weapons.map(w =>
-      w.id === weaponId ? { ...w, is_equipped: !w.is_equipped } : w
+      w.id === weaponId
+        ? { ...w, container, ...(container === 'stashed' ? { is_equipped: false } : {}) }
+        : w
     );
     await update({ weapons: updated });
+  };
+
+  const handleSaveGearWeapon = async () => {
+    if (!editingGearWeapon) return;
+    const updated = weapons.map(w => {
+      if (w.id !== editingGearWeapon.id) return w;
+      const nextContainer = editingGearWeapon.container;
+      const nextEquipped = nextContainer === 'stashed' ? false : editingGearWeapon.is_equipped;
+      return {
+        ...w,
+        container: nextContainer,
+        is_equipped: nextEquipped,
+        ...(editingGearWeapon.isOrdnance
+          ? { current_ammo: Math.max(0, editingGearWeapon.quantity), magazine: null, magazines: [] }
+          : {}),
+      };
+    });
+    await update({ weapons: updated });
+    setEditingGearWeapon(null);
+  };
+
+  const handleMoveArmorContainer = async (armorId: number, container: 'stashed' | null) => {
+    const target = armor.find(a => a.id === armorId);
+    if (!target) return;
+    const isEq = Boolean(target.location && target.location !== 'Unequipped');
+    if (container === 'stashed' && isEq) {
+      // Unequip all sibling slots and collapse to 1 stashed Unequipped row
+      const targetNameLow = (target.name || '').trim().toLowerCase();
+      const targetQualLow = (target.quality || 'common').trim().toLowerCase();
+      let kept = false;
+      const updated = armor.reduce<Armor[]>((acc, a) => {
+        const matchesEquipped =
+          Boolean(a.location && a.location !== 'Unequipped') &&
+          (a.name || '').trim().toLowerCase() === targetNameLow &&
+          (a.quality || 'common').trim().toLowerCase() === targetQualLow;
+        if (matchesEquipped) {
+          if (!kept) {
+            kept = true;
+            acc.push({ ...a, location: 'Unequipped', container: 'stashed' });
+          }
+        } else {
+          acc.push(a);
+        }
+        return acc;
+      }, []);
+      await update({ armor: updated });
+      return;
+    }
+    const updated = armor.map(a => (a.id === armorId ? { ...a, container } : a));
+    await update({ armor: updated });
+  };
+
+  const handleSaveGearArmor = async () => {
+    if (!editingGearArmor) return;
+    const target = armor.find(a => a.id === editingGearArmor.id);
+    if (!target) {
+      setEditingGearArmor(null);
+      return;
+    }
+    if (editingGearArmor.container === 'stashed') {
+      await handleMoveArmorContainer(editingGearArmor.id, 'stashed');
+    } else {
+      // Ensure container is cleared to On Person first, then apply equip state if toggled
+      const wasEq = Boolean(target.location && target.location !== 'Unequipped');
+      if (editingGearArmor.isEquipped !== wasEq) {
+        await handleToggleEquipArmor(editingGearArmor.id);
+      } else {
+        await handleMoveArmorContainer(editingGearArmor.id, null);
+      }
+    }
+    setEditingGearArmor(null);
   };
 
   const handleDeleteWeapon = async (weaponId: number, label: string) => {
@@ -354,7 +504,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
         : a
     );
     newArmorList = newArmorList.map(a =>
-      a.id === armorId ? { ...a, location: coveredLocations[0] } : a
+      a.id === armorId ? { ...a, location: coveredLocations[0], container: null } : a
     );
     for (let i = 1; i < coveredLocations.length; i++) {
       const loc = coveredLocations[i];
@@ -364,6 +514,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
           ...target,
           id: Date.now() + i,
           location: loc,
+          container: null,
           mods: target.mods ? [...target.mods] : [],
         });
       }
@@ -408,7 +559,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
     await update({ inventory: updated });
   };
 
-  const handleMoveItemContainer = async (itemId: number, container: 'backpack' | 'combat_vest' | null) => {
+  const handleMoveItemContainer = async (itemId: number, container: 'backpack' | 'combat_vest' | 'stashed' | null) => {
     const updated = inventory.map(i =>
       i.id === itemId
         ? { ...i, container, ...(container ? { is_equipped: false } : {}) }
@@ -939,13 +1090,14 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                         onChange={e => {
                           e.stopPropagation();
                           const v = e.target.value;
-                          handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' ? v : null);
+                          handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' || v === 'stashed' ? v : null);
                         }}
                         title="Move item storage location"
                       >
                         <option value="">On Person</option>
                         <option value="backpack">🎒 Backpack</option>
                         <option value="combat_vest">🦺 Combat Vest</option>
+                        <option value="stashed">📦 Not on Person</option>
                       </select>
                       <span className="gear-row__meta">
                         <span className="gear-row__qty">×{item.quantity || 1}</span>
@@ -996,13 +1148,14 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                         onChange={e => {
                           e.stopPropagation();
                           const v = e.target.value;
-                          handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' ? v : null);
+                          handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' || v === 'stashed' ? v : null);
                         }}
                         title="Move item storage location"
                       >
                         <option value="">On Person</option>
                         <option value="backpack">🎒 Backpack</option>
                         <option value="combat_vest">🦺 Combat Vest</option>
+                        <option value="stashed">📦 Not on Person</option>
                       </select>
                       <span className="gear-row__meta">
                         <span className="gear-row__qty">×{item.quantity || 1}</span>
@@ -1020,7 +1173,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
       )}
 
       {/* Items by Category */}
-      {items.length === 0 ? (
+      {items.length === 0 && stashedAll.length === 0 ? (
         <div className="empty-state">
           <div className="empty-state__icon">⬡</div>
           <p className="empty-state__text">No gear acquired yet.</p>
@@ -1029,18 +1182,26 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
         sortedCategories.map(category => (
           <div key={category} style={{ marginBottom: 'var(--space-md)' }}>
             <div className="skill-category">{category}</div>
-            {groups[category].map(item => (
+            {groups[category].map(item => {
+              const attachedMods: { name: string; quality?: string }[] =
+                (item._type === 'weapon' || item._type === 'armor') && Array.isArray(item.mods)
+                  ? item.mods.filter((m: any) => m && m.name)
+                  : [];
+              const activeAmmo = item._type === 'weapon' && Array.isArray(item.ammo)
+                ? item.ammo.find((a: any) => a?.active && a?.name)
+                : null;
+              return (
               <div
                 key={`${item._type}-${item.id}`}
                 className="skill-row gear-row"
                 onClick={() => handleEdit(item)}
-                style={{ cursor: item._type === 'item' ? 'pointer' : 'default' }}
+                style={{ cursor: 'pointer' }}
                 title={
                   item._type === 'weapon'
-                    ? 'Equip/Unequip here · Edit in Combat tab'
+                    ? 'Click to quick-edit quantity & storage · Full stats/mods in Weapons tab'
                     : item._type === 'armor'
-                      ? 'Equip/Unequip here · Edit in Armor tab'
-                      : undefined
+                      ? 'Click to quick-edit storage & equip · Full AP/mods in Armor tab'
+                      : 'Click to edit item'
                 }
               >
                 <div className="gear-row__main">
@@ -1077,6 +1238,22 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                   {item._type === 'armor' && item.location !== 'Unequipped' && item.location && (
                     <span className="gear-row__tag gear-row__tag--active">[{item.location}]</span>
                   )}
+                  {(attachedMods.length > 0 || activeAmmo) && (
+                    <span
+                      style={{
+                        flexBasis: '100%',
+                        fontSize: '0.7rem',
+                        color: '#93c5fd',
+                        marginTop: 2,
+                      }}
+                    >
+                      {attachedMods.length > 0 && (
+                        <>🔧 {attachedMods.map(m => m.quality && m.quality !== 'Common' ? `${m.name} (${m.quality})` : m.name).join(', ')}</>
+                      )}
+                      {attachedMods.length > 0 && activeAmmo ? ' · ' : ''}
+                      {activeAmmo && <>🔸 {activeAmmo.name}</>}
+                    </span>
+                  )}
                   {item.description && (
                     <span className="gear-row__desc">
                       — {item.description.length > 40 ? item.description.slice(0, 40) + '…' : item.description}
@@ -1092,13 +1269,14 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                       onChange={e => {
                         e.stopPropagation();
                         const v = e.target.value;
-                        handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' ? v : null);
+                        handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' || v === 'stashed' ? v : null);
                       }}
-                      title="Move item into Backpack or Combat Vest"
+                      title="Move item storage location"
                     >
                       <option value="">On Person</option>
                       <option value="backpack">🎒 Backpack</option>
                       <option value="combat_vest">🦺 Combat Vest</option>
+                      <option value="stashed">📦 Not on Person</option>
                     </select>
                   )}
                   {item._type === 'weapon' && (
@@ -1188,9 +1366,83 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                   </span>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         ))
+      )}
+
+      {/* Not on Person (Stashed in Quarters / Ship — excluded from Encumbrance) */}
+      {stashedAll.length > 0 && (
+        <div className="glass-card" style={{ padding: '10px 12px', marginTop: 'var(--space-md)', borderColor: 'rgba(148, 163, 184, 0.35)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+            <span style={{ fontWeight: 700, fontSize: '0.84rem', color: 'var(--text-primary)' }}>
+              📦 Not on Person (Stashed){' '}
+              <span style={{ fontWeight: 500, color: 'var(--text-secondary)', fontSize: '0.76rem' }}>
+                ({stashedAll.length} item{stashedAll.length !== 1 ? 's' : ''} · {stashedWeight.toFixed(1)} kg — excluded from carry weight)
+              </span>
+            </span>
+          </div>
+          {stashedAll.map(item => {
+            const attachedMods: { name: string; quality?: string }[] =
+              (item._type === 'weapon' || item._type === 'armor') && Array.isArray(item.mods)
+                ? item.mods.filter((m: any) => m && m.name)
+                : [];
+            return (
+              <div
+                key={`stashed-${item._type}-${item.id}`}
+                className="skill-row gear-row"
+                onClick={() => handleEdit(item)}
+                style={{ cursor: 'pointer', opacity: 0.88 }}
+              >
+                <div className="gear-row__main">
+                  <span className="gear-row__title">{item.name || item.display_name}</span>
+                  {item.quality && item.quality !== 'Common' && (
+                    <span className="gear-row__tag">[{item.quality}]</span>
+                  )}
+                  <span className="gear-row__tag" style={{ opacity: 0.75 }}>
+                    [{item._type === 'weapon' ? item.category : item._type === 'armor' ? 'Armor' : (item.category || 'Gear')}]
+                  </span>
+                  {attachedMods.length > 0 && (
+                    <span style={{ flexBasis: '100%', fontSize: '0.7rem', color: '#93c5fd', marginTop: 2 }}>
+                      🔧 {attachedMods.map(m => m.quality && m.quality !== 'Common' ? `${m.name} (${m.quality})` : m.name).join(', ')}
+                    </span>
+                  )}
+                </div>
+                <div className="gear-row__controls">
+                  <select
+                    className="input gear-row__select"
+                    value="stashed"
+                    onClick={e => e.stopPropagation()}
+                    onChange={e => {
+                      e.stopPropagation();
+                      const v = e.target.value;
+                      if (item._type === 'item') {
+                        handleMoveItemContainer(item.id, v === 'backpack' || v === 'combat_vest' || v === 'stashed' ? v : null);
+                      } else if (item._type === 'weapon') {
+                        handleMoveWeaponContainer(item.id, v === 'stashed' ? 'stashed' : null);
+                      } else if (item._type === 'armor') {
+                        handleMoveArmorContainer(item.id, v === 'stashed' ? 'stashed' : null);
+                      }
+                    }}
+                    title="Move back On Person"
+                  >
+                    <option value="">On Person</option>
+                    {item._type === 'item' && <option value="backpack">🎒 Backpack</option>}
+                    {item._type === 'item' && <option value="combat_vest">🦺 Combat Vest</option>}
+                    <option value="stashed">📦 Not on Person</option>
+                  </select>
+                  <span className="gear-row__meta">
+                    <span className="gear-row__qty">×{item.quantity || 1}</span>
+                    <span className="skill-row__value gear-row__weight">
+                      {item.weight ? (item.weight.toString().includes('kg') ? item.weight : `${item.weight} kg`) : '—'}
+                    </span>
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       )}
 
       {/* Add from Template Modal */}
@@ -1361,7 +1613,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                   value={editingItem.container || ''}
                   onChange={e => {
                     const v = e.target.value;
-                    const nextCont = v === 'backpack' || v === 'combat_vest' ? v : null;
+                    const nextCont = v === 'backpack' || v === 'combat_vest' || v === 'stashed' ? v : null;
                     setEditingItem({
                       ...editingItem,
                       container: nextCont,
@@ -1372,6 +1624,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                   <option value="">On Person (Carried)</option>
                   <option value="backpack">🎒 Backpack</option>
                   <option value="combat_vest">🦺 Combat Vest</option>
+                  <option value="stashed">📦 Not on Person (Stashed)</option>
                 </select>
               </label>
             )}
@@ -1391,6 +1644,162 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
             )}
             <button className="btn" onClick={() => setEditingItem(null)}>Cancel</button>
             <button className="btn btn--primary" onClick={handleSaveItem} disabled={!editingItem.name?.trim()}>Save</button>
+          </div>
+        </EditModal>
+      )}
+      {/* Quick Edit Weapon Modal (Gear Tab) */}
+      {editingGearWeapon && (
+        <EditModal title={`⚔️ ${editingGearWeapon.name}`} onClose={() => setEditingGearWeapon(null)}>
+          <div className="stat-edit-form" style={{ gap: '10px' }}>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+              <span><strong>Category:</strong> {editingGearWeapon.category}</span>
+              <span><strong>Quality:</strong> {editingGearWeapon.quality}</span>
+              {editingGearWeapon.damage && <span><strong>Dmg:</strong> {editingGearWeapon.damage}</span>}
+              {editingGearWeapon.pen !== null && <span><strong>Pen:</strong> {editingGearWeapon.pen}</span>}
+              {editingGearWeapon.weight && <span><strong>Wt:</strong> {editingGearWeapon.weight}</span>}
+            </div>
+
+            {editingGearWeapon.mods.length > 0 && (
+              <div style={{ padding: '8px 10px', borderRadius: 6, background: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.3)' }}>
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#93c5fd', marginBottom: 4 }}>🔧 Attached Mods</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-primary)' }}>
+                  {editingGearWeapon.mods.map(m => m.quality && m.quality !== 'Common' ? `${m.name} (${m.quality})` : m.name).join(', ')}
+                </div>
+              </div>
+            )}
+
+            {editingGearWeapon.isOrdnance && (
+              <label className="stat-edit-form__label">
+                Quantity
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  value={editingGearWeapon.quantity}
+                  onChange={e => setEditingGearWeapon({ ...editingGearWeapon, quantity: Math.max(0, parseInt(e.target.value, 10) || 0) })}
+                />
+              </label>
+            )}
+
+            <label className="stat-edit-form__label">
+              Carried / Storage
+              <select
+                className="input"
+                value={editingGearWeapon.container || ''}
+                onChange={e => {
+                  const nextCont = e.target.value === 'stashed' ? 'stashed' : null;
+                  setEditingGearWeapon({
+                    ...editingGearWeapon,
+                    container: nextCont,
+                    ...(nextCont === 'stashed' ? { is_equipped: false } : {}),
+                  });
+                }}
+              >
+                <option value="">On Person (Carried)</option>
+                <option value="stashed">📦 Not on Person (Stashed — excluded from weight)</option>
+              </select>
+            </label>
+
+            {editingGearWeapon.container !== 'stashed' && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={editingGearWeapon.is_equipped}
+                  onChange={e => setEditingGearWeapon({ ...editingGearWeapon, is_equipped: e.target.checked })}
+                />
+                <span>Equipped</span>
+              </label>
+            )}
+
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+              Full weapon stats, mods, and magazines are edited in the <strong>Weapons</strong> tab.
+            </div>
+          </div>
+          <div className="modal-sheet__actions" style={{ marginTop: 'var(--space-md)' }}>
+            <button
+              className="btn btn--danger"
+              style={{ marginRight: 'auto' }}
+              onClick={async () => {
+                const target = editingGearWeapon;
+                setEditingGearWeapon(null);
+                await handleDeleteWeapon(target.id, target.name);
+              }}
+            >
+              Delete
+            </button>
+            <button className="btn" onClick={() => setEditingGearWeapon(null)}>Cancel</button>
+            <button className="btn btn--primary" onClick={handleSaveGearWeapon}>Save</button>
+          </div>
+        </EditModal>
+      )}
+
+      {/* Quick Edit Armor Modal (Gear Tab) */}
+      {editingGearArmor && (
+        <EditModal title={`🛡️ ${editingGearArmor.name}`} onClose={() => setEditingGearArmor(null)}>
+          <div className="stat-edit-form" style={{ gap: '10px' }}>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+              <span><strong>AP:</strong> {editingGearArmor.ap}</span>
+              <span><strong>Quality:</strong> {editingGearArmor.quality}</span>
+              <span><strong>Status:</strong> {editingGearArmor.location}</span>
+            </div>
+
+            {editingGearArmor.mods.length > 0 && (
+              <div style={{ padding: '8px 10px', borderRadius: 6, background: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.3)' }}>
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#93c5fd', marginBottom: 4 }}>🔧 Attached Mods</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--text-primary)' }}>
+                  {editingGearArmor.mods.map(m => m.quality && m.quality !== 'Common' ? `${m.name} (${m.quality})` : m.name).join(', ')}
+                </div>
+              </div>
+            )}
+
+            <label className="stat-edit-form__label">
+              Carried / Storage
+              <select
+                className="input"
+                value={editingGearArmor.container || ''}
+                onChange={e => {
+                  const nextCont = e.target.value === 'stashed' ? 'stashed' : null;
+                  setEditingGearArmor({
+                    ...editingGearArmor,
+                    container: nextCont,
+                    ...(nextCont === 'stashed' ? { isEquipped: false } : {}),
+                  });
+                }}
+              >
+                <option value="">On Person (Carried)</option>
+                <option value="stashed">📦 Not on Person (Stashed — excluded from weight)</option>
+              </select>
+            </label>
+
+            {editingGearArmor.container !== 'stashed' && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={editingGearArmor.isEquipped}
+                  onChange={e => setEditingGearArmor({ ...editingGearArmor, isEquipped: e.target.checked })}
+                />
+                <span>Equipped</span>
+              </label>
+            )}
+
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+              Full AP and armor mods are edited in the <strong>Armor</strong> tab.
+            </div>
+          </div>
+          <div className="modal-sheet__actions" style={{ marginTop: 'var(--space-md)' }}>
+            <button
+              className="btn btn--danger"
+              style={{ marginRight: 'auto' }}
+              onClick={async () => {
+                const target = editingGearArmor;
+                setEditingGearArmor(null);
+                await handleDeleteArmor(target.id, target.name);
+              }}
+            >
+              Delete
+            </button>
+            <button className="btn" onClick={() => setEditingGearArmor(null)}>Cancel</button>
+            <button className="btn btn--primary" onClick={handleSaveGearArmor}>Save</button>
           </div>
         </EditModal>
       )}
