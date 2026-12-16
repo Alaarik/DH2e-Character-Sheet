@@ -22,6 +22,25 @@ export function createMagazine(
   };
 }
 
+export function isStackableOrdnanceWeapon(weapon: Pick<Weapon, 'name' | 'family' | 'weapon_class'>): boolean {
+  const cls = (weapon.weapon_class || '').toLowerCase();
+  const fam = (weapon.family || '').toLowerCase();
+  const name = (weapon.name || '').toLowerCase();
+  const isLauncherOrGun = /\b(launcher|bolter|rifle|gun|pistol|cannon|mortar|carbine|shotgun)\b/i.test(name);
+  if (isLauncherOrGun) return false;
+  return (
+    cls === 'thrown' ||
+    fam === 'thrown' ||
+    fam === 'grenade' ||
+    fam === 'grenades' ||
+    fam === 'explosive' ||
+    fam === 'explosives' ||
+    fam === 'missile' ||
+    fam === 'missiles' ||
+    /\b(grenade|missile|mine|det-?charge|demolition charge|melta bomb|fire bomb|smoke bomb|choke bomb|blind bomb|photon flash)\b/i.test(name)
+  );
+}
+
 export function isLasWeaponFamily(weapon: Pick<Weapon, 'name' | 'family' | 'weapon_class'>): boolean {
   const fam = (weapon.family || '').toLowerCase();
   const name = (weapon.name || '').toLowerCase();

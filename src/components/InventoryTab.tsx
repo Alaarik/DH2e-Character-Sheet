@@ -13,6 +13,7 @@ import {
   getDefaultMagWeight,
   getActiveAmmoLabel,
   isLasWeaponFamily,
+  isStackableOrdnanceWeapon,
   getMagazineSummary,
 } from '../data/magazineUtils';
 import EditModal from './EditModal';
@@ -140,14 +141,22 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
   // Combine all items for weight & total count
   const items: any[] = [
     ...inventory.map(i => ({ ...i, _type: 'item' })),
-    ...weapons.map(w => ({ ...w, _type: 'weapon' })),
+    ...weapons.map(w => ({
+      ...w,
+      _type: 'weapon',
+      quantity: isStackableOrdnanceWeapon(w) ? Math.max(0, w.current_ammo ?? 1) : 1,
+    })),
     ...groupedArmor
   ];
 
   // Loose items grouped by category (stowed items live in their Backpack / Combat Vest sections)
   const looseItems: any[] = [
     ...looseInventory.map(i => ({ ...i, _type: 'item' })),
-    ...weapons.map(w => ({ ...w, _type: 'weapon' })),
+    ...weapons.map(w => ({
+      ...w,
+      _type: 'weapon',
+      quantity: isStackableOrdnanceWeapon(w) ? Math.max(0, w.current_ammo ?? 1) : 1,
+    })),
     ...groupedArmor
   ];
 
@@ -193,7 +202,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
   const isOverEncumbered = totalWeight > carryCap.maxCarryKg;
 
   const rangedWeaponsWithMag = weapons.filter(
-    w => w.category === 'Ranged' && (computeEffectiveMagazine(w, inventory) || 0) > 0
+    w => w.category === 'Ranged' && !isStackableOrdnanceWeapon(w) && (computeEffectiveMagazine(w, inventory) || 0) > 0
   );
 
   const openAddMagForm = (w: Weapon, effMag: number) => {
@@ -466,12 +475,31 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
         }
       }
 
+      const isOrdnance = isStackableOrdnanceWeapon(modifiedWeapon);
+      if (isOrdnance) {
+        const matchIdx = weapons.findIndex(
+          w =>
+            w.name.toLowerCase() === String(modifiedWeapon.name || '').toLowerCase() &&
+            (w.quality || 'Common').toLowerCase() === selectedQuality.toLowerCase()
+        );
+        if (matchIdx >= 0) {
+          const updated = weapons.map((w, idx) =>
+            idx === matchIdx
+              ? { ...w, current_ammo: Math.max(0, w.current_ammo ?? 1) + 1, magazine: null, magazines: [] }
+              : w
+          );
+          await update({ weapons: updated });
+          return;
+        }
+      }
+
       await update({
         weapons: [...weapons, {
           ...modifiedWeapon,
           id: Date.now(),
           is_equipped: false,
-          quality: selectedQuality
+          quality: selectedQuality,
+          ...(isOrdnance ? { magazine: null, current_ammo: 1, magazines: [] } : {}),
         }]
       });
     } else if (type === 'armor') {

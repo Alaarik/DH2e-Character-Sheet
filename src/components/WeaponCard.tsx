@@ -7,6 +7,7 @@ import {
   tacticalSwapToMagazine,
   getDefaultMagWeight,
   getActiveAmmoLabel,
+  isStackableOrdnanceWeapon,
 } from '../data/magazineUtils';
 
 interface Props {
@@ -163,8 +164,49 @@ export default function WeaponCard({ weapon, inventory = [], psyRating = 0, onCl
         );
       })()}
 
-      {/* Live synced magazine / ammo counter & tactical mag pouch (Ranged with magazine > 0) */}
+      {/* Live synced magazine / ammo counter & tactical mag pouch (Ranged) — Stackable Ordnance uses simple Qty counter */}
       {!isMelee && (() => {
+        if (isStackableOrdnanceWeapon(weapon)) {
+          const qty = Math.max(0, weapon.current_ammo ?? 1);
+          const qtyColor = qty === 0 ? '#ef4444' : qty === 1 ? '#f59e0b' : '#4ade80';
+          const qtyBg = qty === 0 ? 'rgba(239,68,68,0.12)' : qty === 1 ? 'rgba(245,158,11,0.12)' : 'rgba(74,222,128,0.1)';
+          return (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap',
+                marginTop: '8px', padding: '6px 8px', borderRadius: '8px',
+                background: qtyBg, border: `1px solid ${qtyColor}44`,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, color: qtyColor }}>
+                <span>💣 Qty:</span>
+                <span>{qty}</span>
+                {qty === 0 && <span style={{ fontSize: '0.68rem', letterSpacing: '0.04em' }}>NONE LEFT</span>}
+              </div>
+              {onUpdateAmmo && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '1px 7px', fontSize: '0.72rem', minWidth: 24 }}
+                    disabled={qty <= 0}
+                    onClick={() => onUpdateAmmo(Math.max(0, qty - 1))}
+                    title="Use 1"
+                  >−</button>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '1px 7px', fontSize: '0.72rem', minWidth: 24 }}
+                    onClick={() => onUpdateAmmo(qty + 1)}
+                    title="Add 1"
+                  >+</button>
+                </div>
+              )}
+            </div>
+          );
+        }
+
         const effMag = computeEffectiveMagazine(weapon, inventory);
         if (!effMag) return null;
 

@@ -1119,31 +1119,31 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       });
     }
 
-    // Grenades (non-Ogryn only — Reprobate Kit grants x2)
+    // Grenades (non-Ogryn only — Reprobate Kit grants x2 as 1 stackable ordnance entry)
     if (!isOgryn && kitGrenadeChoice) {
       const grenadeName = kitGrenadeChoice === 'Frag' ? 'Frag Grenade' : 'Stun Grenade';
       const grenadeTemplate = weaponTemplates.find((w: any) => w.name === grenadeName);
-      for (let g = 0; g < 2; g++) {
-        kitWeapons.push({
-          name: grenadeName,
-          display_name: grenadeName,
-          category: 'Ranged',
-          family: grenadeTemplate?.family || null,
-          weapon_class: grenadeTemplate?.weapon_class || 'Thrown',
-          range: grenadeTemplate?.range || null,
-          rof: grenadeTemplate?.rof || null,
-          damage: grenadeTemplate?.damage || null,
-          type: grenadeTemplate?.type || null,
-          pen: grenadeTemplate?.pen || 0,
-          magazine: grenadeTemplate?.magazine || null,
-          qualities: grenadeTemplate?.qualities || [],
-          weight: grenadeTemplate?.weight || null,
-          mods: [],
-          ammo: [],
-          is_equipped: false,
-          quality: 'Common',
-        });
-      }
+      kitWeapons.push({
+        name: grenadeName,
+        display_name: grenadeName,
+        category: 'Ranged',
+        family: grenadeTemplate?.family || null,
+        weapon_class: grenadeTemplate?.weapon_class || 'Thrown',
+        range: grenadeTemplate?.range || null,
+        rof: grenadeTemplate?.rof || null,
+        damage: grenadeTemplate?.damage || null,
+        type: grenadeTemplate?.type || null,
+        pen: grenadeTemplate?.pen || 0,
+        magazine: null,
+        current_ammo: 2,
+        magazines: [],
+        qualities: grenadeTemplate?.qualities || [],
+        weight: grenadeTemplate?.weight || null,
+        mods: [],
+        ammo: [],
+        is_equipped: false,
+        quality: 'Common',
+      });
     }
 
     // Armor — Flak Helmet + Flak Vest
@@ -2422,7 +2422,11 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
           )}
           <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
             {eliteAdvancesData
-              .filter((ea: any) => ea.name !== 'Sister') // Sister excluded from chargen
+              .filter((ea: any) => {
+                const n = String(ea?.name || '').trim();
+                // Exclude post-creation progression Elite Advances from character creation
+                return !/^(sister|auric[\s-]*class|exemplar[\s-]*class|veteran|rogue\s+trader|inquisitor)/i.test(n);
+              })
               .map((ea: any) => {
                 const isSelected = selectedEliteAdvances.includes(ea.name);
                 const isMysticFreePsyker = ea.name === 'Psyker' && selRole?.name === 'Mystic';
