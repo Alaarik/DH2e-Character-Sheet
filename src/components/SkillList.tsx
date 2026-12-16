@@ -24,8 +24,6 @@ export const BASE_SKILLS = [
   { name: 'Intimidate', characteristic: 'S', category: 'General' },
   { name: 'Logic', characteristic: 'INT', category: 'General' },
   { name: 'Medicae', characteristic: 'INT', category: 'General' },
-  { name: 'Navigate', characteristic: 'INT', category: 'General' },
-  { name: 'Operate', characteristic: 'AG', category: 'General' },
   { name: 'Parry', characteristic: 'WS', category: 'General' },
   { name: 'Psyniscience', characteristic: 'PER', category: 'General' },
   { name: 'Scrutiny', characteristic: 'PER', category: 'General' },
@@ -73,8 +71,13 @@ export default function SkillList({ skills, characteristics, onUpdateSkills, onR
     }
   }
 
-  // Add any user skills not in BASE_SKILLS (like specific Trades, Lores)
+  // Add any user skills not in BASE_SKILLS (like specific Trades, Lores, Navigate (X), Operate (X))
   for (const skill of skills) {
+    const trimmedName = (skill.name || '').trim().toLowerCase();
+    // Hide legacy bare untrained Navigate / Operate rows — only specialized versions should appear
+    if ((trimmedName === 'navigate' || trimmedName === 'operate') && !skill.trained && !skill.plus_10 && !skill.plus_20 && !skill.plus_30 && !(skill.talent || 0)) {
+      continue;
+    }
     if (!BASE_SKILLS.find(b => b.name === skill.name)) {
       mergedSkills.push(skill);
     }
