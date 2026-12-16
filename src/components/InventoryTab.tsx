@@ -1261,7 +1261,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                   )}
                 </div>
                 <div className="gear-row__controls">
-                  {item._type === 'item' && !isContainerGear(item.name) && (
+                  {item._type === 'item' && (
                     <select
                       className="input gear-row__select"
                       value={item.container || ''}
@@ -1274,8 +1274,8 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                       title="Move item storage location"
                     >
                       <option value="">On Person</option>
-                      <option value="backpack">🎒 Backpack</option>
-                      <option value="combat_vest">🦺 Combat Vest</option>
+                      {!isContainerGear(item.name) && <option value="backpack">🎒 Backpack</option>}
+                      {!isContainerGear(item.name) && <option value="combat_vest">🦺 Combat Vest</option>}
                       <option value="stashed">📦 Not on Person</option>
                     </select>
                   )}
@@ -1428,8 +1428,8 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                     title="Move back On Person"
                   >
                     <option value="">On Person</option>
-                    {item._type === 'item' && <option value="backpack">🎒 Backpack</option>}
-                    {item._type === 'item' && <option value="combat_vest">🦺 Combat Vest</option>}
+                    {item._type === 'item' && !isContainerGear(item.name) && <option value="backpack">🎒 Backpack</option>}
+                    {item._type === 'item' && !isContainerGear(item.name) && <option value="combat_vest">🦺 Combat Vest</option>}
                     <option value="stashed">📦 Not on Person</option>
                   </select>
                   <span className="gear-row__meta">
@@ -1605,29 +1605,27 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                 </select>
               </label>
             </div>
-            {!isContainerGear(editingItem.name) && (
-              <label className="stat-edit-form__label">
-                Storage Location
-                <select
-                  className="input"
-                  value={editingItem.container || ''}
-                  onChange={e => {
-                    const v = e.target.value;
-                    const nextCont = v === 'backpack' || v === 'combat_vest' || v === 'stashed' ? v : null;
-                    setEditingItem({
-                      ...editingItem,
-                      container: nextCont,
-                      ...(nextCont ? { is_equipped: false } : {}),
-                    });
-                  }}
-                >
-                  <option value="">On Person (Carried)</option>
-                  <option value="backpack">🎒 Backpack</option>
-                  <option value="combat_vest">🦺 Combat Vest</option>
-                  <option value="stashed">📦 Not on Person (Stashed)</option>
-                </select>
-              </label>
-            )}
+            <label className="stat-edit-form__label">
+              Storage Location
+              <select
+                className="input"
+                value={editingItem.container || ''}
+                onChange={e => {
+                  const v = e.target.value;
+                  const nextCont = v === 'backpack' || v === 'combat_vest' || v === 'stashed' ? v : null;
+                  setEditingItem({
+                    ...editingItem,
+                    container: nextCont,
+                    ...(nextCont ? { is_equipped: false } : {}),
+                  });
+                }}
+              >
+                <option value="">On Person (Carried)</option>
+                {!isContainerGear(editingItem.name) && <option value="backpack">🎒 Backpack</option>}
+                {!isContainerGear(editingItem.name) && <option value="combat_vest">🦺 Combat Vest</option>}
+                <option value="stashed">📦 Not on Person (Stashed)</option>
+              </select>
+            </label>
             {/* Show quality-specific effects for Armor Mods */}
             {editingItem.effects && editingItem.category === 'Armor Mod' && (
               <div style={{ marginTop: 'var(--space-sm)', padding: 'var(--space-sm)', background: 'var(--bg-secondary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)' }}>

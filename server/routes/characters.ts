@@ -917,14 +917,27 @@ router.patch('/:id/weapons/:weaponId/ammo', (req: Request, res: Response) => {
     return;
   }
 
-  const weapon = db.prepare(`SELECT id, magazines FROM weapons WHERE id = ? AND character_id = ?`).get(weaponId, charId) as { id: number; magazines?: string | null } | undefined;
+  const weapon = db.prepare(`SELECT id, name, family, weapon_class, magazine, magazines FROM weapons WHERE id = ? AND character_id = ?`).get(weaponId, charId) as
+    | { id: number; name?: string; family?: string | null; weapon_class?: string | null; magazine?: number | null; magazines?: string | null }
+    | undefined;
   if (!weapon) {
     res.status(404).json({ error: 'Weapon not found' });
     return;
   }
 
+  const isOrdnance = (() => {
+    const n = (weapon.name || '').toLowerCase();
+    if (/\b(launcher|bolter|rifle|gun|pistol|cannon|mortar|carbine|shotgun)\b/i.test(n)) return false;
+    const c = (weapon.weapon_class || '').toLowerCase();
+    const f = (weapon.family || '').toLowerCase();
+    return c === 'thrown' || f === 'thrown' || f === 'grenade' || f === 'grenades' || f === 'explosive' || f === 'explosives' || f === 'missile' || f === 'missiles' || /\b(grenade|missile|mine|det-?charge|demolition charge|melta bomb|fire bomb|smoke bomb)\b/i.test(n);
+  })();
+
   let sanitizedMags: Array<{ id: string; rounds: number; capacity: number; ammoType: string; loaded: boolean; weight?: number }> | null = null;
-  if (hasMags) {
+  if (isOrdnance) {
+    // Stackable ordnance (grenades, missiles, mines) never uses gun magazines
+    sanitizedMags = [];
+  } else if (hasMags) {
     let seenLoaded = false;
     sanitizedMags = (magazines as any[]).slice(0, 60).map((m, idx) => {
       const cap = Math.max(1, Math.min(9999, Math.floor(Number(m?.capacity) || 1)));
