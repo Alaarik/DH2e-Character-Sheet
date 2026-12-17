@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { parseChoiceString, resolveAptitudeDuplicate, hasPickOne, ALL_APTITUDES, PRIMARY_CHARACTERISTICS, CHAR_ABBREVS, CHAR_FULL } from '../data/chargenData';
+import { parseChoiceString, resolveAptitudeDuplicate, hasPickOne, ALL_APTITUDES, PRIMARY_CHARACTERISTICS, PRIMARY_TO_SECONDARY, SECONDARY_TO_PRIMARIES, CHAR_ABBREVS, CHAR_FULL } from '../data/chargenData';
 import { CHARACTERISTIC_APTITUDES } from '../data/advancementData';
 import { parseDivinationEffect, ParsedDivination } from '../data/divinationParser';
 import { createMagazine, getDefaultMagWeight } from '../data/magazineUtils';
@@ -149,6 +149,91 @@ const TALENT_PICK_ONE_FALLBACKS: Record<string, string[]> = {
   ],
   'mechadendrite use': ['Utility', 'Weapon', 'Medicae', 'Optical', 'Manipulator', 'Ballistic'],
 };
+
+const ABHUMAN_FORBIDDEN_APTITUDES: Record<string, string[]> = {
+  Ogryn: ['Knowledge', 'Finesse'],
+  Ratling: ['Willpower', 'Psyker'],
+  Felinid: ['Leadership'],
+  Beastman: ['Ballistic Skill', 'Social'],
+};
+
+function getAssociatedAptitudes(apt: string): string[] {
+  if (PRIMARY_TO_SECONDARY[apt]) return [PRIMARY_TO_SECONDARY[apt]];
+  if (SECONDARY_TO_PRIMARIES[apt]) return [...SECONDARY_TO_PRIMARIES[apt]];
+  return [];
+}
+
+function resolveAbhumanAptitude(
+  existingAptitudes: string[],
+  eaOpts: string[],
+  primaryChoice: string,
+  preferredAssoc: string,
+  forbidden: Set<string>,
+): {
+  grantedAptitude: string | null;
+  xpBonus: number;
+  assocOptions: string[];
+  assocSource: string | null;
+  note: string | null;
+} {
+  if (eaOpts.length === 0) {
+    return { grantedAptitude: null, xpBonus: 0, assocOptions: [], assocSource: null, note: null };
+  }
+  const has = (a: string) => existingAptitudes.includes(a);
+  const isAllowed = (a: string) => !forbidden.has(a.toLowerCase());
+  const primary = eaOpts.includes(primaryChoice) ? primaryChoice : eaOpts[0];
+  const other = eaOpts.find(o => o !== primary) || null;
+
+  // 1. Primary granted aptitude not yet owned
+  if (!has(primary) && isAllowed(primary)) {
+    return { grantedAptitude: primary, xpBonus: 0, assocOptions: [], assocSource: null, note: null };
+  }
+
+  // 2. Primary already owned -> check its associated aptitudes
+  const primaryMissingAssoc = getAssociatedAptitudes(primary).filter(a => !has(a) && isAllowed(a));
+  if (primaryMissingAssoc.length > 0) {
+    const chosen = primaryMissingAssoc.includes(preferredAssoc) ? preferredAssoc : primaryMissingAssoc[0];
+    return {
+      grantedAptitude: chosen,
+      xpBonus: 0,
+      assocOptions: primaryMissingAssoc,
+      assocSource: primary,
+      note: `Already have ${primary} → grants associated ${chosen}`,
+    };
+  }
+
+  // 3. Check the other granted option (if 2 options)
+  if (other && !has(other) && isAllowed(other)) {
+    return {
+      grantedAptitude: other,
+      xpBonus: 0,
+      assocOptions: [],
+      assocSource: null,
+      note: `Already have ${primary} & associated → grants ${other}`,
+    };
+  }
+
+  // 4. Check the other option's associated aptitudes
+  if (other) {
+    const otherMissingAssoc = getAssociatedAptitudes(other).filter(a => !has(a) && isAllowed(a));
+    if (otherMissingAssoc.length > 0) {
+      const chosen = otherMissingAssoc.includes(preferredAssoc) ? preferredAssoc : otherMissingAssoc[0];
+      return {
+        grantedAptitude: chosen,
+        xpBonus: 0,
+        assocOptions: otherMissingAssoc,
+        assocSource: other,
+        note: `Already have ${primary}, ${other} & ${getAssociatedAptitudes(primary).join('/')} → grants associated ${chosen}`,
+      };
+    }
+  }
+
+  // 5. Already possess granted aptitude(s) AND all associated aptitudes -> +400 XP (Abhuman rule)
+  if (eaOpts.length > 1) {
+    return { grantedAptitude: null, xpBonus: 400, assocOptions: [], assocSource: null, note: null };
+  }
+  return { grantedAptitude: null, xpBonus: 0, assocOptions: [], assocSource: null, note: `Already have ${primary}` };
+}
 
 function getEaAptitudeOptions(ea: any): string[] {
   if (!ea) return [];
@@ -407,45 +492,115 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     setHwMixedChoices({});
   }, [selHomeworld]);
 
-  // Computed aptitudes up to current step
-  const getAptitudes = () => {
+  // Computed aptitudes, Arrested Development advisories, and Elite Advance XP bonuses
+  const computeAptitudeResolution = () => {
+    const forbidden = new Set<string>();
+    const forbiddenOwners: string[] = [];
+    for (const eaName of selectedEliteAdvances) {
+      const list = ABHUMAN_FORBIDDEN_APTITUDES[eaName];
+      if (list && list.length > 0) {
+        forbiddenOwners.push(eaName);
+        list.forEach(a => forbidden.add(a.toLowerCase()));
+      }
+    }
+    const isForbidden = (a?: string) => !!a && forbidden.has(a.trim().toLowerCase());
+    const ownerLabel = forbiddenOwners.join(' / ');
+
     const apts: string[] = ['General'];
+    const advisories: string[] = [];
+
+    // Homeworld aptitude (usually a choice of aptitude1 vs aptitude2)
     if (selHomeworld && hwAptChoice) {
-      const resolved = resolveAptitudeDuplicate(hwAptChoice, apts);
-      if (resolved) apts.push(resolved);
+      const hwOpts = [selHomeworld.aptitude1, selHomeworld.aptitude2].filter((x: any) => x && x !== '-');
+      let effectiveHw = hwAptChoice;
+      if (isForbidden(effectiveHw)) {
+        const alt = hwOpts.find((o: string) => o !== effectiveHw && !isForbidden(o));
+        if (alt) {
+          advisories.push(`${ownerLabel} Arrested Development: Homeworld choice "${effectiveHw}" is forbidden — switched to "${alt}".`);
+          effectiveHw = alt;
+        } else {
+          advisories.push(`${ownerLabel} Arrested Development: Lost Homeworld aptitude "${effectiveHw}".`);
+          effectiveHw = '';
+        }
+      }
+      if (effectiveHw) {
+        const resolved = resolveAptitudeDuplicate(effectiveHw, apts);
+        if (resolved && !isForbidden(resolved)) apts.push(resolved);
+      }
     }
+
+    // Background aptitude (choice of aptitude1 vs aptitude2)
     if (selBackground && bgAptChoice) {
-      const resolved = resolveAptitudeDuplicate(bgAptChoice, apts);
-      if (resolved) apts.push(resolved);
+      const bgOpts = [selBackground.aptitude1, selBackground.aptitude2].filter((x: any) => x && x !== '-');
+      let effectiveBg = bgAptChoice;
+      if (isForbidden(effectiveBg)) {
+        const alt = bgOpts.find((o: string) => o !== effectiveBg && !isForbidden(o));
+        if (alt) {
+          advisories.push(`${ownerLabel} Arrested Development: Background choice "${effectiveBg}" is forbidden — switched to "${alt}".`);
+          effectiveBg = alt;
+        } else {
+          advisories.push(`${ownerLabel} Arrested Development: Lost Background aptitude "${effectiveBg}".`);
+          effectiveBg = '';
+        }
+      }
+      if (effectiveBg) {
+        const resolved = resolveAptitudeDuplicate(effectiveBg, apts);
+        if (resolved && !isForbidden(resolved)) apts.push(resolved);
+      }
     }
+
+    // Role aptitudes (fixed slots + "X or Y" choice slots)
     if (selRole) {
       const roleAptsRaw = selRole.aptitudes || [];
       for (let i = 0; i < roleAptsRaw.length; i++) {
         const slot = roleAptsRaw[i].replace(/,\s*$/, '').trim();
         if (!slot) continue;
-        const options = slot.split(' or ').map((s: string) => s.trim());
+        const options = slot.split(' or ').map((s: string) => s.trim()).filter(Boolean);
         let chosen = options.length > 1 ? roleAptChoices[i] : options[0];
+        if (chosen && isForbidden(chosen)) {
+          if (options.length > 1) {
+            const alt = options.find((o: string) => o !== chosen && !isForbidden(o));
+            if (alt) {
+              advisories.push(`${ownerLabel} Arrested Development: Role choice "${chosen}" is forbidden — switched to "${alt}".`);
+              chosen = alt;
+            } else {
+              advisories.push(`${ownerLabel} Arrested Development: Lost Role aptitude "${chosen}".`);
+              chosen = '';
+            }
+          } else {
+            advisories.push(`${ownerLabel} Arrested Development: Lost fixed Role aptitude "${chosen}".`);
+            chosen = '';
+          }
+        }
         if (chosen) {
           const resolved = resolveAptitudeDuplicate(chosen, apts);
-          if (resolved) apts.push(resolved);
-          else if (roleAptManual[i]) apts.push(roleAptManual[i]);
+          if (resolved && !isForbidden(resolved)) apts.push(resolved);
+          else if (roleAptManual[i] && !isForbidden(roleAptManual[i])) apts.push(roleAptManual[i]);
         }
       }
     }
-    // Include aptitudes from selected Elite Advances (e.g., Ogryn: Strength or Toughness, Ratling: Fellowship or Finesse, Felinid: Perception or Finesse, Psyker: Psyker)
+
+    // Selected Elite Advance aptitudes (Abhuman associated aptitude resolution + 400 XP fallback)
+    let eaXpBonus = 0;
+    const eaOutcomes: Record<string, ReturnType<typeof resolveAbhumanAptitude>> = {};
     for (const eaName of selectedEliteAdvances) {
       const ea = eliteAdvancesData.find((e: any) => e.name === eaName);
       const opts = getEaAptitudeOptions(ea);
       if (opts.length === 0) continue;
-      const chosen = opts.length === 1 ? opts[0] : (eaAptChoices[eaName] || opts[0]);
-      if (chosen) {
-        const resolved = resolveAptitudeDuplicate(chosen, apts);
-        if (resolved) apts.push(resolved);
-        else if (eaAptManual[eaName]) apts.push(eaAptManual[eaName]);
+      const primary = opts.length === 1 ? opts[0] : (eaAptChoices[eaName] || opts[0]);
+      const outcome = resolveAbhumanAptitude(apts, opts, primary, eaAptManual[eaName] || '', forbidden);
+      eaOutcomes[eaName] = outcome;
+      if (outcome.grantedAptitude && !apts.includes(outcome.grantedAptitude)) {
+        apts.push(outcome.grantedAptitude);
+      } else if (outcome.xpBonus > 0) {
+        eaXpBonus += outcome.xpBonus;
       }
     }
-    return apts;
+
+    return { apts, advisories, eaXpBonus, eaOutcomes, forbidden };
   };
+
+  const getAptitudes = () => computeAptitudeResolution().apts;
 
   const getPickOneOptions = (rawName: string): string[] | null => {
     const trimmed = String(rawName || '').trim();
@@ -569,7 +724,8 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
   const handleFinish = () => {
 
-    const aptitudes = getAptitudes();
+    const aptResolution = computeAptitudeResolution();
+    const aptitudes = [...aptResolution.apts];
     // Collect skills — use expanded list
     const skillSet = new Map<string, { name: string; characteristic: string; category: string; plus_10?: boolean }>();
     if (isGeneEnhanced) {
@@ -748,9 +904,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
     // Starting Aptitude: Fieldcraft (assoc: Perception) or Finesse (assoc: Agility, Ballistic Skill).
     // Only awards +400 XP if the character already possesses Fieldcraft, Finesse, AND all associated Characteristic Aptitudes.
-    let finalTotalXp = 1000 + (keptRolledStats ? 400 : 0);
+    let finalTotalXp = 1000 + (keptRolledStats ? 400 : 0) + aptResolution.eaXpBonus;
     const regOutcome = resolveRegimentAptitude(aptitudes, regimentAptChoice, regimentAssocAptChoice);
-    if (regOutcome.grantedAptitude) {
+    if (regOutcome.grantedAptitude && !aptResolution.forbidden.has(regOutcome.grantedAptitude.toLowerCase())) {
       if (!aptitudes.includes(regOutcome.grantedAptitude)) aptitudes.push(regOutcome.grantedAptitude);
     } else if (regOutcome.xpBonus > 0) {
       finalTotalXp += regOutcome.xpBonus;
@@ -883,9 +1039,16 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         }
         const choices = eaTalentChoices[eaName] || {};
         for (let i = 0; i < parsedEaTalents.choices.length; i++) {
-          if (choices[i]) {
-            if (!talentList.find(x => x.name.toLowerCase() === choices[i].toLowerCase())) {
-              talentList.push({ name: choices[i], specialisation: null, tier: 1 });
+          const picked = choices[i];
+          if (!picked) continue;
+          // Expand bundled multi-spec choices like "Heightened Senses (Sight, Smell, Taste)" into all 3 individual talents
+          const bundleMatch = picked.match(/^(.+?)\s*\((.+)\)\s*$/);
+          const expandedNames = bundleMatch && bundleMatch[2].includes(',') && !/\bor\b/i.test(bundleMatch[2])
+            ? bundleMatch[2].split(',').map((s: string) => `${bundleMatch[1].trim()} (${s.trim()})`).filter(Boolean)
+            : [picked];
+          for (const tName of expandedNames) {
+            if (!talentList.find(x => x.name.toLowerCase() === tName.toLowerCase())) {
+              talentList.push({ name: tName, specialisation: null, tier: 1 });
             }
           }
         }
@@ -1805,6 +1968,28 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       {step === 1 && !selHomeworld && (
         <div>
           <h2 style={{ marginBottom: 'var(--space-md)' }}>Choose Homeworld</h2>
+          {(() => {
+            const res = computeAptitudeResolution();
+            if (res.advisories.length === 0) return null;
+            return (
+              <div style={{
+                marginBottom: 'var(--space-sm)',
+                padding: '8px 10px',
+                borderRadius: 'var(--radius-md, 8px)',
+                border: '1px solid rgba(245, 158, 11, 0.5)',
+                background: 'rgba(245, 158, 11, 0.1)',
+                fontSize: '0.75rem',
+                color: '#fcd34d',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}>
+                {res.advisories.map((msg, idx) => (
+                  <div key={idx}>⚠️ {msg}</div>
+                ))}
+              </div>
+            );
+          })()}
           <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
             {Object.entries(hwGroups).map(([base, variants]) => (
               <div key={base} style={{ marginBottom: 'var(--space-sm)' }}>
@@ -1922,14 +2107,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               <div className="stat-edit-form__label">Skills (Auto)</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
                 {expandedHwSkills.map((s, idx) => hasPickOne(s) ? (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                    <span className="badge" style={{ fontSize: '0.75rem' }}>{s.replace(/\(Pick One\)/i, '(').replace(/\)$/, '')}</span>
+                  <div key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'nowrap', maxWidth: '100%', padding: '2px 6px', borderRadius: 6, background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-color)' }}>
+                    <span style={{ fontSize: '0.74rem', fontWeight: 600, whiteSpace: 'nowrap' }}>{s.replace(/\s*\(Pick One\)/i, '')}:</span>
                     {renderPickOneControl(
                       s,
                       hwPickOneInputs[`hw-skill-auto-${idx}`] || '',
-                      val => setHwPickOneInputs({ ...hwPickOneInputs, [`hw-skill-auto-${idx}`]: val })
+                      val => setHwPickOneInputs({ ...hwPickOneInputs, [`hw-skill-auto-${idx}`]: val }),
+                      { minWidth: 140, width: 'auto', maxWidth: '100%' }
                     )}
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>)</span>
                   </div>
                 ) : (
                   <span key={idx} className="badge" style={{ fontSize: '0.75rem' }}>{s}</span>
@@ -1970,14 +2155,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               <div className="stat-edit-form__label">Talents (Auto)</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
                 {expandedHwTalents.map((t, idx) => hasPickOne(t) ? (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                    <span className="badge" style={{ fontSize: '0.75rem' }}>{t.replace(/Pick One/i, '').replace(/\(\s*\)/, '(')}</span>
+                  <div key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'nowrap', maxWidth: '100%', padding: '2px 6px', borderRadius: 6, background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-color)' }}>
+                    <span style={{ fontSize: '0.74rem', fontWeight: 600, whiteSpace: 'nowrap' }}>{t.replace(/\s*\(Pick One\)/i, '')}:</span>
                     {renderPickOneControl(
                       t,
                       hwPickOneInputs[`hw-talent-auto-${idx}`] || '',
-                      val => setHwPickOneInputs({ ...hwPickOneInputs, [`hw-talent-auto-${idx}`]: val })
+                      val => setHwPickOneInputs({ ...hwPickOneInputs, [`hw-talent-auto-${idx}`]: val }),
+                      { minWidth: 140, width: 'auto', maxWidth: '100%' }
                     )}
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>)</span>
                   </div>
                 ) : (
                   <span key={idx} className="badge" style={{ fontSize: '0.75rem' }}>{t}</span>
@@ -2043,6 +2228,28 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       {step === 2 && !selBackground && (
         <div>
           <h2 style={{ marginBottom: 'var(--space-md)' }}>Choose Background</h2>
+          {(() => {
+            const res = computeAptitudeResolution();
+            if (res.advisories.length === 0) return null;
+            return (
+              <div style={{
+                marginBottom: 'var(--space-sm)',
+                padding: '8px 10px',
+                borderRadius: 'var(--radius-md, 8px)',
+                border: '1px solid rgba(245, 158, 11, 0.5)',
+                background: 'rgba(245, 158, 11, 0.1)',
+                fontSize: '0.75rem',
+                color: '#fcd34d',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}>
+                {res.advisories.map((msg, idx) => (
+                  <div key={idx}>⚠️ {msg}</div>
+                ))}
+              </div>
+            );
+          })()}
           <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
             {backgrounds.map((bg: any) => {
               const aptParts = [bg.aptitude1, bg.aptitude2]
@@ -2229,14 +2436,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               <div className="stat-edit-form__label">Skills (Auto)</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
                 {expandedBgSkills.map((s, idx) => hasPickOne(s) ? (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                    <span className="badge" style={{ fontSize: '0.75rem' }}>{s.replace(/\(Pick One\)/i, '(').replace(/\)$/, '')}</span>
+                  <div key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'nowrap', maxWidth: '100%', padding: '2px 6px', borderRadius: 6, background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-color)' }}>
+                    <span style={{ fontSize: '0.74rem', fontWeight: 600, whiteSpace: 'nowrap' }}>{s.replace(/\s*\(Pick One\)/i, '')}:</span>
                     {renderPickOneControl(
                       s,
                       bgPickOneInputs[`skill-auto-${idx}`] || '',
-                      val => setBgPickOneInputs({ ...bgPickOneInputs, [`skill-auto-${idx}`]: val })
+                      val => setBgPickOneInputs({ ...bgPickOneInputs, [`skill-auto-${idx}`]: val }),
+                      { minWidth: 140, width: 'auto', maxWidth: '100%' }
                     )}
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>)</span>
                   </div>
                 ) : (
                   <span key={idx} className="badge" style={{ fontSize: '0.75rem' }}>{s}</span>
@@ -2277,14 +2484,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               <div className="stat-edit-form__label">Talents (Auto)</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
                 {expandedBgTalents.map((t, idx) => hasPickOne(t) ? (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                    <span className="badge" style={{ fontSize: '0.75rem' }}>{t.replace(/Pick One/i, '').replace(/\(\s*\)/, '(')}</span>
+                  <div key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'nowrap', maxWidth: '100%', padding: '2px 6px', borderRadius: 6, background: 'rgba(255,255,255,0.04)', border: '1px solid var(--border-color)' }}>
+                    <span style={{ fontSize: '0.74rem', fontWeight: 600, whiteSpace: 'nowrap' }}>{t.replace(/\s*\(Pick One\)/i, '')}:</span>
                     {renderPickOneControl(
                       t,
                       bgPickOneInputs[`talent-auto-${idx}`] || '',
-                      val => setBgPickOneInputs({ ...bgPickOneInputs, [`talent-auto-${idx}`]: val })
+                      val => setBgPickOneInputs({ ...bgPickOneInputs, [`talent-auto-${idx}`]: val }),
+                      { minWidth: 140, width: 'auto', maxWidth: '100%' }
                     )}
-                    <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>)</span>
                   </div>
                 ) : (
                   <span key={idx} className="badge" style={{ fontSize: '0.75rem' }}>{t}</span>
@@ -2356,6 +2563,28 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       {step === 3 && !selRole && (
         <div>
           <h2 style={{ marginBottom: 'var(--space-md)' }}>Choose Role</h2>
+          {(() => {
+            const res = computeAptitudeResolution();
+            if (res.advisories.length === 0) return null;
+            return (
+              <div style={{
+                marginBottom: 'var(--space-sm)',
+                padding: '8px 10px',
+                borderRadius: 'var(--radius-md, 8px)',
+                border: '1px solid rgba(245, 158, 11, 0.5)',
+                background: 'rgba(245, 158, 11, 0.1)',
+                fontSize: '0.75rem',
+                color: '#fcd34d',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}>
+                {res.advisories.map((msg, idx) => (
+                  <div key={idx}>⚠️ {msg}</div>
+                ))}
+              </div>
+            );
+          })()}
           <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
             {roles.map((rl: any) => (
               <div key={rl.name} className="skill-row" style={{ cursor: 'pointer' }}
@@ -2567,6 +2796,28 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               {hwAlt.psyRatingBonus > 0 && ` PR +${hwAlt.psyRatingBonus} will be applied.`}
             </div>
           )}
+          {(() => {
+            const res = computeAptitudeResolution();
+            if (res.advisories.length === 0) return null;
+            return (
+              <div style={{
+                marginBottom: 'var(--space-sm)',
+                padding: '8px 10px',
+                borderRadius: 'var(--radius-md, 8px)',
+                border: '1px solid rgba(245, 158, 11, 0.5)',
+                background: 'rgba(245, 158, 11, 0.1)',
+                fontSize: '0.75rem',
+                color: '#fcd34d',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}>
+                {res.advisories.map((msg, idx) => (
+                  <div key={idx}>⚠️ {msg}</div>
+                ))}
+              </div>
+            );
+          })()}
           <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
             {eliteAdvancesData
               .filter((ea: any) => {
@@ -2677,70 +2928,52 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                     {(() => {
                       const aptOpts = getEaAptitudeOptions(ea);
                       if (aptOpts.length === 0) return null;
+                      const res = isSelected ? computeAptitudeResolution() : null;
+                      const outcome = res?.eaOutcomes[ea.name];
                       return (
                         <div style={{ fontSize: '0.7rem', marginBottom: 'var(--space-xs)' }}>
                           <span style={{ color: 'var(--text-secondary)' }}>Aptitude: </span>
                           {aptOpts.join(' or ')}
                           {isSelected && aptOpts.length > 1 && (
-                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4, alignItems: 'center' }}>
-                              {aptOpts.map(opt => (
-                                <button
-                                  key={opt}
-                                  type="button"
-                                  className={`btn ${(eaAptChoices[ea.name] || aptOpts[0]) === opt ? 'btn--primary' : ''}`}
-                                  style={{ fontSize: '0.72rem', padding: '2px 9px' }}
-                                  onClick={() => setEaAptChoices(prev => ({ ...prev, [ea.name]: opt }))}
-                                >
-                                  {opt}
-                                </button>
-                              ))}
-                              {(() => {
-                                const chosen = eaAptChoices[ea.name] || aptOpts[0];
-                                // Check if chosen aptitude is already owned prior to this EA
-                                const baseApts = getAptitudes();
-                                // Count occurrences — if chosen wasn't added (duplicate) and no manual replacement picked
-                                const priorApts: string[] = ['General'];
-                                if (selHomeworld && hwAptChoice) {
-                                  const r = resolveAptitudeDuplicate(hwAptChoice, priorApts);
-                                  if (r) priorApts.push(r);
-                                }
-                                if (selBackground && bgAptChoice) {
-                                  const r = resolveAptitudeDuplicate(bgAptChoice, priorApts);
-                                  if (r) priorApts.push(r);
-                                }
-                                if (selRole) {
-                                  const roleAptsRaw = selRole.aptitudes || [];
-                                  for (let ri = 0; ri < roleAptsRaw.length; ri++) {
-                                    const sl = roleAptsRaw[ri].replace(/,\s*$/, '').trim();
-                                    if (!sl) continue;
-                                    const rOpts = sl.split(' or ').map((s: string) => s.trim());
-                                    const rc = rOpts.length > 1 ? roleAptChoices[ri] : rOpts[0];
-                                    if (rc) {
-                                      const r = resolveAptitudeDuplicate(rc, priorApts);
-                                      if (r) priorApts.push(r);
-                                      else if (roleAptManual[ri]) priorApts.push(roleAptManual[ri]);
-                                    }
-                                  }
-                                }
-                                const isDup = priorApts.includes(chosen);
-                                if (!isDup) return null;
-                                const availChars = PRIMARY_CHARACTERISTICS.filter((ca: string) => !baseApts.includes(ca) || ca === eaAptManual[ea.name]);
-                                return (
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#fcd34d' }}>
-                                    <span>(Duplicate → pick Characteristic Aptitude:</span>
-                                    <select
-                                      className="input"
-                                      style={{ fontSize: '0.72rem', padding: '1px 6px' }}
-                                      value={eaAptManual[ea.name] || ''}
-                                      onChange={e => setEaAptManual(prev => ({ ...prev, [ea.name]: e.target.value }))}
-                                    >
-                                      <option value="">Select…</option>
-                                      {availChars.map((ca: string) => <option key={ca} value={ca}>{ca}</option>)}
-                                    </select>
-                                    <span>)</span>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 4 }}>
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                                {aptOpts.map(opt => (
+                                  <button
+                                    key={opt}
+                                    type="button"
+                                    className={`btn ${(eaAptChoices[ea.name] || aptOpts[0]) === opt ? 'btn--primary' : ''}`}
+                                    style={{ fontSize: '0.72rem', padding: '2px 9px' }}
+                                    onClick={() => setEaAptChoices(prev => ({ ...prev, [ea.name]: opt }))}
+                                  >
+                                    {opt}
+                                  </button>
+                                ))}
+                                {outcome && outcome.xpBonus > 0 ? (
+                                  <span style={{ color: '#86efac', fontWeight: 600 }}>
+                                    (Already have {aptOpts.join(' & ')} + all associated Aptitudes → +{outcome.xpBonus} XP!)
                                   </span>
-                                );
-                              })()}
+                                ) : outcome?.note ? (
+                                  <span style={{ color: '#fcd34d' }}>({outcome.note})</span>
+                                ) : null}
+                              </div>
+                              {outcome && outcome.assocOptions.length > 1 && (
+                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', paddingLeft: 10 }}>
+                                  <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
+                                    Associated Aptitude ({outcome.assocSource}):
+                                  </span>
+                                  {outcome.assocOptions.map(assoc => (
+                                    <button
+                                      key={assoc}
+                                      type="button"
+                                      className={`btn ${outcome.grantedAptitude === assoc ? 'btn--primary' : ''}`}
+                                      style={{ fontSize: '0.72rem', padding: '2px 9px' }}
+                                      onClick={() => setEaAptManual(prev => ({ ...prev, [ea.name]: assoc }))}
+                                    >
+                                      {assoc}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           )}
                         </div>

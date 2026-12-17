@@ -141,9 +141,18 @@ export function parseChoiceString(raw: string): ParsedChoices {
     if (orParts.length > 1) {
       const flatChoiceOptions: string[] = [];
       for (const p of orParts) {
-        const expanded = expandParenthetical(restoreCommas(p.trim()));
-        flatChoiceOptions.push(...expanded.auto);
-        expanded.choices.forEach(cGroup => flatChoiceOptions.push(...cGroup));
+        const restored = restoreCommas(p.trim());
+        if (!restored) continue;
+        // Preserve bundled multi-spec options like "Heightened Senses (Sight, Smell, Taste) or Light Sleeper"
+        // as a single choice option (ALL 3 senses together vs Light Sleeper) unless the parens contain "or".
+        const parenMatch = restored.match(/^(.+?)\s*\((.+)\)\s*$/);
+        if (parenMatch && parenMatch[2].includes(',') && !/\bor\b/i.test(parenMatch[2])) {
+          flatChoiceOptions.push(restored);
+        } else {
+          const expanded = expandParenthetical(restored);
+          flatChoiceOptions.push(...expanded.auto);
+          expanded.choices.forEach(cGroup => flatChoiceOptions.push(...cGroup));
+        }
       }
       choices.push(flatChoiceOptions.filter(Boolean));
     } else {
