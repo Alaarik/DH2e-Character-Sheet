@@ -40,6 +40,16 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
   const [expandedTalents, setExpandedTalents] = useState<Set<number>>(new Set());
   const [expandedFeatures, setExpandedFeatures] = useState<Set<number>>(new Set());
   const [expandedCyberIds, setExpandedCyberIds] = useState<Set<number>>(new Set());
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
+    rank: true,
+    features: true,
+    divination: false,
+    traits: false,
+    cybernetics: false,
+    talents: false,
+  });
+  const toggleSection = (key: string) =>
+    setExpandedSections(prev => ({ ...prev, [key]: !prev[key] }));
   const [editingEntry, setEditingEntry] = useState<{
     origIndex: number | null;
     kind: 'feature' | 'trait';
@@ -454,15 +464,18 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
     <div style={{ paddingBottom: 32 }}>
 
       {/* Operative Standing & Elite Advances */}
-      <div style={sectionStyle}>
-        <div style={headerStyle}>
-          <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
-          Operative Rank &amp; Elite Advances {countBadge(currentEliteAdvances.length)}
-          <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
+      <div style={{ marginBottom: 'var(--space-sm)' }}>
+        <div className="skill-category-bar" style={{ cursor: 'pointer' }} onClick={() => toggleSection('rank')}>
+          <div className="skill-category">
+            <span className="skill-category__arrow">{expandedSections.rank ? '▼' : '▶'}</span>
+            <span>Operative Rank &amp; Elite Advances ({currentEliteAdvances.length})</span>
+          </div>
         </div>
+        {expandedSections.rank && (
         <div
           className="glass-card"
           style={{
+            marginTop: 6,
             padding: '12px 14px',
             display: 'flex',
             flexDirection: 'column',
@@ -494,30 +507,33 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Features Section (formerly Abilities — Homeworld/Background/Role & Unique GM-Granted Features) */}
-      <div style={sectionStyle}>
-        <div style={{ ...headerStyle, justifyContent: 'space-between' }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
-            Features {countBadge(features.length)}
-            <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
-          </span>
+      <div style={{ marginBottom: 'var(--space-sm)' }}>
+        <div className="skill-category-bar" style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }} onClick={() => toggleSection('features')}>
+          <div className="skill-category">
+            <span className="skill-category__arrow">{expandedSections.features ? '▼' : '▶'}</span>
+            <span>Features ({features.length})</span>
+          </div>
           <button
             className="btn btn--primary"
-            onClick={() => {
+            onClick={(e) => {
+              e.stopPropagation();
               setEffectsJsonMode(false);
               setEffectsJsonError(null);
               setEffectsJsonDraft('[]');
               setEditingEntry({ origIndex: null, kind: 'feature', name: '', source: 'GM Granted', description: '', effects: [] });
             }}
             id="add-feature-btn"
-            style={{ fontSize: '0.75rem', padding: '3px 10px', textTransform: 'none', letterSpacing: 0 }}
+            style={{ fontSize: '0.72rem', padding: '2px 9px', textTransform: 'none', letterSpacing: 0 }}
           >
             + Add Feature
           </button>
         </div>
+        {expandedSections.features && (
+        <div style={{ marginTop: 6 }}>
         {features.length === 0 ? (
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '8px 0' }}>
             No features yet. Use <strong>+ Add Feature</strong> to add unique GM-granted abilities or traits.
@@ -594,14 +610,21 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
             );
           })
         )}
+        </div>
+        )}
       </div>
 
       {/* Divinations Section */}
       {divinations.length > 0 && (
-        <div style={sectionStyle}>
-          <div style={headerStyle}>
-            <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span> Divination <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
+        <div style={{ marginBottom: 'var(--space-sm)' }}>
+          <div className="skill-category-bar" style={{ cursor: 'pointer' }} onClick={() => toggleSection('divination')}>
+            <div className="skill-category">
+              <span className="skill-category__arrow">{expandedSections.divination ? '▼' : '▶'}</span>
+              <span>Divination ({divinations.length})</span>
+            </div>
           </div>
+          {expandedSections.divination && (
+          <div style={{ marginTop: 6 }}>
           {divinations.map(({ item: div, origIndex }) => {
             const isOpen = expandedDivinations.has(origIndex);
             return (
@@ -622,31 +645,35 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
               </div>
             );
           })}
+          </div>
+          )}
         </div>
       )}
 
       {/* Traits Section */}
-      <div style={sectionStyle}>
-        <div style={{ ...headerStyle, justifyContent: 'space-between' }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
-            Traits {countBadge(traits.length)}
-            <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
-          </span>
+      <div style={{ marginBottom: 'var(--space-sm)' }}>
+        <div className="skill-category-bar" style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }} onClick={() => toggleSection('traits')}>
+          <div className="skill-category">
+            <span className="skill-category__arrow">{expandedSections.traits ? '▼' : '▶'}</span>
+            <span>Traits ({traits.length})</span>
+          </div>
           <button
             className="btn btn--primary"
-            onClick={() => {
+            onClick={(e) => {
+              e.stopPropagation();
               setEffectsJsonMode(false);
               setEffectsJsonError(null);
               setEffectsJsonDraft('[]');
               setEditingEntry({ origIndex: null, kind: 'trait', name: '', source: '', description: '', effects: [] });
             }}
             id="add-trait-btn"
-            style={{ fontSize: '0.75rem', padding: '3px 10px', textTransform: 'none', letterSpacing: 0 }}
+            style={{ fontSize: '0.72rem', padding: '2px 9px', textTransform: 'none', letterSpacing: 0 }}
           >
             + Add Trait
           </button>
         </div>
+        {expandedSections.traits && (
+        <div style={{ marginTop: 6 }}>
         {traits.length === 0 ? (
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '8px 0' }}>
             No traits.
@@ -743,6 +770,8 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
               </div>
             );
           })
+        )}
+        </div>
         )}
       </div>
 
@@ -1188,22 +1217,23 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
       {(() => {
         const cybernetics: Cybernetic[] = character.cybernetics || [];
         return (
-          <div style={sectionStyle}>
-            <div style={{ ...headerStyle, justifyContent: 'space-between' }}>
-              <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
-                Cybernetics {countBadge(cybernetics.length)}
-                <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
-              </span>
+          <div style={{ marginBottom: 'var(--space-sm)' }}>
+            <div className="skill-category-bar" style={{ cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }} onClick={() => toggleSection('cybernetics')}>
+              <div className="skill-category">
+                <span className="skill-category__arrow">{expandedSections.cybernetics ? '▼' : '▶'}</span>
+                <span>Cybernetics ({cybernetics.length})</span>
+              </div>
               <button
                 className="btn btn--primary"
-                onClick={() => { setEditingCyber({ name: '', description: null, location: null, craftsmanship: 'Common' }); setCyberSearch(''); }}
+                onClick={(e) => { e.stopPropagation(); setEditingCyber({ name: '', description: null, location: null, craftsmanship: 'Common' }); setCyberSearch(''); }}
                 id="add-cybernetic-btn"
-                style={{ fontSize: '0.75rem', padding: '3px 10px', textTransform: 'none', letterSpacing: 0 }}
+                style={{ fontSize: '0.72rem', padding: '2px 9px', textTransform: 'none', letterSpacing: 0 }}
               >
                 + Add
               </button>
             </div>
+            {expandedSections.cybernetics && (
+            <div style={{ marginTop: 6 }}>
             {cybernetics.length === 0 ? (
               <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '8px 0' }}>
                 No cybernetic implants.
@@ -1246,6 +1276,8 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
                   </div>
                 );
               })
+            )}
+            </div>
             )}
           </div>
         );
@@ -1407,10 +1439,15 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
       })()}
 
       {/* Talents Section */}
-      <div style={sectionStyle}>
-        <div style={headerStyle}>
-          <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span> Talents {countBadge(talents.length)} <span style={{ opacity: 0.6, fontWeight: 400 }}>++++</span>
+      <div style={{ marginBottom: 'var(--space-sm)' }}>
+        <div className="skill-category-bar" style={{ cursor: 'pointer' }} onClick={() => toggleSection('talents')}>
+          <div className="skill-category">
+            <span className="skill-category__arrow">{expandedSections.talents ? '▼' : '▶'}</span>
+            <span>Talents ({talents.length})</span>
+          </div>
         </div>
+        {expandedSections.talents && (
+        <div style={{ marginTop: 6 }}>
         {talents.length === 0 ? (
           <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '8px 0' }}>
             No talents.
@@ -1462,6 +1499,8 @@ export default function FeaturesTab({ character, update, currentUser }: Props) {
               </div>
             );
           })
+        )}
+        </div>
         )}
       </div>
     </div>

@@ -1097,7 +1097,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                         <option value="">On Person</option>
                         <option value="backpack">🎒 Backpack</option>
                         <option value="combat_vest">🦺 Combat Vest</option>
-                        <option value="stashed">📦 Not on Person</option>
+                        <option value="stashed">📦 Stow</option>
                       </select>
                       <span className="gear-row__meta">
                         <span className="gear-row__qty">×{item.quantity || 1}</span>
@@ -1155,7 +1155,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                         <option value="">On Person</option>
                         <option value="backpack">🎒 Backpack</option>
                         <option value="combat_vest">🦺 Combat Vest</option>
-                        <option value="stashed">📦 Not on Person</option>
+                        <option value="stashed">📦 Stow</option>
                       </select>
                       <span className="gear-row__meta">
                         <span className="gear-row__qty">×{item.quantity || 1}</span>
@@ -1276,7 +1276,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                       <option value="">On Person</option>
                       {!isContainerGear(item.name) && <option value="backpack">🎒 Backpack</option>}
                       {!isContainerGear(item.name) && <option value="combat_vest">🦺 Combat Vest</option>}
-                      <option value="stashed">📦 Not on Person</option>
+                      <option value="stashed">📦 Stow</option>
                     </select>
                   )}
                   {item._type === 'weapon' && (
@@ -1377,7 +1377,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
         <div className="glass-card" style={{ padding: '10px 12px', marginTop: 'var(--space-md)', borderColor: 'rgba(148, 163, 184, 0.35)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
             <span style={{ fontWeight: 700, fontSize: '0.84rem', color: 'var(--text-primary)' }}>
-              📦 Not on Person (Stashed){' '}
+              📦 Stowed{' '}
               <span style={{ fontWeight: 500, color: 'var(--text-secondary)', fontSize: '0.76rem' }}>
                 ({stashedAll.length} item{stashedAll.length !== 1 ? 's' : ''} · {stashedWeight.toFixed(1)} kg — excluded from carry weight)
               </span>
@@ -1430,7 +1430,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                     <option value="">On Person</option>
                     {item._type === 'item' && !isContainerGear(item.name) && <option value="backpack">🎒 Backpack</option>}
                     {item._type === 'item' && !isContainerGear(item.name) && <option value="combat_vest">🦺 Combat Vest</option>}
-                    <option value="stashed">📦 Not on Person</option>
+                    <option value="stashed">📦 Stow</option>
                   </select>
                   <span className="gear-row__meta">
                     <span className="gear-row__qty">×{item.quantity || 1}</span>
@@ -1623,7 +1623,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                 <option value="">On Person (Carried)</option>
                 {!isContainerGear(editingItem.name) && <option value="backpack">🎒 Backpack</option>}
                 {!isContainerGear(editingItem.name) && <option value="combat_vest">🦺 Combat Vest</option>}
-                <option value="stashed">📦 Not on Person (Stashed)</option>
+                <option value="stashed">📦 Stow</option>
               </select>
             </label>
             {/* Show quality-specific effects for Armor Mods */}
@@ -1694,7 +1694,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                 }}
               >
                 <option value="">On Person (Carried)</option>
-                <option value="stashed">📦 Not on Person (Stashed — excluded from weight)</option>
+                <option value="stashed">📦 Stow (excluded from weight)</option>
               </select>
             </label>
 
@@ -1765,7 +1765,7 @@ export default function InventoryTab({ character, update, setEditingWeapon, onUp
                 }}
               >
                 <option value="">On Person (Carried)</option>
-                <option value="stashed">📦 Not on Person (Stashed — excluded from weight)</option>
+                <option value="stashed">📦 Stow (excluded from weight)</option>
               </select>
             </label>
 
