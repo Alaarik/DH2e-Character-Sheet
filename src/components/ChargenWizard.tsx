@@ -400,11 +400,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   const [genderChoice2, setGenderChoice2] = useState<string>('');
 
   const [rolledFate, setRolledFate] = useState<number | null>(null);
+  const [fateRollDetails, setFateRollDetails] = useState<{ d10: number; threshold: number; blessed: boolean; base: number; total: number } | null>(null);
   const [rolledWounds, setRolledWounds] = useState<number | null>(null);
+  const [woundsRollDetails, setWoundsRollDetails] = useState<{ die: number; roll: number; base: number; total: number } | null>(null);
   const [woundsManual, setWoundsManual] = useState<string>('');
   const [fateManual, setFateManual] = useState<string>('');
   const [rolledInsanity, setRolledInsanity] = useState<number | null>(null);
   const [insanityManual, setInsanityManual] = useState<string>('');
+  const [divinationRollValue, setDivinationRollValue] = useState<number | null>(null);
   
   // Rogue Psyker & Psychic Potential state
   const [rolledRogueCorruption, setRolledRogueCorruption] = useState<number | null>(null);
@@ -2126,7 +2129,31 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 <div className="skill-category">{base}</div>
                 {variants.map((hw, i) => (
                   <div key={i} className="skill-row" style={{ cursor: 'pointer' }}
-                onClick={() => { setSelHomeworld(hw); setHwAptChoice(hw.aptitude1); setHwSkillChoices({}); setHwTalentChoices({}); setHwMixedChoices({}); }}>
+                onClick={() => {
+                  setSelHomeworld(hw);
+                  setHwAptChoice(hw.aptitude1);
+                  setHwSkillChoices({});
+                  setHwTalentChoices({});
+                  setHwMixedChoices({});
+                  if (fateRollDetails) {
+                    const base = parseInt(String(hw.fate ?? ''), 10) || 0;
+                    const threshold = parseInt(String(hw.blessing ?? '').replace(/\D/g, ''), 10) || 8;
+                    const blessed = fateRollDetails.d10 >= threshold;
+                    const total = base + (blessed ? 1 : 0);
+                    setRolledFate(total);
+                    setFateRollDetails({ d10: fateRollDetails.d10, threshold, blessed, base, total });
+                  }
+                  if (woundsRollDetails) {
+                    const wStr = String(hw.wounds || '8+1d5').trim();
+                    const match = wStr.match(/(\d+)\s*\+\s*1d(\d+)/i);
+                    const base = match ? parseInt(match[1], 10) : (parseInt(wStr, 10) || 8);
+                    const die = match ? parseInt(match[2], 10) : 5;
+                    const clampedRoll = Math.min(woundsRollDetails.roll, die);
+                    const total = base + clampedRoll;
+                    setRolledWounds(total);
+                    setWoundsRollDetails({ die, roll: clampedRoll, base, total });
+                  }
+                }}>
                     <span className="skill-row__name" style={{ flex: 1 }}>
                       {hw.variant === '-' ? base : `${base} — ${hw.variant}`}
                     </span>
@@ -3301,16 +3328,19 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
           <div style={{ display: 'flex', gap: 'var(--space-md)', marginBottom: 'var(--space-sm)', flexWrap: 'wrap' }}>
             {/* Fate */}
             <div style={{ flex: 1, minWidth: 190 }}>
-              <div className="stat-edit-form__label">Fate (Base: {selHomeworld?.fate}, Bonus on {selHomeworld?.blessing})</div>
+              <div className="stat-edit-form__label">Fate (Base: {selHomeworld?.fate}, Blessing on {selHomeworld?.blessing})</div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <button className="btn" disabled={rolledFate !== null} onClick={() => {
                   if (rolledFate !== null) return;
-                  let threshold = parseInt((selHomeworld?.blessing || '').replace(/\D/g, '')) || 8;
-                  const roll = Math.floor(Math.random() * 10) + 1;
-                  const bonus = roll >= threshold ? 1 : 0;
-                  setRolledFate((parseInt(selHomeworld?.fate) || 0) + bonus);
+                  const base = parseInt(String(selHomeworld?.fate ?? ''), 10) || 0;
+                  const threshold = parseInt(String(selHomeworld?.blessing ?? '').replace(/\D/g, ''), 10) || 8;
+                  const d10 = Math.floor(Math.random() * 10) + 1;
+                  const blessed = d10 >= threshold;
+                  const total = base + (blessed ? 1 : 0);
+                  setRolledFate(total);
+                  setFateRollDetails({ d10, threshold, blessed, base, total });
                   setFateManual('');
-                }}>{rolledFate !== null ? `Rolled (${rolledFate})` : 'Roll 1d10'}</button>
+                }}>{fateRollDetails ? `d10: ${fateRollDetails.d10}` : (rolledFate !== null ? `Total: ${rolledFate}` : 'Roll 1d10')}</button>
                 <input
                   className="input"
                   type="number"
@@ -3329,6 +3359,13 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                   onChange={e => { if (!isMigrationMode) return; setFateManual(e.target.value); }}
                 />
               </div>
+              {fateRollDetails && fateManual === '' && (
+                <div style={{ fontSize: '0.72rem', marginTop: 4, color: fateRollDetails.blessed ? '#86efac' : 'var(--text-secondary)' }}>
+                  {fateRollDetails.blessed
+                    ? `✨ d10 (${fateRollDetails.d10} vs ${fateRollDetails.threshold}+) — Emperor's Blessing! Base ${fateRollDetails.base} + 1 = ${fateRollDetails.total} Total Fate`
+                    : `🎲 d10 (${fateRollDetails.d10} vs ${fateRollDetails.threshold}+) — No bonus → Base ${fateRollDetails.base} Total Fate`}
+                </div>
+              )}
             </div>
 
             {/* Wounds */}
@@ -3337,23 +3374,21 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <button className="btn" disabled={rolledWounds !== null} onClick={() => {
                   if (rolledWounds !== null) return;
-                  const wStr = selHomeworld?.wounds || '8+1d5';
-                  const match = wStr.match(/(\d+)\+1d(\d+)/i);
-                  if (match) {
-                    const base = parseInt(match[1]);
-                    const die = parseInt(match[2]);
-                    const roll = Math.floor(Math.random() * die) + 1;
-                    setRolledWounds(base + roll);
-                  } else {
-                    setRolledWounds(parseInt(wStr) || 8);
-                  }
+                  const wStr = String(selHomeworld?.wounds || '8+1d5').trim();
+                  const match = wStr.match(/(\d+)\s*\+\s*1d(\d+)/i);
+                  const base = match ? parseInt(match[1], 10) : (parseInt(wStr, 10) || 8);
+                  const die = match ? parseInt(match[2], 10) : 5;
+                  const roll = Math.floor(Math.random() * die) + 1;
+                  const total = base + roll;
+                  setRolledWounds(total);
+                  setWoundsRollDetails({ die, roll, base, total });
                   setWoundsManual('');
-                }}>{rolledWounds !== null ? `Rolled (${rolledWounds})` : 'Roll'}</button>
+                }}>{woundsRollDetails ? `1d${woundsRollDetails.die}: ${woundsRollDetails.roll}` : (rolledWounds !== null ? `Total: ${rolledWounds}` : 'Roll 1d5')}</button>
                 <input
                   className="input"
                   type="number"
                   disabled={!isMigrationMode}
-                  title={!isMigrationMode ? 'Use Roll (manual entry is only enabled in Migration Mode)' : undefined}
+                  title={!isMigrationMode ? 'Use Roll 1d5 (manual entry is only enabled in Migration Mode)' : undefined}
                   style={{
                     width: 92,
                     minWidth: 84,
@@ -3367,6 +3402,12 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                   onChange={e => { if (!isMigrationMode) return; setWoundsManual(e.target.value); }}
                 />
               </div>
+              {woundsRollDetails && woundsManual === '' && (
+                <div style={{ fontSize: '0.72rem', marginTop: 4, color: 'var(--text-secondary)' }}>
+                  🎲 Base {woundsRollDetails.base} + 1d{woundsRollDetails.die} ({woundsRollDetails.roll}) = <strong>{woundsRollDetails.total} Total Wounds</strong>
+                  {!isMigrationMode && gender === 'Female' && ` (−1 Female at Review → ${woundsRollDetails.total - 1})`}
+                </div>
+              )}
             </div>
 
             {/* Insanity (Psycho-Indoctrination Trauma 1d10+5 for all characters, cumulative) */}
@@ -3504,7 +3545,10 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 <button className="btn btn--primary" onClick={() => {
                   const roll = Math.floor(Math.random() * 100) + 1;
                   const div = divinationsData.find(d => roll >= d.min && roll <= d.max);
-                  if (div) setDivinationRolled(div);
+                  if (div) {
+                    setDivinationRolled(div);
+                    setDivinationRollValue(roll);
+                  }
                 }}>Roll 1d100</button>
               )}
 
@@ -3531,20 +3575,24 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               <h3 style={{ marginBottom: 'var(--space-xs)', color: 'var(--theme-color)' }}>{divinationRolled.rangeString} - {divinationRolled.prophecy}</h3>
               <p style={{ fontSize: '0.85rem', marginBottom: 'var(--space-md)' }}>{divinationRolled.effect}</p>
               
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-md)' }}>
-                <div style={{ fontSize: '0.8rem', color: 'var(--color-warning, #f59e0b)', fontWeight: 600 }}>
-                  {burnedFateForDivination && '⚠ You burned 1 Fate Point to choose this divination.'}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-md)', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ fontSize: '0.8rem', color: burnedFateForDivination ? 'var(--color-warning, #f59e0b)' : 'var(--text-secondary)', fontWeight: 600 }}>
+                  {burnedFateForDivination
+                    ? '⚠ You burned 1 Fate Point to choose this divination.'
+                    : divinationRollValue !== null
+                      ? `🎲 Rolled 1d100: ${divinationRollValue} (locked)`
+                      : isMigrationMode
+                        ? '🔄 Selected for Migration Mode'
+                        : '🔒 Divination locked'}
                 </div>
-                <button className="btn" style={{ fontSize: '0.75rem' }} onClick={() => {
-                  setDivinationRolled(null);
-                  setBurnedFateForDivination(false);
-                  setDivinationChoicesState({});
-                  
-                  
-                  
-                  
-                  
-                }}>Reroll / Change</button>
+                {isMigrationMode && (
+                  <button className="btn" style={{ fontSize: '0.75rem' }} onClick={() => {
+                    setDivinationRolled(null);
+                    setDivinationRollValue(null);
+                    setBurnedFateForDivination(false);
+                    setDivinationChoicesState({});
+                  }}>Change Selection</button>
+                )}
               </div>
 
               <div style={{ marginTop: 'var(--space-md)', paddingTop: 'var(--space-md)', borderTop: '1px solid var(--border-color)' }}>
@@ -3871,7 +3919,77 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 </div>
               ) : null;
             })()}
-            <div className="skill-row"><strong>Fate:</strong> <span style={{ marginLeft: 8 }}>{selHomeworld?.fate}</span></div>
+            {(() => {
+              const isPsykerReview = selectedEliteAdvances.includes('Psyker');
+              const isSanctionedReview = Boolean(selBackground?.name?.includes('Telepathica'));
+              const minPotReview = (isSanctionedReview ? 2 : 1) + (hwAltActive && hwAlt?.psyRatingBonus ? hwAlt.psyRatingBonus : 0);
+              const effPotReview = isPsykerReview ? Math.max(minPotReview, psychicPotential) : 4;
+              const burnedPr5Review = isPsykerReview && effPotReview === 5 && !(isMigrationMode && fateManual.trim() !== '');
+              const baseFateVal = fateManual.trim() !== ''
+                ? (parseInt(fateManual, 10) || 0)
+                : (rolledFate ?? (parseInt(String(selHomeworld?.fate ?? ''), 10) || 0));
+              const divFateMod = (isMigrationMode && fateManual.trim() !== '') ? 0 : (parsedDiv?.fate || 0);
+              const reviewFinalFate = Math.max(0,
+                baseFateVal
+                + (burnedFateForDivination && !isMigrationMode ? -1 : 0)
+                + (burnedFateForPointBuy && !isMigrationMode ? -1 : 0)
+                + (burnedPr5Review ? -1 : 0)
+                + divFateMod
+              );
+              const fateNotes: string[] = [];
+              if (fateManual.trim() !== '') fateNotes.push(`Manual ${baseFateVal}`);
+              else if (fateRollDetails) fateNotes.push(fateRollDetails.blessed ? `Base ${fateRollDetails.base} + 1 Blessing` : `Base ${fateRollDetails.base}`);
+              else fateNotes.push(`Base ${baseFateVal}`);
+              if (burnedFateForPointBuy && !isMigrationMode) fateNotes.push('−1 Point Buy');
+              if (burnedFateForDivination && !isMigrationMode) fateNotes.push('−1 Divination');
+              if (burnedPr5Review) fateNotes.push('−1 PR5');
+              if (divFateMod !== 0) fateNotes.push(`${divFateMod > 0 ? '+' : ''}${divFateMod} Divination`);
+
+              const manualWoundsActive = isMigrationMode && woundsManual.trim() !== '';
+              const baseWoundsVal = woundsManual.trim() !== ''
+                ? (parseInt(woundsManual, 10) || 0)
+                : (rolledWounds ?? 10);
+              const divWoundsMod = manualWoundsActive ? 0 : (parsedDiv?.wounds || 0);
+              const femaleWoundsMod = (!manualWoundsActive && gender === 'Female') ? -1 : 0;
+              let eaWoundsMod = 0;
+              const eaWoundsNotes: string[] = [];
+              if (!manualWoundsActive) {
+                for (const eaName of selectedEliteAdvances) {
+                  const ea = eliteAdvancesData.find((e: any) => e.name === eaName);
+                  if (ea?.woundsMod) {
+                    eaWoundsMod += ea.woundsMod;
+                    eaWoundsNotes.push(`${ea.woundsMod > 0 ? '+' : ''}${ea.woundsMod} ${eaName}`);
+                  }
+                }
+              }
+              const reviewTotalWounds = baseWoundsVal + divWoundsMod + femaleWoundsMod + eaWoundsMod;
+              const woundsNotes: string[] = [];
+              if (woundsManual.trim() !== '') woundsNotes.push(`Manual ${baseWoundsVal}`);
+              else if (woundsRollDetails) woundsNotes.push(`Base ${woundsRollDetails.base} + 1d${woundsRollDetails.die}: ${woundsRollDetails.roll}`);
+              else woundsNotes.push(`Rolled ${baseWoundsVal}`);
+              if (femaleWoundsMod !== 0) woundsNotes.push('−1 Female');
+              if (divWoundsMod !== 0) woundsNotes.push(`${divWoundsMod > 0 ? '+' : ''}${divWoundsMod} Divination`);
+              woundsNotes.push(...eaWoundsNotes);
+
+              return (
+                <>
+                  <div className="skill-row">
+                    <strong>Fate:</strong>{' '}
+                    <span style={{ marginLeft: 8 }}>
+                      {reviewFinalFate}
+                      <span style={{ opacity: 0.65, fontSize: '0.78rem', marginLeft: 6 }}>({fateNotes.join(', ')})</span>
+                    </span>
+                  </div>
+                  <div className="skill-row">
+                    <strong>Wounds:</strong>{' '}
+                    <span style={{ marginLeft: 8 }}>
+                      {reviewTotalWounds}
+                      <span style={{ opacity: 0.65, fontSize: '0.78rem', marginLeft: 6 }}>({woundsNotes.join(', ')})</span>
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
             {(insanityManual || rolledInsanity) && (
               <div className="skill-row"><strong>Insanity:</strong> <span style={{ marginLeft: 8 }}>{insanityManual || rolledInsanity}</span></div>
             )}
