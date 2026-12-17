@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { parseChoiceString, resolveAptitudeDuplicate, hasPickOne, ALL_APTITUDES, PRIMARY_CHARACTERISTICS, PRIMARY_TO_SECONDARY, SECONDARY_TO_PRIMARIES, CHAR_ABBREVS, CHAR_FULL } from '../data/chargenData';
-import { CHARACTERISTIC_APTITUDES } from '../data/advancementData';
+import { CHARACTERISTIC_APTITUDES, SKILL_APTITUDES } from '../data/advancementData';
 import { parseDivinationEffect, ParsedDivination } from '../data/divinationParser';
 import { createMagazine, getDefaultMagWeight } from '../data/magazineUtils';
 import { SPECIALIST_SKILL_OPTIONS } from '../data/specialistSkills';
@@ -52,6 +52,9 @@ const CHAR_FULL_NAMES: Record<string, string> = {
   WS: 'Weapon Skill', BS: 'Ballistic Skill', S: 'Strength', T: 'Toughness',
   AG: 'Agility', INT: 'Intelligence', PER: 'Perception', WP: 'Willpower', FEL: 'Fellowship'
 };
+
+// Gene-Enhanced "Enhanced for a Purpose": only WS, BS, S, T, WP gain direct Characteristic score bonuses/penalties (+5/+10 or -5/-10)
+const GE_SCORE_BONUS_CHARS = new Set(['WS', 'BS', 'S', 'T', 'WP']);
 
 // Passion's 2.5E "The Regiment and You" — Associated Characteristic Aptitudes
 // Fieldcraft -> Perception; Finesse -> Agility, Ballistic Skill
@@ -759,12 +762,15 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     // Collect skills — use expanded list
     const skillSet = new Map<string, { name: string; characteristic: string; category: string; plus_10?: boolean }>();
     if (isGeneEnhanced) {
-      // For Gene-Enhanced, add the 4 chosen skills at Rank 2 (Trained, +10)
-      for (const skillName of Object.values(geSkillChoices)) {
-        if (skillName) {
-          const resolved = resolveSkill(skillName);
-          skillSet.set(resolved.name, { ...resolved, plus_10: true });
-        }
+      // For Gene-Enhanced, 4 skill picks (max Trained / Rank 2 per skill: 1 pick = Known, 2 picks = Trained +10)
+      const pickCounts: Record<string, number> = {};
+      for (let i = 0; i < 4; i++) {
+        const skillName = geSkillChoices[i];
+        if (skillName) pickCounts[skillName] = (pickCounts[skillName] || 0) + 1;
+      }
+      for (const [skillName, count] of Object.entries(pickCounts)) {
+        const resolved = resolveSkill(skillName);
+        skillSet.set(resolved.name, count >= 2 ? { ...resolved, plus_10: true } : resolved);
       }
     } else if (selBackground) {
       for (let idx = 0; idx < expandedBgSkills.length; idx++) {
@@ -786,8 +792,16 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     // Collect talents — use expanded list
     const talentList: { name: string; specialisation: string | null; tier: number }[] = [];
     if (isGeneEnhanced) {
-      for (const talentName of Object.values(geTalentChoices)) {
-        if (talentName) talentList.push({ name: talentName, specialisation: null, tier: 1 }); // We don't save tier strictly here, the character model resolves it
+      const geT0 = geTalentChoices[0];
+      const geT1 = geTalentChoices[1];
+      const t0Tier = talentsData.find((x: any) => x.name === geT0)?.tier;
+      const t1Tier = talentsData.find((x: any) => x.name === geT1)?.tier;
+      const bonusT1Eligible = (t0Tier === 1) !== (t1Tier === 1);
+      const pickedGeTalents = [geT0, geT1, ...(bonusT1Eligible ? [geTalentChoices[2]] : [])].filter(Boolean);
+      for (const talentName of pickedGeTalents) {
+        if (!talentList.find(x => x.name.toLowerCase() === talentName.toLowerCase())) {
+          talentList.push({ name: talentName, specialisation: null, tier: 1 });
+        }
       }
     } else if (selBackground) {
       for (let idx = 0; idx < expandedBgTalents.length; idx++) {
@@ -992,18 +1006,25 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     }
 
     
-    // Apply Gene-Enhanced stat modifiers (skipped in Migration Mode)
+    // Apply Gene-Enhanced Characteristic score modifiers (skipped in Migration Mode)
+    // Per "Enhanced for a Purpose": only WS, BS, S, T, WP receive +5/-5 (Split) or +10/-10 (Doubled) to Characteristic score
     if (isGeneEnhanced && !isMigrationMode) {
-      if (geUnnatural1 === geUnnatural2) {
-        // Doubled
-        finalStats[geUnnatural1] = (finalStats[geUnnatural1] || 0) + 20;
+      const isDoubled = geUnnatural1 === geUnnatural2;
+      const scoreDelta = isDoubled ? 10 : 5;
+      if (isDoubled) {
+        if (GE_SCORE_BONUS_CHARS.has(geUnnatural1)) {
+          finalStats[geUnnatural1] = (finalStats[geUnnatural1] || 0) + scoreDelta;
+        }
       } else {
-        // Two different
-        finalStats[geUnnatural1] = (finalStats[geUnnatural1] || 0) + 10;
-        finalStats[geUnnatural2] = (finalStats[geUnnatural2] || 0) + 10;
+        if (GE_SCORE_BONUS_CHARS.has(geUnnatural1)) {
+          finalStats[geUnnatural1] = (finalStats[geUnnatural1] || 0) + scoreDelta;
+        }
+        if (GE_SCORE_BONUS_CHARS.has(geUnnatural2)) {
+          finalStats[geUnnatural2] = (finalStats[geUnnatural2] || 0) + scoreDelta;
+        }
       }
-      if (gePenaltyChar) {
-        finalStats[gePenaltyChar] = (finalStats[gePenaltyChar] || 0) - (geUnnatural1 === geUnnatural2 ? 20 : 10);
+      if (gePenaltyChar && GE_SCORE_BONUS_CHARS.has(gePenaltyChar)) {
+        finalStats[gePenaltyChar] = (finalStats[gePenaltyChar] || 0) - scoreDelta;
       }
     }
     
@@ -1183,13 +1204,16 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       }
     }
 
-    // Add Gene-Enhanced traits (Unnatural Characteristic, Not Quite Human (1), or (2) if doubled)
+    // Add Gene-Enhanced traits (Unnatural Characteristic, Not Quite Human (1)/(2), and Enhanced for a Purpose)
     if (isGeneEnhanced) {
+      const penName = CHAR_FULL_NAMES[gePenaltyChar] || gePenaltyChar;
       if (geUnnatural1 === geUnnatural2) {
         const charName = CHAR_FULL_NAMES[geUnnatural1] || geUnnatural1;
+        const scoreBonusNote = GE_SCORE_BONUS_CHARS.has(geUnnatural1) ? ` (+10 ${charName} score)` : '';
+        const scorePenNote = GE_SCORE_BONUS_CHARS.has(gePenaltyChar) ? ` (−10 ${penName} score)` : '';
         charTraits.push({
           name: `Unnatural ${charName} (2)`,
-          description: `Automatically gained from Gene-Enhanced background. Bonus +20 to ${charName} tests.`,
+          description: `Automatically gained from Gene-Enhanced background. Increases ${charName} Bonus by +2.`,
           source: 'Background: Gene-Enhanced',
         } as any);
         charTraits.push({
@@ -1197,22 +1221,37 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
           description: '',
           source: 'Background: Gene-Enhanced (Doubled)',
         } as any);
+        charTraits.push({
+          name: 'Enhanced for a Purpose',
+          type: 'ability',
+          description: `+20 to all ${charName} Skill tests${scoreBonusNote}; –20 to all ${penName} Skill tests${scorePenNote}. Whenever gaining a disorder, also gains Delusion (I. Am. Superior.).`,
+          source: 'Background: Gene-Enhanced',
+        } as any);
       } else {
         const charName1 = CHAR_FULL_NAMES[geUnnatural1] || geUnnatural1;
         const charName2 = CHAR_FULL_NAMES[geUnnatural2] || geUnnatural2;
+        const bonusScoreChars = [geUnnatural1, geUnnatural2].filter(c => GE_SCORE_BONUS_CHARS.has(c)).map(c => CHAR_FULL_NAMES[c]);
+        const scoreBonusNote = bonusScoreChars.length > 0 ? ` (+5 ${bonusScoreChars.join(' & ')} score)` : '';
+        const scorePenNote = GE_SCORE_BONUS_CHARS.has(gePenaltyChar) ? ` (−5 ${penName} score)` : '';
         charTraits.push({
           name: `Unnatural ${charName1} (1)`,
-          description: `Automatically gained from Gene-Enhanced background. Bonus +10 to ${charName1} tests.`,
+          description: `Automatically gained from Gene-Enhanced background. Increases ${charName1} Bonus by +1.`,
           source: 'Background: Gene-Enhanced',
         } as any);
         charTraits.push({
           name: `Unnatural ${charName2} (1)`,
-          description: `Automatically gained from Gene-Enhanced background. Bonus +10 to ${charName2} tests.`,
+          description: `Automatically gained from Gene-Enhanced background. Increases ${charName2} Bonus by +1.`,
           source: 'Background: Gene-Enhanced',
         } as any);
         charTraits.push({
           name: 'Not Quite Human (1)',
           description: '',
+          source: 'Background: Gene-Enhanced',
+        } as any);
+        charTraits.push({
+          name: 'Enhanced for a Purpose',
+          type: 'ability',
+          description: `+10 to all ${charName1} and ${charName2} Skill tests${scoreBonusNote}; –10 to all ${penName} Skill tests${scorePenNote}. Whenever gaining a disorder, also gains Delusion (I. Am. Superior.).`,
           source: 'Background: Gene-Enhanced',
         } as any);
       }
@@ -1686,6 +1725,17 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   const allHwMixedChoicesMade = expandedHwMixedChoices.every((_: string[], i: number) => !!hwMixedChoices[i]);
   const step1Valid = !!selHomeworld && !!hwAptChoice && allHwSkillChoicesMade && allHwTalentChoicesMade && allHwMixedChoicesMade;
 
+  const geAptitudeOptions = useMemo(() => {
+    if (!isGeneEnhanced || !geUnnatural1 || !geUnnatural2) return [] as string[];
+    const full1 = CHAR_FULL_NAMES[geUnnatural1];
+    const full2 = CHAR_FULL_NAMES[geUnnatural2];
+    if (geUnnatural1 === geUnnatural2) {
+      const assoc = full1 ? PRIMARY_TO_SECONDARY[full1] : '';
+      return [full1, assoc].filter(Boolean);
+    }
+    return [full1, full2].filter(Boolean);
+  }, [isGeneEnhanced, geUnnatural1, geUnnatural2]);
+
   const bgTraitChoiceOptions = (!isGeneEnhanced && selBackground?.traits && !selBackground.traits.includes(':') && /\s+or\s+/i.test(selBackground.traits))
     ? selBackground.traits.split(/\s+or\s+/i).map((s: string) => s.trim()).filter(Boolean)
     : [];
@@ -1694,9 +1744,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   const bgTraitChoiceMade = bgTraitChoiceOptions.length === 0 || !!bgTraitChoice;
   const step2Valid = isGeneEnhanced
     ? (!!selBackground && !!geUnnatural1 && !!geUnnatural2 && !!gePenaltyChar
-      && Object.keys(geSkillChoices).length === 4 && Object.values(geSkillChoices).every(Boolean)
-      && Object.keys(geTalentChoices).length === 2 && Object.values(geTalentChoices).every(Boolean)
-      && !!bgAptChoice)
+      && [0, 1, 2, 3].every(i => !!geSkillChoices[i])
+      && !!geTalentChoices[0] && !!geTalentChoices[1]
+      && !!bgAptChoice && geAptitudeOptions.includes(bgAptChoice))
     : (!!selBackground && !!bgAptChoice && allBgSkillChoicesMade && allBgTalentChoicesMade && bgTraitChoiceMade);
 
   const step3Valid = (() => {
@@ -2422,7 +2472,12 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                   key={bg.name}
                   className="skill-row"
                   style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
-                  onClick={() => { setSelBackground(bg); setBgAptChoice(bg.aptitude1); setBgSkillChoices({}); setBgTalentChoices({}); }}
+                  onClick={() => {
+                    setSelBackground(bg);
+                    setBgAptChoice(bg.name === 'Gene-Enhanced' ? '' : bg.aptitude1);
+                    setBgSkillChoices({});
+                    setBgTalentChoices({});
+                  }}
                 >
                   <span className="skill-row__name" style={{ flexShrink: 0 }}>{bg.name}</span>
                   <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textAlign: 'right', lineHeight: 1.3 }}>
@@ -2438,43 +2493,47 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       {step === 2 && selBackground && (
         <div>
           <h2 style={{ marginBottom: 'var(--space-sm)' }}>{selBackground.name}</h2>
-          <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)', maxHeight: 100, overflowY: 'auto' }}>
-            {selBackground.special}
+          <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)', maxHeight: 110, overflowY: 'auto' }}>
+            {String(selBackground.special || '').replace(/appropriate\s+Aptitude/gi, 'associated Aptitude')}
           </div>
 
-          {/* Aptitude choice */}
-          <div className="stat-edit-form__label">Choose Aptitude</div>
-          <div style={{ display: 'flex', gap: 'var(--space-sm)', marginBottom: 'var(--space-md)', flexWrap: 'wrap', alignItems: 'center' }}>
-            {[selBackground.aptitude1, selBackground.aptitude2].filter(Boolean).map((apt: string) => (
-              <button key={apt} className={`btn ${bgAptChoice === apt ? 'btn--primary' : ''}`}
-                style={{ flex: 1 }} onClick={() => setBgAptChoice(apt)}>
-                {apt}
-              </button>
-            ))}
-            {bgAptChoice && (() => {
-              const priorApts = ['General'];
-              if (selHomeworld && hwAptChoice) {
-                const hwResolved = resolveAptitudeDuplicate(hwAptChoice, priorApts);
-                if (hwResolved) priorApts.push(hwResolved);
-              }
-              const resolved = resolveAptitudeDuplicate(bgAptChoice, priorApts);
-              const isDuplicate = resolved !== bgAptChoice;
-              if (!isDuplicate) return null;
-              return (
-                <div style={{ width: '100%', fontSize: '0.75rem', marginTop: 4 }}>
-                  {resolved ? (
-                    <span style={{ color: 'var(--color-warning, #f59e0b)' }}>
-                      {bgAptChoice} already owned → granting <strong>{resolved}</strong> instead
-                    </span>
-                  ) : (
-                    <span style={{ color: 'var(--color-danger, #ef4444)' }}>
-                      {bgAptChoice} and its secondary are both already owned
-                    </span>
-                  )}
-                </div>
-              );
-            })()}
-          </div>
+          {/* Aptitude choice (standard backgrounds; Gene-Enhanced chooses below after Unnatural Characteristics) */}
+          {!isGeneEnhanced && (
+            <>
+              <div className="stat-edit-form__label">Choose Aptitude</div>
+              <div style={{ display: 'flex', gap: 'var(--space-sm)', marginBottom: 'var(--space-md)', flexWrap: 'wrap', alignItems: 'center' }}>
+                {[selBackground.aptitude1, selBackground.aptitude2].filter((a: string) => a && a !== '-').map((apt: string) => (
+                  <button key={apt} className={`btn ${bgAptChoice === apt ? 'btn--primary' : ''}`}
+                    style={{ flex: 1 }} onClick={() => setBgAptChoice(apt)}>
+                    {apt}
+                  </button>
+                ))}
+                {bgAptChoice && (() => {
+                  const priorApts = ['General'];
+                  if (selHomeworld && hwAptChoice) {
+                    const hwResolved = resolveAptitudeDuplicate(hwAptChoice, priorApts);
+                    if (hwResolved) priorApts.push(hwResolved);
+                  }
+                  const resolved = resolveAptitudeDuplicate(bgAptChoice, priorApts);
+                  const isDuplicate = resolved !== bgAptChoice;
+                  if (!isDuplicate) return null;
+                  return (
+                    <div style={{ width: '100%', fontSize: '0.75rem', marginTop: 4 }}>
+                      {resolved ? (
+                        <span style={{ color: 'var(--color-warning, #f59e0b)' }}>
+                          {bgAptChoice} already owned → granting <strong>{resolved}</strong> instead
+                        </span>
+                      ) : (
+                        <span style={{ color: 'var(--color-danger, #ef4444)' }}>
+                          {bgAptChoice} and its secondary are both already owned
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            </>
+          )}
 
 
 
@@ -2482,13 +2541,20 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
             <div className="gene-enhanced-section">
               <div style={{ padding: '12px', background: 'var(--bg-tertiary)', borderRadius: '8px', marginBottom: '16px' }}>
                 <p style={{ fontSize: '0.85rem', marginBottom: '12px' }}>
-                  Gene-Enhanced characters must choose <strong>Two Unnatural Characteristics</strong> to receive a bonus, and <strong>One Penalty Characteristic</strong> to receive a penalty.
+                  Gene-Enhanced characters choose <strong>Two Unnatural Characteristics</strong> and <strong>One Penalty Characteristic</strong>.
                 </p>
                 
                 <div style={{ display: 'grid', gap: '8px', marginBottom: '12px' }}>
                   <label className="stat-edit-form__label">
                     Unnatural Characteristic 1
-                    <select className="input" value={geUnnatural1} onChange={e => setGeUnnatural1(e.target.value)}>
+                    <select className="input" value={geUnnatural1} onChange={e => {
+                      const val = e.target.value;
+                      setGeUnnatural1(val);
+                      if (gePenaltyChar === val) setGePenaltyChar('');
+                      setBgAptChoice('');
+                      setGeSkillChoices({});
+                      setGeTalentChoices({});
+                    }}>
                       <option value="">-- Select --</option>
                       {['WS', 'BS', 'S', 'T', 'AG', 'INT', 'PER', 'WP', 'FEL'].map(c => (
                         <option key={c} value={c}>{CHAR_FULL_NAMES[c]} ({c})</option>
@@ -2498,7 +2564,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                   
                   <label className="stat-edit-form__label">
                     Unnatural Characteristic 2
-                    <select className="input" value={geUnnatural2} onChange={e => setGeUnnatural2(e.target.value)}>
+                    <select className="input" value={geUnnatural2} onChange={e => {
+                      const val = e.target.value;
+                      setGeUnnatural2(val);
+                      if (gePenaltyChar === val) setGePenaltyChar('');
+                      setBgAptChoice('');
+                      setGeSkillChoices({});
+                      setGeTalentChoices({});
+                    }}>
                       <option value="">-- Select --</option>
                       {['WS', 'BS', 'S', 'T', 'AG', 'INT', 'PER', 'WP', 'FEL'].map(c => (
                         <option key={c} value={c}>{CHAR_FULL_NAMES[c]} ({c})</option>
@@ -2508,11 +2581,23 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 </div>
                 
                 {geUnnatural1 && geUnnatural2 && (
-                  <div style={{ marginBottom: '12px', padding: '8px', background: 'rgba(0,0,0,0.2)', borderRadius: '4px', fontSize: '0.8rem' }}>
+                  <div style={{ marginBottom: '12px', padding: '8px', background: 'rgba(0,0,0,0.2)', borderRadius: '4px', fontSize: '0.8rem', lineHeight: 1.45 }}>
                     {geUnnatural1 === geUnnatural2 ? (
-                      <span style={{ color: 'var(--color-warning)' }}><strong>Doubled:</strong> +20 to {CHAR_FULL_NAMES[geUnnatural1]}, requires -20 Penalty, gain Not Quite Human (2).</span>
+                      <span style={{ color: 'var(--color-warning)' }}>
+                        <strong>Doubled:</strong> Unnatural {CHAR_FULL_NAMES[geUnnatural1]} (2), <strong>+20</strong> to {CHAR_FULL_NAMES[geUnnatural1]} Skill tests
+                        {GE_SCORE_BONUS_CHARS.has(geUnnatural1) ? ` & +10 ${geUnnatural1} score` : ''};{' '}
+                        <strong>−20</strong> to Penalty Skill tests{gePenaltyChar && GE_SCORE_BONUS_CHARS.has(gePenaltyChar) ? ` & −10 ${gePenaltyChar} score` : ''};{' '}
+                        gain <strong>Not Quite Human (2)</strong>.
+                      </span>
                     ) : (
-                      <span style={{ color: 'var(--color-success)' }}><strong>Split:</strong> +10 to {CHAR_FULL_NAMES[geUnnatural1]} and {CHAR_FULL_NAMES[geUnnatural2]}, requires -10 Penalty, gain Not Quite Human (1).</span>
+                      <span style={{ color: 'var(--color-success)' }}>
+                        <strong>Split:</strong> Unnatural {CHAR_FULL_NAMES[geUnnatural1]} (1) &amp; {CHAR_FULL_NAMES[geUnnatural2]} (1), <strong>+10</strong> to their Skill tests
+                        {[geUnnatural1, geUnnatural2].some(c => GE_SCORE_BONUS_CHARS.has(c))
+                          ? ` (+5 score to ${[geUnnatural1, geUnnatural2].filter(c => GE_SCORE_BONUS_CHARS.has(c)).join('/')})`
+                          : ''};{' '}
+                        <strong>−10</strong> to Penalty Skill tests{gePenaltyChar && GE_SCORE_BONUS_CHARS.has(gePenaltyChar) ? ` & −5 ${gePenaltyChar} score` : ''};{' '}
+                        gain <strong>Not Quite Human (1)</strong>.
+                      </span>
                     )}
                   </div>
                 )}
@@ -2532,55 +2617,164 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
               {geUnnatural1 && geUnnatural2 && (
                 <>
+                  {/* Gene-Enhanced Aptitude Choice */}
                   <div style={{ marginBottom: '16px' }}>
-                    <div className="stat-edit-form__label">Choose 4 Skills (Trained / Rank 2)</div>
+                    <div className="stat-edit-form__label">Choose Aptitude</div>
                     <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '8px' }}>
-                      Must share the governing characteristic of your Unnatural choices ({geUnnatural1}{geUnnatural1 !== geUnnatural2 ? ` or ${geUnnatural2}` : ''}).
+                      One Characteristic-based Aptitude for your Unnatural Characteristic(s); if you chose the same Characteristic twice, you may gain the <strong>associated Aptitude</strong> instead.
                     </p>
-                    {Array.from({ length: 4 }).map((_, i) => {
-                      const availableSkills = BASE_SKILLS.filter(s => s.characteristic === geUnnatural1 || s.characteristic === geUnnatural2);
-                      const currentVal = geSkillChoices[i] || '';
-                      
-                      return (
-                        <select key={i} className="input" value={currentVal} 
-                          onChange={e => setGeSkillChoices(prev => ({ ...prev, [i]: e.target.value }))}
-                          style={{ marginBottom: '4px' }}>
-                          <option value="">-- Choose Skill {i + 1} --</option>
-                          {availableSkills.map(s => {
-                            // Disable if chosen in another slot
-                            const isChosenElsewhere = Object.entries(geSkillChoices).some(([key, val]) => val === s.name && key !== String(i));
-                            return <option key={s.name} value={s.name} disabled={isChosenElsewhere}>{s.name} ({s.characteristic})</option>;
-                          })}
-                        </select>
-                      );
-                    })}
+                    <div style={{ display: 'flex', gap: 'var(--space-sm)', flexWrap: 'wrap', alignItems: 'center' }}>
+                      {geAptitudeOptions.map(apt => (
+                        <button
+                          key={apt}
+                          type="button"
+                          className={`btn ${bgAptChoice === apt ? 'btn--primary' : ''}`}
+                          style={{ flex: 1 }}
+                          onClick={() => setBgAptChoice(apt)}
+                        >
+                          {apt}
+                          {geUnnatural1 === geUnnatural2 && apt !== CHAR_FULL_NAMES[geUnnatural1] ? ' (Associated)' : ''}
+                        </button>
+                      ))}
+                      {bgAptChoice && (() => {
+                        const priorApts = ['General'];
+                        if (selHomeworld && hwAptChoice) {
+                          const hwResolved = resolveAptitudeDuplicate(hwAptChoice, priorApts);
+                          if (hwResolved) priorApts.push(hwResolved);
+                        }
+                        const resolved = resolveAptitudeDuplicate(bgAptChoice, priorApts);
+                        const isDuplicate = resolved !== bgAptChoice;
+                        if (!isDuplicate) return null;
+                        return (
+                          <div style={{ width: '100%', fontSize: '0.75rem', marginTop: 4 }}>
+                            {resolved ? (
+                              <span style={{ color: 'var(--color-warning, #f59e0b)' }}>
+                                {bgAptChoice} already owned → granting <strong>{resolved}</strong> instead
+                              </span>
+                            ) : (
+                              <span style={{ color: 'var(--color-danger, #ef4444)' }}>
+                                {bgAptChoice} and its secondary are both already owned
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
+                    </div>
                   </div>
 
+                  {/* Skills: 4 picks, max Trained (Rank 2) per skill */}
                   <div style={{ marginBottom: '16px' }}>
-                    <div className="stat-edit-form__label">Choose 2 Talents (Tier 1 or 2)</div>
+                    <div className="stat-edit-form__label">Choose 4 Skill Ranks (Max Trained / Rank 2 per skill)</div>
                     <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '8px' }}>
-                      Must share an aptitude with your Unnatural choices.
+                      Pick 4 skills matching your Unnatural Characteristic(s) or chosen Aptitude. Selecting the same skill twice raises it to Trained (Rank 2, +10).
                     </p>
-                    {Array.from({ length: 2 }).map((_, i) => {
-                      const validApts = [...(CHARACTERISTIC_APTITUDES[geUnnatural1] || []), ...(CHARACTERISTIC_APTITUDES[geUnnatural2] || [])].flat();
-                      const availableTalents = talentsData.filter(t => 
-                        t.tier <= 2 && 
+                    {(() => {
+                      const geSkillApts = new Set<string>(
+                        [
+                          CHAR_FULL_NAMES[geUnnatural1],
+                          CHAR_FULL_NAMES[geUnnatural2],
+                          bgAptChoice,
+                          PRIMARY_TO_SECONDARY[CHAR_FULL_NAMES[geUnnatural1]],
+                          PRIMARY_TO_SECONDARY[CHAR_FULL_NAMES[geUnnatural2]],
+                        ].filter(Boolean)
+                      );
+                      const candidateSkills = BASE_SKILLS.filter(s => s.name !== 'Navigate' && s.name !== 'Operate');
+                      const skillMatchesApts = (skillName: string, charAbbrev: string, aptSet: Set<string>) => {
+                        if (charAbbrev === geUnnatural1 || charAbbrev === geUnnatural2) return true;
+                        const groups = SKILL_APTITUDES[skillName] || [];
+                        return groups.some(grp => grp.some(a => aptSet.has(a)));
+                      };
+                      let availableSkills = candidateSkills.filter(s => skillMatchesApts(s.name, s.characteristic, geSkillApts));
+                      // Fallback for characteristic combos with < 2 DH2e skills (e.g., BS + BS): include Homeworld aptitude, then General
+                      if (availableSkills.length < 2 && hwAptChoice) {
+                        const withHw = new Set([...geSkillApts, hwAptChoice]);
+                        availableSkills = candidateSkills.filter(s => skillMatchesApts(s.name, s.characteristic, withHw));
+                      }
+                      if (availableSkills.length < 2) {
+                        const withGen = new Set([...geSkillApts, ...(hwAptChoice ? [hwAptChoice] : []), 'General']);
+                        availableSkills = candidateSkills.filter(s => skillMatchesApts(s.name, s.characteristic, withGen));
+                      }
+                      return Array.from({ length: 4 }).map((_, i) => {
+                        const currentVal = geSkillChoices[i] || '';
+                        return (
+                          <select key={i} className="input" value={currentVal}
+                            onChange={e => setGeSkillChoices(prev => ({ ...prev, [i]: e.target.value }))}
+                            style={{ marginBottom: '4px' }}>
+                            <option value="">-- Choose Skill Pick {i + 1} --</option>
+                            {availableSkills.map(s => {
+                              const otherCount = [0, 1, 2, 3].filter(idx => idx !== i && geSkillChoices[idx] === s.name).length;
+                              return (
+                                <option key={s.name} value={s.name} disabled={otherCount >= 2}>
+                                  {s.name} ({s.characteristic}{otherCount === 1 ? ' — 2nd pick: Rank 2 Trained' : ''})
+                                </option>
+                              );
+                            })}
+                          </select>
+                        );
+                      });
+                    })()}
+                  </div>
+
+                  {/* Talents: 2 picks (Tier 1 or 2), +1 bonus Tier 1 if one pick is Tier 1 & one is Tier 2 */}
+                  <div style={{ marginBottom: '16px' }}>
+                    <div className="stat-edit-form__label">Choose 2 Talents (Max Tier 2; Tier 1 grants +1 bonus Tier 1, max two Tier 1)</div>
+                    <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '8px' }}>
+                      Must share your Unnatural Characteristic Aptitude or chosen associated Aptitude.
+                    </p>
+                    {(() => {
+                      const validApts = Array.from(new Set([
+                        CHAR_FULL_NAMES[geUnnatural1],
+                        CHAR_FULL_NAMES[geUnnatural2],
+                        ...(bgAptChoice ? [bgAptChoice] : []),
+                        ...(CHARACTERISTIC_APTITUDES[geUnnatural1] || []),
+                        ...(CHARACTERISTIC_APTITUDES[geUnnatural2] || []),
+                      ].filter(Boolean)));
+                      const availableTalents = talentsData.filter(t =>
+                        t.tier <= 2 &&
                         (validApts.includes(t.aptitude1) || validApts.includes(t.aptitude2))
                       );
-                      const currentVal = geTalentChoices[i] || '';
-                      
+                      const t0Tier = talentsData.find(t => t.name === geTalentChoices[0])?.tier;
+                      const t1Tier = talentsData.find(t => t.name === geTalentChoices[1])?.tier;
+                      const bonusT1Eligible = (t0Tier === 1) !== (t1Tier === 1);
+                      const tier1Talents = availableTalents.filter(t => t.tier === 1);
+
                       return (
-                        <select key={i} className="input" value={currentVal} 
-                          onChange={e => setGeTalentChoices(prev => ({ ...prev, [i]: e.target.value }))}
-                          style={{ marginBottom: '4px' }}>
-                          <option value="">-- Choose Talent {i + 1} --</option>
-                          {availableTalents.map(t => {
-                            const isChosenElsewhere = Object.entries(geTalentChoices).some(([key, val]) => val === t.name && key !== String(i));
-                            return <option key={t.name} value={t.name} disabled={isChosenElsewhere}>{t.name} (T{t.tier})</option>;
+                        <>
+                          {[0, 1].map(i => {
+                            const currentVal = geTalentChoices[i] || '';
+                            return (
+                              <select key={i} className="input" value={currentVal}
+                                onChange={e => setGeTalentChoices(prev => ({ ...prev, [i]: e.target.value }))}
+                                style={{ marginBottom: '4px' }}>
+                                <option value="">-- Choose Talent {i + 1} --</option>
+                                {availableTalents.map(t => {
+                                  const isChosenElsewhere = [0, 1, 2].some(idx => idx !== i && geTalentChoices[idx] === t.name);
+                                  return <option key={t.name} value={t.name} disabled={isChosenElsewhere}>{t.name} (T{t.tier})</option>;
+                                })}
+                              </select>
+                            );
                           })}
-                        </select>
+                          {bonusT1Eligible && (
+                            <div style={{ marginTop: 6 }}>
+                              <div style={{ fontSize: '0.74rem', color: '#86efac', marginBottom: 4 }}>
+                                ✨ Bonus Tier 1 Talent (optional — max two Tier 1 talents total):
+                              </div>
+                              <select
+                                className="input"
+                                value={geTalentChoices[2] || ''}
+                                onChange={e => setGeTalentChoices(prev => ({ ...prev, 2: e.target.value }))}
+                              >
+                                <option value="">-- Optional Bonus Tier 1 Talent --</option>
+                                {tier1Talents.map(t => {
+                                  const isChosenElsewhere = geTalentChoices[0] === t.name || geTalentChoices[1] === t.name;
+                                  return <option key={t.name} value={t.name} disabled={isChosenElsewhere}>{t.name} (T1)</option>;
+                                })}
+                              </select>
+                            </div>
+                          )}
+                        </>
                       );
-                    })}
+                    })()}
                   </div>
                 </>
               )}
@@ -4013,17 +4207,24 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {CHAR_ABBREVS.map(a => {
                   let regMod = 0;
+                  let geMod = 0;
                   if (!isMigrationMode) {
                     if (a === 'WS' || a === 'BS' || a === 'AG' || a === 'INT') regMod = 3;
                     if (a === 'S') regMod = 5;
+                    if (isGeneEnhanced && GE_SCORE_BONUS_CHARS.has(a)) {
+                      const isDoubled = geUnnatural1 === geUnnatural2;
+                      const delta = isDoubled ? 10 : 5;
+                      if (a === geUnnatural1 || (!isDoubled && a === geUnnatural2)) geMod += delta;
+                      if (a === gePenaltyChar) geMod -= delta;
+                    }
                   }
-                  
+                  const totalMod = regMod + geMod;
                   return (
                     <span key={a} style={{ fontSize: '0.85rem' }}>
-                      <strong>{a}</strong> {(charStats[a] || 0) + regMod}
-                      {regMod !== 0 && (
+                      <strong>{a}</strong> {(charStats[a] || 0) + totalMod}
+                      {totalMod !== 0 && (
                         <span style={{ opacity: 0.6, fontSize: '0.75rem', marginLeft: 4 }}>
-                          (+{regMod})
+                          ({totalMod > 0 ? `+${totalMod}` : totalMod})
                         </span>
                       )}
                     </span>

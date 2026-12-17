@@ -695,6 +695,7 @@ export default function CharacterSheet({ characterId, onBack, toast, currentUser
           <SkillList 
             skills={character.skills} 
             characteristics={character.characteristics}
+            traits={character.traits}
             onRoll={(skill) => {
               setPendingRoll({
                 characterId: character.id,

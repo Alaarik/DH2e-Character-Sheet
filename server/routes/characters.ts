@@ -339,14 +339,34 @@ router.post('/', (req: Request, res: Response) => {
 
     const charId = result.lastInsertRowid;
 
+    // Parse any Unnatural <Characteristic> (X) traits so characteristics.unnatural & bonus start accurate
+    const unnatByAbbrev: Record<string, number> = {};
+    const unnatNameToAbbrev: Record<string, string> = {
+      'weapon skill': 'WS', 'ballistic skill': 'BS', 'strength': 'S',
+      'toughness': 'T', 'agility': 'AG', 'intelligence': 'INT',
+      'perception': 'PER', 'willpower': 'WP', 'fellowship': 'FEL',
+    };
+    for (const t of incomingTraits) {
+      const tName = typeof t === 'string' ? t : String(t?.name || '');
+      const m = tName.match(/unnatural\s+(weapon skill|ballistic skill|strength|toughness|agility|intelligence|perception|willpower|fellowship)\s*\(\+?(\d+)\)/i);
+      if (m) {
+        const abbrev = unnatNameToAbbrev[m[1].toLowerCase()];
+        const rank = parseInt(m[2], 10) || 0;
+        if (abbrev && rank > 0) {
+          unnatByAbbrev[abbrev] = (unnatByAbbrev[abbrev] || 0) + rank;
+        }
+      }
+    }
+
     // Initialize 9 characteristics
     const insertChar = db.prepare(`
-      INSERT INTO characteristics (character_id, abbrev, base, total, bonus) VALUES (?, ?, ?, ?, ?)
+      INSERT INTO characteristics (character_id, abbrev, base, total, unnatural, bonus) VALUES (?, ?, ?, ?, ?, ?)
     `);
     const charValues = characteristics || {};
     for (const abbrev of ['WS', 'BS', 'S', 'T', 'AG', 'INT', 'PER', 'WP', 'FEL']) {
       const val = parseInt(charValues[abbrev]) || 0;
-      insertChar.run(charId, abbrev, val, val, Math.floor(val / 10));
+      const unnat = unnatByAbbrev[abbrev] || 0;
+      insertChar.run(charId, abbrev, val, val, unnat, Math.floor(val / 10) + unnat);
     }
 
     // Insert skills if provided

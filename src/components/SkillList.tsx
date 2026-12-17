@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { Skill, Characteristic } from '../hooks/useCharacter';
+import { getGeneEnhancedSkillMods } from '../data/derivedStats';
 import EditModal from './EditModal';
 
 interface Props {
   skills: Skill[];
   characteristics: Characteristic[];
+  traits?: Array<{ name?: string; description?: string }>;
   onUpdateSkills: (newSkills: Skill[]) => void;
   onRoll?: (skill: Skill) => void;
 }
@@ -42,9 +44,10 @@ const ADVANCE_LEVELS = [
   { label: 'Veteran (+30)', type: 'plus_30' }
 ];
 
-export default function SkillList({ skills, characteristics, onUpdateSkills, onRoll }: Props) {
+export default function SkillList({ skills, characteristics, traits, onUpdateSkills, onRoll }: Props) {
   const [editingSkill, setEditingSkill] = useState<Skill | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const geSkillMods = getGeneEnhancedSkillMods(traits);
 
   // Merge base skills with user skills
   const mergedSkills: Skill[] = [];
@@ -213,6 +216,8 @@ export default function SkillList({ skills, characteristics, onUpdateSkills, onR
           
           {groups[category].map(skill => {
             const { rank, label: rankLabel } = getSkillRank(skill);
+            const geMod = geSkillMods[skill.characteristic] || 0;
+            const effectiveTotal = Math.max(0, skill.total + geMod);
             return (
             <div 
               key={skill.id} 
@@ -250,7 +255,18 @@ export default function SkillList({ skills, characteristics, onUpdateSkills, onR
                 })}
               </span>
               <span className="skill-row__char">{skill.characteristic}</span>
-              <span className="skill-row__value skill-row__value--stat" style={{ opacity: skill.trained ? 1 : 0.55 }}>{skill.total}</span>
+              <span
+                className="skill-row__value skill-row__value--stat"
+                style={{ opacity: skill.trained ? 1 : 0.55, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                title={geMod !== 0 ? `Base ${skill.total} ${geMod > 0 ? '+' : '−'}${Math.abs(geMod)} (Enhanced for a Purpose)` : undefined}
+              >
+                {effectiveTotal}
+                {geMod !== 0 && (
+                  <span style={{ fontSize: '0.66rem', fontWeight: 700, color: geMod > 0 ? '#86efac' : '#fca5a5' }}>
+                    ({geMod > 0 ? `+${geMod}` : `−${Math.abs(geMod)}`})
+                  </span>
+                )}
+              </span>
               {onRoll && (
                 <button
                   type="button"
@@ -258,7 +274,7 @@ export default function SkillList({ skills, characteristics, onUpdateSkills, onR
                   title={`Roll ${skill.name} to Discord`}
                   onClick={e => {
                     e.stopPropagation();
-                    onRoll(skill);
+                    onRoll({ ...skill, total: effectiveTotal });
                   }}
                 >
                   🎲

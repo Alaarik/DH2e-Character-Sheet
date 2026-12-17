@@ -599,3 +599,46 @@ export function getEquippableGearAutoEffectBadge(
   }
   return null;
 }
+
+const CHAR_NAME_TO_ABBREV: Record<string, string> = {
+  'weapon skill': 'WS',
+  'ballistic skill': 'BS',
+  'strength': 'S',
+  'toughness': 'T',
+  'agility': 'AG',
+  'intelligence': 'INT',
+  'perception': 'PER',
+  'willpower': 'WP',
+  'fellowship': 'FEL',
+};
+
+/**
+ * Parse Gene-Enhanced "Enhanced for a Purpose" trait descriptions into per-characteristic
+ * Skill test modifiers (e.g., +10 / +20 on Unnatural Characteristic(s), -10 / -20 on Penalty Characteristic).
+ */
+export function getGeneEnhancedSkillMods(traits?: Array<{ name?: string; description?: string }> | null): Record<string, number> {
+  const mods: Record<string, number> = {};
+  if (!Array.isArray(traits)) return mods;
+
+  for (const t of traits) {
+    const name = String(t?.name || '').toLowerCase();
+    const desc = String(t?.description || '');
+    if (!name.includes('enhanced for a purpose')) continue;
+
+    // Match clauses like "+10 to all Strength and Toughness Skill tests" or "–20 to all Perception Skill tests"
+    const re = /([+\-–−]\d+)\s+to\s+all\s+([A-Za-z ]+?)\s+Skill\s+tests/gi;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(desc)) !== null) {
+      const val = parseInt(m[1].replace(/[–−]/g, '-'), 10);
+      if (!Number.isFinite(val)) continue;
+      const targets = m[2].split(/\s+and\s+/i).map(s => s.trim().toLowerCase());
+      for (const target of targets) {
+        const abbrev = CHAR_NAME_TO_ABBREV[target];
+        if (abbrev) {
+          mods[abbrev] = (mods[abbrev] || 0) + val;
+        }
+      }
+    }
+  }
+  return mods;
+}
