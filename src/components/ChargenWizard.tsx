@@ -361,11 +361,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   const [kitRangedChoice, setKitRangedChoice] = useState('');
   const [kitMeleeChoice, setKitMeleeChoice] = useState('');
   const [kitGrenadeChoice, setKitGrenadeChoice] = useState<'Frag' | 'Stun' | ''>('');
+  const [kitIncludeRanged, setKitIncludeRanged] = useState(true);
+  const [kitIncludeMelee, setKitIncludeMelee] = useState(true);
+  const [kitIncludeGrenades, setKitIncludeGrenades] = useState(true);
+  const [kitSelectedItems, setKitSelectedItems] = useState<Record<string, boolean>>({});
 
   // Wizard state
   const [isMigrationMode, setIsMigrationMode] = useState(false);
   const [migrationTotalXp, setMigrationTotalXp] = useState<string>('');
-  const [skipReprobateKit, setSkipReprobateKit] = useState(false);
   const [charName, setCharName] = useState('');
   const [selHomeworld, setSelHomeworld] = useState<any>(null);
   const [hwAptChoice, setHwAptChoice] = useState<string>('');
@@ -932,17 +935,22 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     }
     
     // Characteristic Modifiers: +3 WS, +3 BS, +5 S, +3 AG, +3 INT
+    // Skipped in Migration Mode since Roll20 stats already include Regiment bonuses
     const finalStats = { ...charStats };
-    finalStats.WS = (finalStats.WS || 0) + 3;
-    finalStats.BS = (finalStats.BS || 0) + 3;
-    finalStats.S = (finalStats.S || 0) + 5;
-    finalStats.AG = (finalStats.AG || 0) + 3;
-    finalStats.INT = (finalStats.INT || 0) + 3;
+    if (!isMigrationMode) {
+      finalStats.WS = (finalStats.WS || 0) + 3;
+      finalStats.BS = (finalStats.BS || 0) + 3;
+      finalStats.S = (finalStats.S || 0) + 5;
+      finalStats.AG = (finalStats.AG || 0) + 3;
+      finalStats.INT = (finalStats.INT || 0) + 3;
+    }
     
-    // Apply Divination Stats & Skills/Talents
+    // Apply Divination Stats & Skills/Talents (stat mods skipped in Migration Mode since Roll20 stats already include them)
     if (parsedDiv) {
-      for (const [abbrev, mod] of Object.entries(parsedDiv.statMods)) {
-        if (finalStats[abbrev] !== undefined) finalStats[abbrev] += mod;
+      if (!isMigrationMode) {
+        for (const [abbrev, mod] of Object.entries(parsedDiv.statMods)) {
+          if (finalStats[abbrev] !== undefined) finalStats[abbrev] += mod;
+        }
       }
       for (const s of parsedDiv.skills) skillSet.set(s, resolveSkill(s));
       for (const t of parsedDiv.talents) {
@@ -954,7 +962,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         const selectedIdx = divinationChoicesState[choice.id] || 0;
         const opt = choice.options[selectedIdx];
         if (opt) {
-          if (opt.statMods) {
+          if (opt.statMods && !isMigrationMode) {
             for (const [abbrev, mod] of Object.entries(opt.statMods)) {
               if (finalStats[abbrev] !== undefined) finalStats[abbrev] += mod;
             }
@@ -974,8 +982,8 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     }
 
     
-    // Apply Gene-Enhanced stat modifiers
-    if (isGeneEnhanced) {
+    // Apply Gene-Enhanced stat modifiers (skipped in Migration Mode)
+    if (isGeneEnhanced && !isMigrationMode) {
       if (geUnnatural1 === geUnnatural2) {
         // Doubled
         finalStats[geUnnatural1] = (finalStats[geUnnatural1] || 0) + 20;
@@ -991,9 +999,13 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     
     let adjustedWounds = finalWounds;
     if (gender === 'Female') {
-      finalStats.FEL += 5;
-      finalStats.S = (finalStats.S || 0) - 5;
-      adjustedWounds -= 1;
+      if (!isMigrationMode) {
+        finalStats.FEL += 5;
+        finalStats.S = (finalStats.S || 0) - 5;
+      }
+      if (!(isMigrationMode && woundsManual.trim() !== '')) {
+        adjustedWounds -= 1;
+      }
     }
 
     // Apply Elite Advance effects + Inquisitorial Task Force G-1289 Special Rules
@@ -1015,8 +1027,8 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         finalTotalXp -= ea.cost;
       }
 
-      // Apply stat mods
-      if (ea.statMods) {
+      // Apply stat mods (skipped in Migration Mode since Roll20 stats already include them)
+      if (ea.statMods && !isMigrationMode) {
         for (const [abbrev, mod] of Object.entries(ea.statMods)) {
           if (mod && typeof mod === 'number') {
             finalStats[abbrev] = (finalStats[abbrev] || 0) + mod;
@@ -1024,11 +1036,11 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         }
       }
 
-      // Apply wounds mod
-      if (ea.woundsMod) adjustedWounds += ea.woundsMod;
+      // Apply wounds mod (skipped in Migration Mode if manual Wounds were entered)
+      if (ea.woundsMod && !(isMigrationMode && woundsManual.trim() !== '')) adjustedWounds += ea.woundsMod;
 
-      // Apply influence mod
-      if (ea.inflMod) finalInfluence += ea.inflMod;
+      // Apply influence mod (skipped in Migration Mode since Roll20 INF already includes it)
+      if (ea.inflMod && !isMigrationMode) finalInfluence += ea.inflMod;
 
       // Note: Elite Advance aptitudes (Ogryn, Ratling, Felinid, Psyker, etc.) are already resolved via getAptitudes()
 
@@ -1323,73 +1335,77 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       ];
     };
 
+    const includeKitItem = (name: string) => !isMigrationMode || kitSelectedItems[name] !== false;
+
     // Ranged weapon
-    if (isOgryn) {
-      // Ogryn gets Ripper Gun
-      const ripperTemplate = weaponTemplates.find((w: any) => w.name === 'Melee Attached Ripper Gun');
-      const ripperMag = ripperTemplate?.magazine || null;
-      const ripperMags = buildKitMagazines({
-        name: 'Melee Attached Ripper Gun',
-        family: ripperTemplate?.family || null,
-        weapon_class: ripperTemplate?.weapon_class || null,
-        magazine: ripperMag,
-      });
-      kitWeapons.push({
-        name: 'Melee Attached Ripper Gun',
-        display_name: 'Melee Attached Ripper Gun',
-        category: ripperTemplate?.category || 'Ranged',
-        family: ripperTemplate?.family || null,
-        weapon_class: ripperTemplate?.weapon_class || null,
-        range: ripperTemplate?.range || null,
-        rof: ripperTemplate?.rof || null,
-        damage: ripperTemplate?.damage || null,
-        type: ripperTemplate?.type || null,
-        pen: ripperTemplate?.pen || 0,
-        magazine: ripperMag,
-        current_ammo: ripperMag || null,
-        magazines: ripperMags,
-        qualities: ripperTemplate?.qualities || [],
-        weight: ripperTemplate?.weight || null,
-        mods: [],
-        ammo: [],
-        is_equipped: false,
-        quality: 'Common',
-      });
-    } else if (kitRangedChoice) {
-      const rangedTemplate = weaponTemplates.find((w: any) => w.name === kitRangedChoice);
-      const quality = kitRangedChoice === 'Heavy Stubber' ? 'Poor' : 'Common';
-      const rangedMag = rangedTemplate?.magazine || null;
-      const rangedMags = buildKitMagazines({
-        name: kitRangedChoice,
-        family: rangedTemplate?.family || null,
-        weapon_class: rangedTemplate?.weapon_class || null,
-        magazine: rangedMag,
-      });
-      kitWeapons.push({
-        name: kitRangedChoice,
-        display_name: kitRangedChoice,
-        category: 'Ranged',
-        family: rangedTemplate?.family || null,
-        weapon_class: rangedTemplate?.weapon_class || null,
-        range: rangedTemplate?.range || null,
-        rof: rangedTemplate?.rof || null,
-        damage: rangedTemplate?.damage || null,
-        type: rangedTemplate?.type || null,
-        pen: rangedTemplate?.pen || 0,
-        magazine: rangedMag,
-        current_ammo: rangedMag || null,
-        magazines: rangedMags,
-        qualities: rangedTemplate?.qualities || [],
-        weight: rangedTemplate?.weight || null,
-        mods: [{ name: 'Red Dot Laser Sight' }, { name: 'Silencer' }],
-        ammo: [],
-        is_equipped: false,
-        quality,
-      });
+    if (!isMigrationMode || kitIncludeRanged) {
+      if (isOgryn) {
+        // Ogryn gets Ripper Gun
+        const ripperTemplate = weaponTemplates.find((w: any) => w.name === 'Melee Attached Ripper Gun');
+        const ripperMag = ripperTemplate?.magazine || null;
+        const ripperMags = buildKitMagazines({
+          name: 'Melee Attached Ripper Gun',
+          family: ripperTemplate?.family || null,
+          weapon_class: ripperTemplate?.weapon_class || null,
+          magazine: ripperMag,
+        });
+        kitWeapons.push({
+          name: 'Melee Attached Ripper Gun',
+          display_name: 'Melee Attached Ripper Gun',
+          category: ripperTemplate?.category || 'Ranged',
+          family: ripperTemplate?.family || null,
+          weapon_class: ripperTemplate?.weapon_class || null,
+          range: ripperTemplate?.range || null,
+          rof: ripperTemplate?.rof || null,
+          damage: ripperTemplate?.damage || null,
+          type: ripperTemplate?.type || null,
+          pen: ripperTemplate?.pen || 0,
+          magazine: ripperMag,
+          current_ammo: ripperMag || null,
+          magazines: ripperMags,
+          qualities: ripperTemplate?.qualities || [],
+          weight: ripperTemplate?.weight || null,
+          mods: [],
+          ammo: [],
+          is_equipped: false,
+          quality: 'Common',
+        });
+      } else if (kitRangedChoice) {
+        const rangedTemplate = weaponTemplates.find((w: any) => w.name === kitRangedChoice);
+        const quality = kitRangedChoice === 'Heavy Stubber' ? 'Poor' : 'Common';
+        const rangedMag = rangedTemplate?.magazine || null;
+        const rangedMags = buildKitMagazines({
+          name: kitRangedChoice,
+          family: rangedTemplate?.family || null,
+          weapon_class: rangedTemplate?.weapon_class || null,
+          magazine: rangedMag,
+        });
+        kitWeapons.push({
+          name: kitRangedChoice,
+          display_name: kitRangedChoice,
+          category: 'Ranged',
+          family: rangedTemplate?.family || null,
+          weapon_class: rangedTemplate?.weapon_class || null,
+          range: rangedTemplate?.range || null,
+          rof: rangedTemplate?.rof || null,
+          damage: rangedTemplate?.damage || null,
+          type: rangedTemplate?.type || null,
+          pen: rangedTemplate?.pen || 0,
+          magazine: rangedMag,
+          current_ammo: rangedMag || null,
+          magazines: rangedMags,
+          qualities: rangedTemplate?.qualities || [],
+          weight: rangedTemplate?.weight || null,
+          mods: [{ name: 'Red Dot Laser Sight' }, { name: 'Silencer' }],
+          ammo: [],
+          is_equipped: false,
+          quality,
+        });
+      }
     }
 
     // Melee weapon
-    if (kitMeleeChoice) {
+    if ((!isMigrationMode || kitIncludeMelee) && kitMeleeChoice) {
       const isMonoKnife = kitMeleeChoice === 'Knife (Mono)';
       const meleeName = isMonoKnife ? 'Knife' : kitMeleeChoice;
       const meleeTemplate = weaponTemplates.find((w: any) => w.name === meleeName && w.category === 'Melee');
@@ -1415,7 +1431,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     }
 
     // Grenades (non-Ogryn only — Reprobate Kit grants x2 as 1 stackable ordnance entry)
-    if (!isOgryn && kitGrenadeChoice) {
+    if ((!isMigrationMode || kitIncludeGrenades) && !isOgryn && kitGrenadeChoice) {
       const grenadeName = kitGrenadeChoice === 'Frag' ? 'Frag Grenade' : 'Stun Grenade';
       const grenadeTemplate = weaponTemplates.find((w: any) => w.name === grenadeName);
       kitWeapons.push({
@@ -1444,20 +1460,24 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     // Armor — Flak Helmet + Flak Vest
     const helmetTemplate = armorTemplates.find((a: any) => a.name === 'Flak Helmet');
     const vestTemplate = armorTemplates.find((a: any) => a.name === 'Flak Vest');
-    kitArmor.push({
-      name: 'Flak Helmet',
-      location: 'Unequipped',
-      ap: helmetTemplate?.ap || 2,
-      quality: 'Common',
-      mods: [],
-    });
-    kitArmor.push({
-      name: 'Flak Vest',
-      location: 'Unequipped',
-      ap: vestTemplate?.ap || 3,
-      quality: 'Common',
-      mods: [],
-    });
+    if (includeKitItem('Flak Helmet')) {
+      kitArmor.push({
+        name: 'Flak Helmet',
+        location: 'Unequipped',
+        ap: helmetTemplate?.ap || 2,
+        quality: 'Common',
+        mods: [],
+      });
+    }
+    if (includeKitItem('Flak Vest')) {
+      kitArmor.push({
+        name: 'Flak Vest',
+        location: 'Unequipped',
+        ap: vestTemplate?.ap || 3,
+        quality: 'Common',
+        mods: [],
+      });
+    }
 
     // Inventory items — auto-granted Reprobate gear
     const autoItems: { name: string; category: string; quantity: number; quality: string; description?: string }[] = [
@@ -1487,6 +1507,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     }
 
     for (const item of autoItems) {
+      if (!includeKitItem(item.name)) continue;
       kitInventory.push({
         name: item.name,
         description: item.description || null,
@@ -1559,7 +1580,15 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     const chargenLog = {
       createdAt: new Date().toISOString(),
       isMigration: isMigrationMode,
-      skipReprobateKit: isMigrationMode && skipReprobateKit,
+      ...(isMigrationMode ? {
+        migrationKitSelection: {
+          ranged: kitIncludeRanged,
+          melee: kitIncludeMelee,
+          grenades: !isOgryn && kitIncludeGrenades,
+          armorCount: kitArmor.length,
+          inventoryCount: kitInventory.length,
+        },
+      } : {}),
       homeworld: selHomeworld ? (selHomeworld.variant === '-' ? selHomeworld.name : `${selHomeworld.name} — ${selHomeworld.variant}`) : null,
       background: selBackground?.name || null,
       role: selRole?.name || null,
@@ -1588,7 +1617,6 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       isMigrationMode && migrationTotalXp.trim() !== '' && Number.isFinite(parseInt(migrationTotalXp, 10))
         ? Math.max(0, parseInt(migrationTotalXp, 10))
         : finalTotalXp;
-    const skipKit = isMigrationMode && skipReprobateKit;
 
     onComplete({
       name: charName,
@@ -1606,9 +1634,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       traits: charTraits,
       elite_advances: selectedEliteAdvances,
       influence: finalInfluence,
-      weapons: skipKit ? [] : kitWeapons,
-      armor: skipKit ? [] : kitArmor,
-      inventory: skipKit ? [] : kitInventory,
+      weapons: kitWeapons,
+      armor: kitArmor,
+      inventory: kitInventory,
       chargen_log: chargenLog,
     });
   };
@@ -1724,8 +1752,10 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
   // Step 7: Kit validation
   const isOgryn = selectedEliteAdvances.includes('Ogryn');
-  const step7Valid = (isMigrationMode && skipReprobateKit)
-    ? true
+  const step7Valid = isMigrationMode
+    ? ((!kitIncludeRanged || isOgryn || !!kitRangedChoice)
+      && (!kitIncludeMelee || !!kitMeleeChoice)
+      && (!kitIncludeGrenades || isOgryn || !!kitGrenadeChoice))
     : (isOgryn
       ? !!kitMeleeChoice
       : (!!kitRangedChoice && !!kitMeleeChoice && !!kitGrenadeChoice));
@@ -2012,7 +2042,10 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                     setBurnedFateForDivination(false);
                     setBurnedFateForPointBuy(false);
                   } else {
-                    setSkipReprobateKit(false);
+                    setKitIncludeRanged(true);
+                    setKitIncludeMelee(true);
+                    setKitIncludeGrenades(true);
+                    setKitSelectedItems({});
                     setMigrationTotalXp('');
                   }
                 }}
@@ -2023,7 +2056,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                   🔄 Migrating an Existing Character (e.g. from Roll20)
                 </div>
                 <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: 2, lineHeight: 1.4 }}>
-                  Pick your existing Divination freely (no Fate Point burn), enter your current stats/Fate/XP directly, and optionally skip the default Reprobate starter kit. Flagged as Migrated for GM audit.
+                  Pick your existing Divination freely (no Fate Point burn), enter your current stats/Fate/XP directly (without auto-adding Regiment stat bonuses), and select which pieces of the Reprobate starter kit you still have. Flagged as Migrated for GM audit.
                 </div>
               </div>
             </label>
@@ -3156,8 +3189,10 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       {step === 5 && (
         <div>
           <h2 style={{ marginBottom: 'var(--space-md)' }}>Enter Characteristics</h2>
-          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)' }}>
-            Roll characteristics, allocate 160 points (burning 1 Fate Point), or enter values manually. Regiment modifiers (+3 WS/BS/AG/INT, +5 S) are applied automatically.
+          <p style={{ fontSize: '0.8rem', color: isMigrationMode ? '#38bdf8' : 'var(--text-secondary)', marginBottom: 'var(--space-sm)' }}>
+            {isMigrationMode
+              ? '🔄 Migration Mode: Enter your current Roll20 characteristic values directly. Automatic Regiment, Divination, Gender, Gene-Enhanced, and Elite Advance stat modifiers are NOT added.'
+              : 'Roll characteristics, allocate 160 points (burning 1 Fate Point), or enter values manually. Regiment modifiers (+3 WS/BS/AG/INT, +5 S) are applied automatically.'}
           </p>
           
           <div style={{ display: 'flex', gap: 'var(--space-sm)', marginBottom: 'var(--space-md)', flexWrap: 'wrap' }}>
@@ -3417,7 +3452,50 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       )}
 
       {/* Step 7: Kit */}
-      {step === 7 && (
+      {step === 7 && (() => {
+        const standardKitItems: { name: string; label: string }[] = [
+          { name: 'Flak Helmet', label: 'Flak Helmet (Common)' },
+          { name: 'Flak Vest', label: 'Flak Vest (Common)' },
+          { name: 'Backpack', label: 'Backpack' },
+          { name: 'Field Suture', label: 'Field Suture' },
+          { name: 'Filtration Plugs', label: 'Filtration Plugs (Poor)' },
+          { name: 'Injector with Stimm', label: 'Injector with Stimm' },
+          { name: 'Photo-visor', label: 'Photo-visor' },
+          { name: 'G-1289 Shock Collar', label: 'G-1289 Shock Collar' },
+          { name: 'G-1289 Field Uniform', label: 'G-1289 Field Uniform' },
+          { name: 'Micro-bead', label: 'Micro-bead (Poor)' },
+          { name: "Prisoners' Jumpsuit", label: "Prisoners' Jumpsuit (Poor)" },
+          { name: 'Ration Packs', label: 'Ration Packs (x3)' },
+          { name: 'Stablight', label: 'Stablight' },
+          { name: 'Cognomen Barcode', label: 'Cognomen Barcode' },
+          ...(!isOgryn ? [
+            { name: 'G-1289 Munitorum Manual', label: 'G-1289 Munitorum Manual' },
+            { name: "G-1289 Operative's Uplifting Primer", label: "G-1289 Operative's Uplifting Primer" },
+          ] : []),
+          ...(selectedEliteAdvances.includes('Psyker') ? [
+            { name: 'Psy Focus', label: 'Psy Focus' },
+          ] : []),
+        ];
+
+        const selectAllKit = () => {
+          setKitIncludeRanged(true);
+          setKitIncludeMelee(true);
+          setKitIncludeGrenades(true);
+          const next: Record<string, boolean> = {};
+          for (const item of standardKitItems) next[item.name] = true;
+          setKitSelectedItems(next);
+        };
+
+        const deselectAllKit = () => {
+          setKitIncludeRanged(false);
+          setKitIncludeMelee(false);
+          setKitIncludeGrenades(false);
+          const next: Record<string, boolean> = {};
+          for (const item of standardKitItems) next[item.name] = false;
+          setKitSelectedItems(next);
+        };
+
+        return (
         <div>
           <h2 style={{ marginBottom: 'var(--space-md)' }}>Kit Assignment</h2>
           {isMigrationMode && (
@@ -3428,37 +3506,64 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 borderRadius: 'var(--radius-md, 8px)',
                 border: '1px solid rgba(56, 189, 248, 0.45)',
                 background: 'rgba(56, 189, 248, 0.08)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
               }}
             >
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.82rem', fontWeight: 600, color: '#38bdf8' }}>
-                <input
-                  type="checkbox"
-                  checked={skipReprobateKit}
-                  onChange={e => setSkipReprobateKit(e.target.checked)}
-                />
-                <span>Skip default Reprobate Starter Kit (I already replaced/upgraded my gear on Roll20)</span>
-              </label>
+              <div>
+                <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#38bdf8' }}>
+                  🔄 Select which pieces will go to your kit
+                </div>
+                <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: 2 }}>
+                  Keep the Reprobate starter pieces you still own and uncheck anything you&apos;ve replaced or lost.
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button type="button" className="btn btn--secondary" style={{ fontSize: '0.72rem', padding: '4px 10px' }} onClick={selectAllKit}>
+                  Select All
+                </button>
+                <button type="button" className="btn btn--secondary" style={{ fontSize: '0.72rem', padding: '4px 10px' }} onClick={deselectAllKit}>
+                  Deselect All
+                </button>
+              </div>
             </div>
           )}
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-md)' }}>
-            {isMigrationMode && skipReprobateKit
-              ? 'Default Reprobate weapons, armor, and kit items will be skipped — click Next to continue and add your exact gear from the Gear tab after creation.'
-              : 'As a newly minted Reprobate, you are issued standard gear. Choose your preferred weapons below.'}
-          </p>
+          {!isMigrationMode && (
+            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-md)' }}>
+              As a newly minted Reprobate, you are issued standard gear. Choose your preferred weapons below.
+            </p>
+          )}
 
-          {!(isMigrationMode && skipReprobateKit) && (
-          <>
           <div style={{ marginBottom: 'var(--space-lg)' }}>
-            <div className="stat-edit-form__label">Ranged Weapon</div>
+            <label className="stat-edit-form__label" style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: isMigrationMode ? 'pointer' : undefined }}>
+              {isMigrationMode && (
+                <input
+                  type="checkbox"
+                  checked={kitIncludeRanged}
+                  onChange={e => setKitIncludeRanged(e.target.checked)}
+                />
+              )}
+              <span>Ranged Weapon</span>
+            </label>
             {isOgryn ? (
-              <div style={{ fontSize: '0.85rem', padding: '12px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)' }}>
+              <div style={{ fontSize: '0.85rem', padding: '12px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-md)', opacity: isMigrationMode && !kitIncludeRanged ? 0.45 : 1 }}>
                 <strong>Melee Attached Ripper Gun</strong> <span style={{ opacity: 0.6 }}>(Ogryn Standard Issue)</span>
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, opacity: isMigrationMode && !kitIncludeRanged ? 0.45 : 1 }}>
                 {['Stub Automatic', 'Stub Carbine', 'Double Barrel Shotgun', 'Shotgun', 'Heavy Stubber'].map(w => (
-                  <label key={w} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', cursor: 'pointer' }}>
-                    <input type="radio" name="kitRanged" value={w} checked={kitRangedChoice === w} onChange={(e) => setKitRangedChoice(e.target.value)} />
+                  <label key={w} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', cursor: isMigrationMode && !kitIncludeRanged ? 'not-allowed' : 'pointer' }}>
+                    <input
+                      type="radio"
+                      name="kitRanged"
+                      value={w}
+                      disabled={isMigrationMode && !kitIncludeRanged}
+                      checked={kitRangedChoice === w}
+                      onChange={(e) => setKitRangedChoice(e.target.value)}
+                    />
                     {w} <span style={{ opacity: 0.6 }}>{w === 'Heavy Stubber' ? '(Poor, w/ Red Dot Laser, Silencer)' : '(Common, w/ Red Dot Laser, Silencer)'}</span>
                   </label>
                 ))}
@@ -3467,8 +3572,23 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
           </div>
 
           <div style={{ marginBottom: 'var(--space-lg)' }}>
-            <div className="stat-edit-form__label">Melee Weapon</div>
-            <select className="input" value={kitMeleeChoice} onChange={(e) => setKitMeleeChoice(e.target.value)} style={{ width: '100%', maxWidth: 300 }}>
+            <label className="stat-edit-form__label" style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: isMigrationMode ? 'pointer' : undefined }}>
+              {isMigrationMode && (
+                <input
+                  type="checkbox"
+                  checked={kitIncludeMelee}
+                  onChange={e => setKitIncludeMelee(e.target.checked)}
+                />
+              )}
+              <span>Melee Weapon</span>
+            </label>
+            <select
+              className="input"
+              value={kitMeleeChoice}
+              disabled={isMigrationMode && !kitIncludeMelee}
+              onChange={(e) => setKitMeleeChoice(e.target.value)}
+              style={{ width: '100%', maxWidth: 300, opacity: isMigrationMode && !kitIncludeMelee ? 0.45 : 1 }}
+            >
               <option value="">-- Choose Melee Weapon --</option>
               <option value="Knife (Mono)">Knife (Mono)</option>
               {['Axe', 'Brass Knuckles', "Cat o' Nine Tails", 'Entrenching Tool', 'Knife', 'Light Shield', 'Punch/Push Dagger', 'Shield', 'Short Sword', 'Spear', 'Staff', 'Sword', 'Truncheon', 'Warknife'].map(w => (
@@ -3479,14 +3599,37 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
           {!isOgryn && (
             <div style={{ marginBottom: 'var(--space-lg)' }}>
-              <div className="stat-edit-form__label">Grenades</div>
-              <div style={{ display: 'flex', gap: 16 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', cursor: 'pointer' }}>
-                  <input type="radio" name="kitGrenade" value="Frag" checked={kitGrenadeChoice === 'Frag'} onChange={() => setKitGrenadeChoice('Frag')} />
+              <label className="stat-edit-form__label" style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: isMigrationMode ? 'pointer' : undefined }}>
+                {isMigrationMode && (
+                  <input
+                    type="checkbox"
+                    checked={kitIncludeGrenades}
+                    onChange={e => setKitIncludeGrenades(e.target.checked)}
+                  />
+                )}
+                <span>Grenades</span>
+              </label>
+              <div style={{ display: 'flex', gap: 16, opacity: isMigrationMode && !kitIncludeGrenades ? 0.45 : 1 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', cursor: isMigrationMode && !kitIncludeGrenades ? 'not-allowed' : 'pointer' }}>
+                  <input
+                    type="radio"
+                    name="kitGrenade"
+                    value="Frag"
+                    disabled={isMigrationMode && !kitIncludeGrenades}
+                    checked={kitGrenadeChoice === 'Frag'}
+                    onChange={() => setKitGrenadeChoice('Frag')}
+                  />
                   Frag Grenades (x2)
                 </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', cursor: 'pointer' }}>
-                  <input type="radio" name="kitGrenade" value="Stun" checked={kitGrenadeChoice === 'Stun'} onChange={() => setKitGrenadeChoice('Stun')} />
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', cursor: isMigrationMode && !kitIncludeGrenades ? 'not-allowed' : 'pointer' }}>
+                  <input
+                    type="radio"
+                    name="kitGrenade"
+                    value="Stun"
+                    disabled={isMigrationMode && !kitIncludeGrenades}
+                    checked={kitGrenadeChoice === 'Stun'}
+                    onChange={() => setKitGrenadeChoice('Stun')}
+                  />
                   Stun Grenades (x2)
                 </label>
               </div>
@@ -3494,31 +3637,30 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
           )}
 
           <div>
-            <div className="stat-edit-form__label">Standard Issue Gear (Auto-Granted)</div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 16px', fontSize: '0.8rem', opacity: 0.8 }}>
-              <div>✓ Flak Helmet (Common)</div>
-              <div>✓ Flak Vest (Common)</div>
-              <div>✓ Backpack</div>
-              <div>✓ Field Suture</div>
-              <div>✓ Filtration Plugs (Poor)</div>
-              <div>✓ Injector with Stimm</div>
-              <div>✓ Photo-visor</div>
-              <div>✓ G-1289 Shock Collar</div>
-              <div>✓ G-1289 Field Uniform</div>
-              <div>✓ Micro-bead (Poor)</div>
-              <div>✓ Prisoners' Jumpsuit (Poor)</div>
-              <div>✓ Ration Packs (x3)</div>
-              <div>✓ Stablight</div>
-              <div>✓ Cognomen Barcode</div>
-              {!isOgryn && <div>✓ G-1289 Munitorum Manual</div>}
-              {!isOgryn && <div>✓ G-1289 Operative's Uplifting Primer</div>}
-              {selectedEliteAdvances.includes('Psyker') && <div>✓ Psy Focus</div>}
+            <div className="stat-edit-form__label">
+              {isMigrationMode ? 'Standard Issue Armor & Gear (Check items to include)' : 'Standard Issue Gear (Auto-Granted)'}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px 16px', fontSize: '0.8rem', opacity: isMigrationMode ? 1 : 0.8 }}>
+              {standardKitItems.map(item => {
+                const checked = kitSelectedItems[item.name] !== false;
+                return isMigrationMode ? (
+                  <label key={item.name} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', opacity: checked ? 1 : 0.45 }}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={e => setKitSelectedItems(prev => ({ ...prev, [item.name]: e.target.checked }))}
+                    />
+                    <span>{item.label}</span>
+                  </label>
+                ) : (
+                  <div key={item.name}>✓ {item.label}</div>
+                );
+              })}
             </div>
           </div>
-          </>
-          )}
         </div>
-      )}
+        );
+      })()}
 
       {/* Step 8: Review */}
       {step === 8 && (
@@ -3620,12 +3762,18 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
             </div>
 
             <div style={{ marginTop: 'var(--space-sm)' }}>
-              <div className="stat-edit-form__label">Characteristics (including Regiment modifiers)</div>
+              <div className="stat-edit-form__label">
+                {isMigrationMode
+                  ? 'Characteristics (Migration Mode — no Regiment bonuses added)'
+                  : 'Characteristics (including Regiment modifiers)'}
+              </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {CHAR_ABBREVS.map(a => {
                   let regMod = 0;
-                  if (a === 'WS' || a === 'BS' || a === 'AG' || a === 'INT') regMod = 3;
-                  if (a === 'S') regMod = 5;
+                  if (!isMigrationMode) {
+                    if (a === 'WS' || a === 'BS' || a === 'AG' || a === 'INT') regMod = 3;
+                    if (a === 'S') regMod = 5;
+                  }
                   
                   return (
                     <span key={a} style={{ fontSize: '0.85rem' }}>
@@ -3687,7 +3835,12 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
             <div style={{ marginTop: 'var(--space-md)', padding: 'var(--space-md)', background: 'rgba(34, 197, 94, 0.08)', border: '1px solid rgba(34, 197, 94, 0.3)', borderRadius: 'var(--radius-md)' }}>
               <div className="stat-edit-form__label" style={{ color: 'var(--color-success, #22c55e)' }}>The Regiment and You (Reprobate-Class Operative Package)</div>
               <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', lineHeight: 1.55, display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div><strong style={{ color: 'var(--text-color)' }}>Characteristics:</strong> +3 WS, +3 BS, +5 S, +3 AG, +3 INT</div>
+                <div>
+                  <strong style={{ color: 'var(--text-color)' }}>Characteristics:</strong>{' '}
+                  {isMigrationMode
+                    ? <span style={{ color: '#38bdf8' }}>Skipped in Migration Mode (current stats entered directly)</span>
+                    : '+3 WS, +3 BS, +5 S, +3 AG, +3 INT'}
+                </div>
                 <div><strong style={{ color: 'var(--text-color)' }}>Skills (stack up to Rank 3 / +20):</strong> Athletics, Awareness (2 Ranks), Navigate (Surface), Stealth</div>
 
                 {/* Regiment Aptitude Choice */}
@@ -3769,7 +3922,17 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 </div>
 
                 <div><strong style={{ color: 'var(--text-color)' }}>Other Talents:</strong> Combat Formation, Takedown, Weapon Training (Solid Projectile, Low-Tech)</div>
-                <div><strong style={{ color: 'var(--text-color)' }}>Gear:</strong> G-1289 Shock Collar, G-1289 Field Uniform{!selectedEliteAdvances.includes('Ogryn') ? ", G-1289 Munitorum Manual, G-1289 Operative's Uplifting Primer" : ""}</div>
+                <div>
+                  <strong style={{ color: 'var(--text-color)' }}>Gear:</strong>{' '}
+                  {(() => {
+                    const regGear = [
+                      'G-1289 Shock Collar',
+                      'G-1289 Field Uniform',
+                      ...(!selectedEliteAdvances.includes('Ogryn') ? ['G-1289 Munitorum Manual', "G-1289 Operative's Uplifting Primer"] : []),
+                    ].filter(name => !isMigrationMode || kitSelectedItems[name] !== false);
+                    return regGear.length > 0 ? regGear.join(', ') : <span style={{ opacity: 0.6 }}>None selected</span>;
+                  })()}
+                </div>
                 <div>
                   <strong style={{ color: 'var(--text-color)' }}>Special Rules (added as Traits):</strong>{' '}
                   {REGIMENT_SPECIAL_RULES.map(r => r.name).join(', ')}
