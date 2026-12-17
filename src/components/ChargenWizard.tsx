@@ -363,6 +363,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
   const [kitGrenadeChoice, setKitGrenadeChoice] = useState<'Frag' | 'Stun' | ''>('');
 
   // Wizard state
+  const [isMigrationMode, setIsMigrationMode] = useState(false);
+  const [migrationTotalXp, setMigrationTotalXp] = useState<string>('');
+  const [skipReprobateKit, setSkipReprobateKit] = useState(false);
   const [charName, setCharName] = useState('');
   const [selHomeworld, setSelHomeworld] = useState<any>(null);
   const [hwAptChoice, setHwAptChoice] = useState<string>('');
@@ -834,14 +837,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       ? (isSanctionedStart ? 2 : 1) + (hwAltActive && hwAlt?.psyRatingBonus ? hwAlt.psyRatingBonus : 0)
       : 4;
     const effectivePsychicPotential = isPsykerSelected ? Math.max(minStartingPotential, psychicPotential) : 4;
-    const burnedFateForPr5 = isPsykerSelected && effectivePsychicPotential === 5;
+    const burnedFateForPr5 = isPsykerSelected && effectivePsychicPotential === 5 && !(isMigrationMode && fateManual.trim() !== '');
     const finalFate = Math.max(
       0,
       (fateManual ? parseInt(fateManual) : (rolledFate ?? (parseInt(selHomeworld?.fate) || 0)))
-        + (burnedFateForDivination ? -1 : 0)
-        + (burnedFateForPointBuy ? -1 : 0)
+        + (burnedFateForDivination && !isMigrationMode ? -1 : 0)
+        + (burnedFateForPointBuy && !isMigrationMode ? -1 : 0)
         + (burnedFateForPr5 ? -1 : 0)
-        + (parsedDiv?.fate || 0)
+        + (isMigrationMode && fateManual.trim() !== '' ? 0 : (parsedDiv?.fate || 0))
     );
     const finalWounds = (woundsManual ? parseInt(woundsManual) : (rolledWounds ?? 10)) + (parsedDiv?.wounds || 0);
     const finalInsanity = (insanityManual ? parseInt(insanityManual) : (rolledInsanity ?? 0)) + (parsedDiv?.insanity || 0);
@@ -1553,6 +1556,8 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
     const chargenLog = {
       createdAt: new Date().toISOString(),
+      isMigration: isMigrationMode,
+      skipReprobateKit: isMigrationMode && skipReprobateKit,
       homeworld: selHomeworld ? (selHomeworld.variant === '-' ? selHomeworld.name : `${selHomeworld.name} — ${selHomeworld.variant}`) : null,
       background: selBackground?.name || null,
       role: selRole?.name || null,
@@ -1577,13 +1582,19 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       hasManualEntry,
     };
 
+    const resolvedFinalXp =
+      isMigrationMode && migrationTotalXp.trim() !== '' && Number.isFinite(parseInt(migrationTotalXp, 10))
+        ? Math.max(0, parseInt(migrationTotalXp, 10))
+        : finalTotalXp;
+    const skipKit = isMigrationMode && skipReprobateKit;
+
     onComplete({
       name: charName,
       characteristics: finalStats,
       aptitudes: dedupApts,
       skills: Array.from(skillSet.values()),
       talents: enrichedTalents,
-      total_xp: finalTotalXp,
+      total_xp: resolvedFinalXp,
       fate_points_max: finalFate,
       wounds: adjustedWounds,
       insanity_points: finalInsanity,
@@ -1593,9 +1604,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       traits: charTraits,
       elite_advances: selectedEliteAdvances,
       influence: finalInfluence,
-      weapons: kitWeapons,
-      armor: kitArmor,
-      inventory: kitInventory,
+      weapons: skipKit ? [] : kitWeapons,
+      armor: skipKit ? [] : kitArmor,
+      inventory: skipKit ? [] : kitInventory,
       chargen_log: chargenLog,
     });
   };
@@ -1711,9 +1722,11 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
   // Step 7: Kit validation
   const isOgryn = selectedEliteAdvances.includes('Ogryn');
-  const step7Valid = isOgryn 
-    ? !!kitMeleeChoice 
-    : (!!kitRangedChoice && !!kitMeleeChoice && !!kitGrenadeChoice);
+  const step7Valid = (isMigrationMode && skipReprobateKit)
+    ? true
+    : (isOgryn
+      ? !!kitMeleeChoice
+      : (!!kitRangedChoice && !!kitMeleeChoice && !!kitGrenadeChoice));
 
 
   const rollCharacteristics = () => {
@@ -1975,6 +1988,44 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               </div>
             </div>
           )}
+
+          {/* Roll20 / Existing Character Migration Toggle */}
+          <div
+            style={{
+              marginTop: 'var(--space-md)',
+              padding: '10px 12px',
+              borderRadius: 'var(--radius-md, 8px)',
+              border: `1px solid ${isMigrationMode ? 'rgba(56, 189, 248, 0.55)' : 'var(--border-color)'}`,
+              background: isMigrationMode ? 'rgba(56, 189, 248, 0.08)' : 'rgba(255,255,255,0.02)',
+            }}
+          >
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={isMigrationMode}
+                onChange={e => {
+                  const next = e.target.checked;
+                  setIsMigrationMode(next);
+                  if (next) {
+                    setBurnedFateForDivination(false);
+                    setBurnedFateForPointBuy(false);
+                  } else {
+                    setSkipReprobateKit(false);
+                    setMigrationTotalXp('');
+                  }
+                }}
+                style={{ marginTop: 3 }}
+              />
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.84rem', color: isMigrationMode ? '#38bdf8' : 'var(--text-primary)' }}>
+                  🔄 Migrating an Existing Character (e.g. from Roll20)
+                </div>
+                <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: 2, lineHeight: 1.4 }}>
+                  Pick your existing Divination freely (no Fate Point burn), enter your current stats/Fate/XP directly, and optionally skip the default Reprobate starter kit. Flagged as Migrated for GM audit.
+                </div>
+              </div>
+            </label>
+          </div>
         </div>
       )}
 
@@ -3278,27 +3329,33 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         <div>
           <h2 style={{ marginBottom: 'var(--space-sm)' }}>Divination</h2>
           <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-md)' }}>
-            Roll 1d100 to receive your prophecy. You may choose to burn 1 Fate Point to select your divination instead.
+            {isMigrationMode
+              ? '🔄 Migration Mode: Select your existing Divination from Roll20 below — no Fate Point will be burned.'
+              : 'Roll 1d100 to receive your prophecy. You may choose to burn 1 Fate Point to select your divination instead.'}
           </p>
 
           {!divinationRolled ? (
-            <div style={{ display: 'flex', gap: 'var(--space-sm)', alignItems: 'center' }}>
-              <button className="btn btn--primary" onClick={() => {
-                const roll = Math.floor(Math.random() * 100) + 1;
-                const div = divinationsData.find(d => roll >= d.min && roll <= d.max);
-                if (div) setDivinationRolled(div);
-              }}>Roll 1d100</button>
+            <div style={{ display: 'flex', gap: 'var(--space-sm)', alignItems: 'center', flexWrap: 'wrap' }}>
+              {!isMigrationMode && (
+                <button className="btn btn--primary" onClick={() => {
+                  const roll = Math.floor(Math.random() * 100) + 1;
+                  const div = divinationsData.find(d => roll >= d.min && roll <= d.max);
+                  if (div) setDivinationRolled(div);
+                }}>Roll 1d100</button>
+              )}
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: isMigrationMode ? 1 : undefined }}>
                 <select className="input" onChange={e => {
                   if (!e.target.value) return;
                   const div = divinationsData.find(d => d.rangeString === e.target.value);
                   if (div) {
                     setDivinationRolled(div);
-                    setBurnedFateForDivination(true); // Burn 1 fate point
+                    setBurnedFateForDivination(!isMigrationMode);
                   }
                 }} value="">
-                  <option value="">Burn 1 Fate Point to choose...</option>
+                  <option value="">
+                    {isMigrationMode ? 'Select your existing Divination (free)...' : 'Burn 1 Fate Point to choose...'}
+                  </option>
                   {divinationsData.map(d => (
                     <option key={d.rangeString} value={d.rangeString}>{d.rangeString}: {d.prophecy}</option>
                   ))}
@@ -3359,8 +3416,30 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       {step === 7 && (
         <div>
           <h2 style={{ marginBottom: 'var(--space-md)' }}>Kit Assignment</h2>
+          {isMigrationMode && (
+            <div
+              style={{
+                marginBottom: 'var(--space-md)',
+                padding: '10px 12px',
+                borderRadius: 'var(--radius-md, 8px)',
+                border: '1px solid rgba(56, 189, 248, 0.45)',
+                background: 'rgba(56, 189, 248, 0.08)',
+              }}
+            >
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: '0.82rem', fontWeight: 600, color: '#38bdf8' }}>
+                <input
+                  type="checkbox"
+                  checked={skipReprobateKit}
+                  onChange={e => setSkipReprobateKit(e.target.checked)}
+                />
+                <span>Skip default Reprobate Starter Kit (I already replaced/upgraded my gear on Roll20)</span>
+              </label>
+            </div>
+          )}
           <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-md)' }}>
-            As a newly minted Reprobate, you are issued standard gear. Choose your preferred weapons below.
+            {isMigrationMode && skipReprobateKit
+              ? 'Default Reprobate weapons, armor, and kit items will be skipped — you can add your exact gear from the Gear tab after creation.'
+              : 'As a newly minted Reprobate, you are issued standard gear. Choose your preferred weapons below.'}
           </p>
 
           <div style={{ marginBottom: 'var(--space-lg)' }}>
@@ -3557,6 +3636,42 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
             {burnedFateForPointBuy && (
               <div className="skill-row" style={{ color: '#fcd34d', marginTop: 'var(--space-xs)' }}>
                 <strong>🔥 Point Allocation:</strong> <span style={{ marginLeft: 8 }}>1 Fate Point burned for 160-point allocation</span>
+              </div>
+            )}
+
+            {isMigrationMode && (
+              <div
+                style={{
+                  marginTop: 'var(--space-md)',
+                  padding: '10px 12px',
+                  borderRadius: 'var(--radius-md, 8px)',
+                  border: '1px solid rgba(56, 189, 248, 0.45)',
+                  background: 'rgba(56, 189, 248, 0.08)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '0.82rem', color: '#38bdf8' }}>
+                    🔄 Migration Mode — Current Total XP
+                  </div>
+                  <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                    Enter your character&apos;s current Total XP from Roll20 (leave blank for default starting XP).
+                  </div>
+                </div>
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  step={50}
+                  style={{ width: 120 }}
+                  placeholder="e.g. 4500"
+                  value={migrationTotalXp}
+                  onChange={e => setMigrationTotalXp(e.target.value)}
+                />
               </div>
             )}
 
