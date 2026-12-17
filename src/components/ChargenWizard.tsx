@@ -313,7 +313,7 @@ function pointBuyCostForValue(val: number): number {
 }
 
 const DEFAULT_POINT_BUY_STATS: Record<string, number> = {
-  WS: 22, BS: 22, S: 22, T: 22, AG: 22, INT: 22, PER: 22, WP: 22, FEL: 22
+  WS: 22, BS: 22, S: 22, T: 22, AG: 22, INT: 22, PER: 22, WP: 22, FEL: 22, INF: 22
 };
 
 export default function ChargenWizard({ onComplete, onCancel }: Props) {
@@ -368,7 +368,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
   // Wizard state
   const [isMigrationMode, setIsMigrationMode] = useState(false);
+  const [migrationModeLocked, setMigrationModeLocked] = useState(false);
   const [migrationTotalXp, setMigrationTotalXp] = useState<string>('');
+
+  useEffect(() => {
+    if (step > 0 && !migrationModeLocked) {
+      setMigrationModeLocked(true);
+    }
+  }, [step, migrationModeLocked]);
   const [charName, setCharName] = useState('');
   const [selHomeworld, setSelHomeworld] = useState<any>(null);
   const [hwAptChoice, setHwAptChoice] = useState<string>('');
@@ -1744,11 +1751,22 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     return allSkills && allTalents && aptOk;
   });
 
-  // Step 5: all stats entered + WP >= 40 if Psyker without Mystic/Psi-Hound (both recommend WP 35+)
-  const allStatsEntered = CHAR_ABBREVS.every(a => charStats[a] && charStats[a] > 0);
+  // Step 5: all stats entered + WP >= 40 if Psyker without Mystic/Psi-Hound + all resource rolls when not migrating
+  const allStatsEntered = CHAR_ABBREVS.every(a =>
+    a === 'INF'
+      ? (charStats[a] !== undefined && charStats[a] >= 0)
+      : (charStats[a] !== undefined && charStats[a] > 0)
+  );
   const psykerWithoutMystic = selectedEliteAdvances.includes('Psyker') && selRole?.name !== 'Mystic' && selRole?.name !== 'Psi-Hound';
   const wpMeetsRequirement = !psykerWithoutMystic || (charStats['WP'] || 0) >= 40;
-  const step5Valid = allStatsEntered && wpMeetsRequirement;
+  const isRoguePsykerStep5 = selectedEliteAdvances.includes('Psyker') && !selBackground?.name?.includes('Telepathica');
+  const resourcesRolled = isMigrationMode || (
+    rolledFate !== null &&
+    rolledWounds !== null &&
+    rolledInsanity !== null &&
+    (!isRoguePsykerStep5 || rolledRogueCorruption !== null)
+  );
+  const step5Valid = allStatsEntered && wpMeetsRequirement && resourcesRolled;
 
   // Step 7: Kit validation
   const isOgryn = selectedEliteAdvances.includes('Ogryn');
@@ -2031,11 +2049,13 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               background: isMigrationMode ? 'rgba(56, 189, 248, 0.08)' : 'rgba(255,255,255,0.02)',
             }}
           >
-            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}>
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: migrationModeLocked ? 'not-allowed' : 'pointer', opacity: migrationModeLocked ? 0.7 : 1 }}>
               <input
                 type="checkbox"
                 checked={isMigrationMode}
+                disabled={migrationModeLocked}
                 onChange={e => {
+                  if (migrationModeLocked) return;
                   const next = e.target.checked;
                   setIsMigrationMode(next);
                   if (next) {
@@ -2047,6 +2067,11 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                     setKitIncludeGrenades(true);
                     setKitSelectedItems({});
                     setMigrationTotalXp('');
+                    setFateManual('');
+                    setWoundsManual('');
+                    setInsanityManual('');
+                    setRogueCorruptionManual('');
+                    setCharStats(rollerAppliedStats ? { ...rollerAppliedStats } : {});
                   }
                 }}
                 style={{ marginTop: 3 }}
@@ -2054,6 +2079,11 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               <div>
                 <div style={{ fontWeight: 700, fontSize: '0.84rem', color: isMigrationMode ? '#38bdf8' : 'var(--text-primary)' }}>
                   🔄 Migrating an Existing Character (e.g. from Roll20)
+                  {migrationModeLocked && (
+                    <span style={{ marginLeft: 8, fontSize: '0.7rem', fontWeight: 600, color: '#fbbf24' }}>
+                      🔒 Locked (cancel &amp; restart to change)
+                    </span>
+                  )}
                 </div>
                 <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: 2, lineHeight: 1.4 }}>
                   Pick your existing Divination freely (no Fate Point burn), enter your current stats/Fate/XP directly (without auto-adding Regiment stat bonuses), and select which pieces of the Reprobate starter kit you still have. Flagged as Migrated for GM audit.
@@ -3192,7 +3222,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
           <p style={{ fontSize: '0.8rem', color: isMigrationMode ? '#38bdf8' : 'var(--text-secondary)', marginBottom: 'var(--space-sm)' }}>
             {isMigrationMode
               ? '🔄 Migration Mode: Enter your current Roll20 characteristic values directly. Automatic Regiment, Divination, Gender, Gene-Enhanced, and Elite Advance stat modifiers are NOT added.'
-              : 'Roll characteristics, allocate 160 points (burning 1 Fate Point), or enter values manually. Regiment modifiers (+3 WS/BS/AG/INT, +5 S) are applied automatically.'}
+              : 'Roll characteristics or allocate 160 points (burning 1 Fate Point). Regiment modifiers (+3 WS/BS/AG/INT, +5 S) are applied automatically.'}
           </p>
           
           <div style={{ display: 'flex', gap: 'var(--space-sm)', marginBottom: 'var(--space-md)', flexWrap: 'wrap' }}>
@@ -3213,7 +3243,6 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 setPointBuyStats(prev => {
                   const next = { ...prev };
                   CHAR_ABBREVS.forEach(a => {
-                    if (a === 'INF') return;
                     const minVal = minusAbbrev === a ? 25 : 22;
                     const maxVal = plusAbbrevs.includes(a) ? 37 : 40;
                     next[a] = Math.max(minVal, Math.min(maxVal, next[a] || 22));
@@ -3241,9 +3270,29 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
             {CHAR_ABBREVS.map(abbrev => (
               <label key={abbrev} className="stat-edit-form__label" style={{ textAlign: 'center' }}>
                 <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>{abbrev}</span>
-                <input className="input" type="number" style={{ textAlign: 'center' }}
-                  value={charStats[abbrev] || ''} placeholder="00"
-                  onChange={e => setCharStats({ ...charStats, [abbrev]: parseInt(e.target.value) || 0 })} />
+                <input
+                  className="input"
+                  type="number"
+                  disabled={!isMigrationMode}
+                  title={!isMigrationMode ? 'Use Roll Characteristics or Allocate Points above (manual entry is only enabled in Migration Mode)' : undefined}
+                  style={{
+                    textAlign: 'center',
+                    opacity: !isMigrationMode ? 0.85 : 1,
+                    cursor: !isMigrationMode ? 'not-allowed' : undefined,
+                  }}
+                  value={charStats[abbrev] !== undefined ? charStats[abbrev] : ''}
+                  placeholder="00"
+                  onChange={e => {
+                    if (!isMigrationMode) return;
+                    const raw = e.target.value;
+                    setCharStats(prev => {
+                      const next = { ...prev };
+                      if (raw === '') delete next[abbrev];
+                      else next[abbrev] = parseInt(raw, 10) || 0;
+                      return next;
+                    });
+                  }}
+                />
               </label>
             ))}
           </div>
@@ -3251,9 +3300,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
           <h2 style={{ marginBottom: 'var(--space-sm)' }}>Fate & Wounds</h2>
           <div style={{ display: 'flex', gap: 'var(--space-md)', marginBottom: 'var(--space-sm)', flexWrap: 'wrap' }}>
             {/* Fate */}
-            <div style={{ flex: 1, minWidth: 140 }}>
+            <div style={{ flex: 1, minWidth: 190 }}>
               <div className="stat-edit-form__label">Fate (Base: {selHomeworld?.fate}, Bonus on {selHomeworld?.blessing})</div>
-              <div style={{ display: 'flex', gap: 4 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <button className="btn" disabled={rolledFate !== null} onClick={() => {
                   if (rolledFate !== null) return;
                   let threshold = parseInt((selHomeworld?.blessing || '').replace(/\D/g, '')) || 8;
@@ -3262,14 +3311,30 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                   setRolledFate((parseInt(selHomeworld?.fate) || 0) + bonus);
                   setFateManual('');
                 }}>{rolledFate !== null ? `Rolled (${rolledFate})` : 'Roll 1d10'}</button>
-                <input className="input" type="number" style={{ width: 65 }} placeholder="Manual" value={fateManual !== '' ? fateManual : (rolledFate ?? '')} onChange={e => setFateManual(e.target.value)} />
+                <input
+                  className="input"
+                  type="number"
+                  disabled={!isMigrationMode}
+                  title={!isMigrationMode ? 'Use Roll 1d10 (manual entry is only enabled in Migration Mode)' : undefined}
+                  style={{
+                    width: 92,
+                    minWidth: 84,
+                    flexShrink: 0,
+                    textAlign: 'center',
+                    opacity: !isMigrationMode ? 0.85 : 1,
+                    cursor: !isMigrationMode ? 'not-allowed' : undefined,
+                  }}
+                  placeholder={isMigrationMode ? 'Manual' : '—'}
+                  value={fateManual !== '' ? fateManual : (rolledFate ?? '')}
+                  onChange={e => { if (!isMigrationMode) return; setFateManual(e.target.value); }}
+                />
               </div>
             </div>
 
             {/* Wounds */}
-            <div style={{ flex: 1, minWidth: 140 }}>
+            <div style={{ flex: 1, minWidth: 180 }}>
               <div className="stat-edit-form__label">Wounds ({selHomeworld?.wounds})</div>
-              <div style={{ display: 'flex', gap: 4 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <button className="btn" disabled={rolledWounds !== null} onClick={() => {
                   if (rolledWounds !== null) return;
                   const wStr = selHomeworld?.wounds || '8+1d5';
@@ -3284,22 +3349,54 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                   }
                   setWoundsManual('');
                 }}>{rolledWounds !== null ? `Rolled (${rolledWounds})` : 'Roll'}</button>
-                <input className="input" type="number" style={{ width: 65 }} placeholder="Manual" value={woundsManual !== '' ? woundsManual : (rolledWounds ?? '')} onChange={e => setWoundsManual(e.target.value)} />
+                <input
+                  className="input"
+                  type="number"
+                  disabled={!isMigrationMode}
+                  title={!isMigrationMode ? 'Use Roll (manual entry is only enabled in Migration Mode)' : undefined}
+                  style={{
+                    width: 92,
+                    minWidth: 84,
+                    flexShrink: 0,
+                    textAlign: 'center',
+                    opacity: !isMigrationMode ? 0.85 : 1,
+                    cursor: !isMigrationMode ? 'not-allowed' : undefined,
+                  }}
+                  placeholder={isMigrationMode ? 'Manual' : '—'}
+                  value={woundsManual !== '' ? woundsManual : (rolledWounds ?? '')}
+                  onChange={e => { if (!isMigrationMode) return; setWoundsManual(e.target.value); }}
+                />
               </div>
             </div>
 
             {/* Insanity (Psycho-Indoctrination Trauma 1d10+5 for all characters, cumulative) */}
-            <div style={{ flex: 1, minWidth: 160 }}>
+            <div style={{ flex: 1, minWidth: 210 }}>
               <div className="stat-edit-form__label">
                 Insanity (1d10+5 Psycho-Indoctrination{selHomeworld?.special?.toLowerCase().includes('insanity') ? ' + Homeworld' : ''}, cumulative)
               </div>
-              <div style={{ display: 'flex', gap: 4 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <button className="btn" onClick={() => {
                   const roll = Math.floor(Math.random() * 10) + 1;
                   setRolledInsanity(prev => (prev ?? 0) + 5 + roll);
                   setInsanityManual('');
                 }}>{rolledInsanity !== null ? '+ Roll 1d10+5' : 'Roll 1d10+5'}</button>
-                <input className="input" type="number" style={{ width: 65 }} placeholder="Manual" value={insanityManual !== '' ? insanityManual : (rolledInsanity ?? '')} onChange={e => setInsanityManual(e.target.value)} />
+                <input
+                  className="input"
+                  type="number"
+                  disabled={!isMigrationMode}
+                  title={!isMigrationMode ? 'Use Roll 1d10+5 (manual entry is only enabled in Migration Mode)' : undefined}
+                  style={{
+                    width: 92,
+                    minWidth: 84,
+                    flexShrink: 0,
+                    textAlign: 'center',
+                    opacity: !isMigrationMode ? 0.85 : 1,
+                    cursor: !isMigrationMode ? 'not-allowed' : undefined,
+                  }}
+                  placeholder={isMigrationMode ? 'Manual' : '—'}
+                  value={insanityManual !== '' ? insanityManual : (rolledInsanity ?? '')}
+                  onChange={e => { if (!isMigrationMode) return; setInsanityManual(e.target.value); }}
+                />
               </div>
             </div>
 
@@ -3347,19 +3444,47 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
             {/* Rogue Psyker Corruption (conditionally shown) */}
             {selectedEliteAdvances.includes('Psyker') && !selBackground?.name?.includes('Telepathica') && (
-              <div style={{ flex: 1, minWidth: 140 }}>
+              <div style={{ flex: 1, minWidth: 190 }}>
                 <div className="stat-edit-form__label" style={{ color: 'var(--color-danger, #ef4444)' }}>Corruption (3d5, cumulative)</div>
-                <div style={{ display: 'flex', gap: 4 }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <button className="btn btn--danger" style={{ padding: '0.4rem 0.6rem' }} onClick={() => {
                     const roll = (Math.floor(Math.random() * 5) + 1) + (Math.floor(Math.random() * 5) + 1) + (Math.floor(Math.random() * 5) + 1);
                     setRolledRogueCorruption(prev => (prev ?? 0) + roll);
                     setRogueCorruptionManual('');
                   }}>{rolledRogueCorruption !== null ? '+ Roll 3d5' : 'Roll 3d5'}</button>
-                  <input className="input" type="number" style={{ width: 65 }} placeholder="Manual" value={rogueCorruptionManual !== '' ? rogueCorruptionManual : (rolledRogueCorruption ?? '')} onChange={e => setRogueCorruptionManual(e.target.value)} />
+                  <input
+                    className="input"
+                    type="number"
+                    disabled={!isMigrationMode}
+                    title={!isMigrationMode ? 'Use Roll 3d5 (manual entry is only enabled in Migration Mode)' : undefined}
+                    style={{
+                      width: 92,
+                      minWidth: 84,
+                      flexShrink: 0,
+                      textAlign: 'center',
+                      opacity: !isMigrationMode ? 0.85 : 1,
+                      cursor: !isMigrationMode ? 'not-allowed' : undefined,
+                    }}
+                    placeholder={isMigrationMode ? 'Manual' : '—'}
+                    value={rogueCorruptionManual !== '' ? rogueCorruptionManual : (rolledRogueCorruption ?? '')}
+                    onChange={e => { if (!isMigrationMode) return; setRogueCorruptionManual(e.target.value); }}
+                  />
                 </div>
               </div>
             )}
           </div>
+
+          {!isMigrationMode && !resourcesRolled && (
+            <div style={{ fontSize: '0.76rem', color: '#fbbf24', marginTop: 6 }}>
+              ⚠ Roll required before continuing:{' '}
+              {[
+                rolledFate === null ? 'Fate' : null,
+                rolledWounds === null ? 'Wounds' : null,
+                rolledInsanity === null ? 'Insanity' : null,
+                isRoguePsykerStep5 && rolledRogueCorruption === null ? 'Corruption' : null,
+              ].filter(Boolean).join(', ')}
+            </div>
+          )}
         </div>
       )}
 
@@ -4026,9 +4151,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         };
         const plusAbbrevs = [selHomeworld?.charPlus1, selHomeworld?.charPlus2].map(getAbbrev).filter(Boolean) as string[];
         const minusAbbrev = getAbbrev(selHomeworld?.charMinus);
-        const primaryStats = CHAR_ABBREVS.filter(a => a !== 'INF');
+        const allocStats = CHAR_ABBREVS;
 
-        const totalSpent = primaryStats.reduce((sum, a) => sum + pointBuyCostForValue(pointBuyStats[a] || 22), 0);
+        const totalSpent = allocStats.reduce((sum, a) => sum + pointBuyCostForValue(pointBuyStats[a] || 22), 0);
         const remaining = 160 - totalSpent;
 
         const nextStepCost = (cur: number) => {
@@ -4048,7 +4173,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               </div>
               <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-sm)' }}>
                 Start at 22 in each characteristic with <strong>160 points</strong> (22–25: 1 pt · 26–30: 2 pts · 31–35: 3 pts · 36–40: 4 pts).
-                Homeworld modifiers (+3 / –3) apply after allocation; final values stay between <strong>22</strong> and <strong>40</strong>.
+                Homeworld modifiers (+3 / –3) apply after allocation (22–40); <strong>INF</strong> then suffers the <strong>–20 Penal Soldier</strong> penalty.
               </p>
 
               <div style={{
@@ -4068,14 +4193,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: 'var(--space-md)' }}>
-                {primaryStats.map(a => {
+                {allocStats.map(a => {
                   const isPlus = plusAbbrevs.includes(a);
                   const isMinus = minusAbbrev === a;
                   const hwMod = isPlus ? 3 : isMinus ? -3 : 0;
                   const minAlloc = isMinus ? 25 : 22;
                   const maxAlloc = isPlus ? 37 : 40;
                   const cur = pointBuyStats[a] || minAlloc;
-                  const finalVal = cur + hwMod;
+                  const finalVal = a === 'INF' ? Math.max(0, cur + hwMod - 20) : cur + hwMod;
                   const upCost = nextStepCost(cur);
                   const canDec = cur > minAlloc;
                   const canInc = cur < maxAlloc && remaining >= upCost;
@@ -4091,10 +4216,11 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                       border: '1px solid var(--border-color)',
                       fontSize: '0.82rem',
                     }}>
-                      <div style={{ minWidth: 110 }}>
+                      <div style={{ minWidth: 135 }}>
                         <strong>{a}</strong>{' '}
                         {isPlus && <span style={{ color: '#86efac', fontSize: '0.72rem' }}>(+3 HW)</span>}
                         {isMinus && <span style={{ color: '#fca5a5', fontSize: '0.72rem' }}>(-3 HW)</span>}
+                        {a === 'INF' && <span style={{ color: '#fca5a5', fontSize: '0.72rem' }}>(-20 Penal)</span>}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <button
@@ -4128,7 +4254,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--space-sm)' }}>
                 <button className="btn" onClick={() => {
                   const reset: Record<string, number> = {};
-                  primaryStats.forEach(a => { reset[a] = minusAbbrev === a ? 25 : 22; });
+                  allocStats.forEach(a => { reset[a] = minusAbbrev === a ? 25 : 22; });
                   setPointBuyStats(reset);
                 }}>Reset</button>
                 <button
@@ -4136,9 +4262,10 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                   disabled={remaining < 0}
                   onClick={() => {
                     const applied: Record<string, number> = { ...charStats };
-                    primaryStats.forEach(a => {
+                    allocStats.forEach(a => {
                       const hwMod = plusAbbrevs.includes(a) ? 3 : minusAbbrev === a ? -3 : 0;
-                      applied[a] = (pointBuyStats[a] || 22) + hwMod;
+                      const val = (pointBuyStats[a] || 22) + hwMod;
+                      applied[a] = a === 'INF' ? Math.max(0, val - 20) : val;
                     });
                     setCharStats(applied);
                     setRollerAppliedStats({ ...applied });
