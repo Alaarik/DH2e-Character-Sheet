@@ -3,7 +3,7 @@ import { parseChoiceString, resolveAptitudeDuplicate, hasPickOne, ALL_APTITUDES,
 import { CHARACTERISTIC_APTITUDES } from '../data/advancementData';
 import { parseDivinationEffect, ParsedDivination } from '../data/divinationParser';
 import { createMagazine, getDefaultMagWeight } from '../data/magazineUtils';
-import { SPECIALIST_SKILL_OPTIONS, SpecialistSkillType } from '../data/specialistSkills';
+import { SPECIALIST_SKILL_OPTIONS } from '../data/specialistSkills';
 
 interface Props {
   onComplete: (data: any) => void;
@@ -449,12 +449,12 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
   const getPickOneOptions = (rawName: string): string[] | null => {
     const trimmed = String(rawName || '').trim();
-    const specTypes: SpecialistSkillType[] = [
+    const specTypes: Array<keyof typeof SPECIALIST_SKILL_OPTIONS> = [
       'Common Lore', 'Scholastic Lore', 'Forbidden Lore', 'Linguistics', 'Trade', 'Navigate', 'Operate'
     ];
     for (const st of specTypes) {
       if (trimmed.toLowerCase().startsWith(st.toLowerCase())) {
-        return SPECIALIST_SKILL_OPTIONS[st];
+        return [...SPECIALIST_SKILL_OPTIONS[st]];
       }
     }
     const baseName = trimmed.split('(')[0].trim().toLowerCase();
@@ -2724,7 +2724,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                                 }
                                 const isDup = priorApts.includes(chosen);
                                 if (!isDup) return null;
-                                const availChars = CHARACTERISTIC_APTITUDES.filter(ca => !baseApts.includes(ca) || ca === eaAptManual[ea.name]);
+                                const availChars = PRIMARY_CHARACTERISTICS.filter((ca: string) => !baseApts.includes(ca) || ca === eaAptManual[ea.name]);
                                 return (
                                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#fcd34d' }}>
                                     <span>(Duplicate → pick Characteristic Aptitude:</span>
@@ -2735,7 +2735,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                                       onChange={e => setEaAptManual(prev => ({ ...prev, [ea.name]: e.target.value }))}
                                     >
                                       <option value="">Select…</option>
-                                      {availChars.map(ca => <option key={ca} value={ca}>{ca}</option>)}
+                                      {availChars.map((ca: string) => <option key={ca} value={ca}>{ca}</option>)}
                                     </select>
                                     <span>)</span>
                                   </span>
