@@ -45,6 +45,7 @@ export interface CharacterSummary {
   discord_user_id?: string;
   owner_username?: string | null;
   chargen_has_manual?: boolean | null;
+  chargen_is_migration?: boolean;
   portrait_url: string | null;
   theme_color: string;
   psy_rating: number | null;

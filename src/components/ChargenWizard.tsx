@@ -846,8 +846,10 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         + (burnedFateForPr5 ? -1 : 0)
         + (isMigrationMode && fateManual.trim() !== '' ? 0 : (parsedDiv?.fate || 0))
     );
-    const finalWounds = (woundsManual ? parseInt(woundsManual) : (rolledWounds ?? 10)) + (parsedDiv?.wounds || 0);
-    const finalInsanity = (insanityManual ? parseInt(insanityManual) : (rolledInsanity ?? 0)) + (parsedDiv?.insanity || 0);
+    const finalWounds = (woundsManual ? parseInt(woundsManual) : (rolledWounds ?? 10))
+      + (isMigrationMode && woundsManual.trim() !== '' ? 0 : (parsedDiv?.wounds || 0));
+    const finalInsanity = (insanityManual ? parseInt(insanityManual) : (rolledInsanity ?? 0))
+      + (isMigrationMode && insanityManual.trim() !== '' ? 0 : (parsedDiv?.insanity || 0));
     
     // Calculate Corruption
     let baseCorruption = 0;
@@ -3296,10 +3298,12 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                     ))}
                   </select>
                   {curPot === 5 && (
-                    <div style={{ fontSize: '0.7rem', color: fateAfterPr5 < 1 ? '#f87171' : '#fbbf24', marginTop: 4 }}>
-                      {fateAfterPr5 < 1
-                        ? `⚠️ Burning 1 Fate Point leaves ${Math.max(0, fateAfterPr5)} Max Fate (check Fate roll/burns).`
-                        : `🔥 PR Potential 5 burns 1 Fate Point (${baseFatePreview} → ${fateAfterPr5} Max Fate).`}
+                    <div style={{ fontSize: '0.7rem', color: (isMigrationMode && fateManual.trim() !== '') ? '#38bdf8' : (fateAfterPr5 < 1 ? '#f87171' : '#fbbf24'), marginTop: 4 }}>
+                      {isMigrationMode && fateManual.trim() !== ''
+                        ? '🔄 Migration Mode: Manual Fate Points will be saved as entered (no additional PR5 Fate burn).'
+                        : fateAfterPr5 < 1
+                          ? `⚠️ Burning 1 Fate Point leaves ${Math.max(0, fateAfterPr5)} Max Fate (check Fate roll/burns).`
+                          : `🔥 PR Potential 5 burns 1 Fate Point (${baseFatePreview} → ${fateAfterPr5} Max Fate).`}
                     </div>
                   )}
                 </div>
@@ -3438,10 +3442,12 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
           )}
           <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-md)' }}>
             {isMigrationMode && skipReprobateKit
-              ? 'Default Reprobate weapons, armor, and kit items will be skipped — you can add your exact gear from the Gear tab after creation.'
+              ? 'Default Reprobate weapons, armor, and kit items will be skipped — click Next to continue and add your exact gear from the Gear tab after creation.'
               : 'As a newly minted Reprobate, you are issued standard gear. Choose your preferred weapons below.'}
           </p>
 
+          {!(isMigrationMode && skipReprobateKit) && (
+          <>
           <div style={{ marginBottom: 'var(--space-lg)' }}>
             <div className="stat-edit-form__label">Ranged Weapon</div>
             {isOgryn ? (
@@ -3509,6 +3515,8 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               {selectedEliteAdvances.includes('Psyker') && <div>✓ Psy Focus</div>}
             </div>
           </div>
+          </>
+          )}
         </div>
       )}
 

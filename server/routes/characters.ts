@@ -34,10 +34,12 @@ router.get('/', (req: Request, res: Response) => {
       ORDER BY COALESCE(u.username, c.discord_user_id), c.name
     `).all() as any[]).map(c => {
       let chargen_has_manual: boolean | null = null;
+      let chargen_is_migration = false;
       if (c.chargen_log) {
         try {
           const parsed = JSON.parse(c.chargen_log);
           chargen_has_manual = !!parsed.hasManualEntry;
+          chargen_is_migration = !!parsed.isMigration;
         } catch {}
       }
       let elite_advances: string[] = [];
@@ -48,7 +50,7 @@ router.get('/', (req: Request, res: Response) => {
         } catch {}
       }
       const { chargen_log: _omit, ...rest } = c;
-      return { ...rest, elite_advances, chargen_has_manual };
+      return { ...rest, elite_advances, chargen_has_manual, chargen_is_migration };
     });
     res.json(characters);
     return;
