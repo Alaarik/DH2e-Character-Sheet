@@ -64,6 +64,7 @@ function resolveRegimentAptitude(
   existingAptitudes: string[],
   primaryChoice: 'Fieldcraft' | 'Finesse',
   preferredAssoc: string,
+  forbidden: Set<string> = new Set(),
 ): {
   grantedAptitude: string | null;
   xpBonus: number;
@@ -72,39 +73,52 @@ function resolveRegimentAptitude(
   note: string | null;
 } {
   const has = (a: string) => existingAptitudes.includes(a);
-  const other: 'Fieldcraft' | 'Finesse' = primaryChoice === 'Fieldcraft' ? 'Finesse' : 'Fieldcraft';
+  const isAllowed = (a: string) => !forbidden.has(a.toLowerCase());
+  const effectivePrimary: 'Fieldcraft' | 'Finesse' = isAllowed(primaryChoice)
+    ? primaryChoice
+    : (primaryChoice === 'Fieldcraft' ? 'Finesse' : 'Fieldcraft');
+  const other: 'Fieldcraft' | 'Finesse' = effectivePrimary === 'Fieldcraft' ? 'Finesse' : 'Fieldcraft';
+  const switchedNote = effectivePrimary !== primaryChoice ? `${primaryChoice} forbidden → ` : '';
 
   // 1. Primary choice not yet owned -> grant it directly
-  if (!has(primaryChoice)) {
-    return { grantedAptitude: primaryChoice, xpBonus: 0, assocOptions: [], assocSource: null, note: null };
+  if (!has(effectivePrimary) && isAllowed(effectivePrimary)) {
+    return {
+      grantedAptitude: effectivePrimary,
+      xpBonus: 0,
+      assocOptions: [],
+      assocSource: null,
+      note: switchedNote ? `${switchedNote}grants ${effectivePrimary}` : null,
+    };
   }
 
   // 2. Primary choice already owned -> check its associated Characteristic Aptitudes
-  const primaryMissingAssoc = REGIMENT_ASSOCIATED_APTITUDES[primaryChoice].filter(a => !has(a));
+  const primaryMissingAssoc = REGIMENT_ASSOCIATED_APTITUDES[effectivePrimary].filter(a => !has(a) && isAllowed(a));
   if (primaryMissingAssoc.length > 0) {
     const chosen = primaryMissingAssoc.includes(preferredAssoc) ? preferredAssoc : primaryMissingAssoc[0];
     return {
       grantedAptitude: chosen,
       xpBonus: 0,
       assocOptions: primaryMissingAssoc,
-      assocSource: primaryChoice,
-      note: `Already have ${primaryChoice} → grants associated ${chosen}`,
+      assocSource: effectivePrimary,
+      note: `${switchedNote}Already have ${effectivePrimary} → grants associated ${chosen}`,
     };
   }
 
   // 3. Already have primary + all its associated aptitudes -> check the other Regiment choice
-  if (!has(other)) {
+  if (!has(other) && isAllowed(other)) {
     return {
       grantedAptitude: other,
       xpBonus: 0,
       assocOptions: [],
       assocSource: null,
-      note: `Already have ${primaryChoice} & associated → grants ${other}`,
+      note: `Already have ${effectivePrimary} & associated → grants ${other}`,
     };
   }
 
   // 4. Already have other choice too -> check other's associated Characteristic Aptitudes
-  const otherMissingAssoc = REGIMENT_ASSOCIATED_APTITUDES[other].filter(a => !has(a));
+  const otherMissingAssoc = isAllowed(other)
+    ? REGIMENT_ASSOCIATED_APTITUDES[other].filter(a => !has(a) && isAllowed(a))
+    : [];
   if (otherMissingAssoc.length > 0) {
     const chosen = otherMissingAssoc.includes(preferredAssoc) ? preferredAssoc : otherMissingAssoc[0];
     return {
@@ -112,11 +126,11 @@ function resolveRegimentAptitude(
       xpBonus: 0,
       assocOptions: otherMissingAssoc,
       assocSource: other,
-      note: `Already have ${primaryChoice}, ${other} & ${REGIMENT_ASSOCIATED_APTITUDES[primaryChoice].join('/')} → grants associated ${chosen}`,
+      note: `Already have ${effectivePrimary}, ${other} & ${REGIMENT_ASSOCIATED_APTITUDES[effectivePrimary].join('/')} → grants associated ${chosen}`,
     };
   }
 
-  // 5. Already possess Fieldcraft, Finesse, AND Perception, Agility, Ballistic Skill -> +400 XP
+  // 5. Already possess all non-forbidden Regiment & associated aptitudes -> +400 XP
   return { grantedAptitude: null, xpBonus: 400, assocOptions: [], assocSource: null, note: null };
 }
 
@@ -905,7 +919,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     // Starting Aptitude: Fieldcraft (assoc: Perception) or Finesse (assoc: Agility, Ballistic Skill).
     // Only awards +400 XP if the character already possesses Fieldcraft, Finesse, AND all associated Characteristic Aptitudes.
     let finalTotalXp = 1000 + (keptRolledStats ? 400 : 0) + aptResolution.eaXpBonus;
-    const regOutcome = resolveRegimentAptitude(aptitudes, regimentAptChoice, regimentAssocAptChoice);
+    const regOutcome = resolveRegimentAptitude(aptitudes, regimentAptChoice, regimentAssocAptChoice, aptResolution.forbidden);
     if (regOutcome.grantedAptitude && !aptResolution.forbidden.has(regOutcome.grantedAptitude.toLowerCase())) {
       if (!aptitudes.includes(regOutcome.grantedAptitude)) aptitudes.push(regOutcome.grantedAptitude);
     } else if (regOutcome.xpBonus > 0) {
@@ -2862,7 +2876,17 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                       <button
                         className={`btn ${isSelected ? 'btn--primary' : ''}`}
                         style={{ fontSize: '0.75rem', padding: '2px 12px' }}
-                        disabled={isRoleRequiredPsyker} // Can't deselect Mystic/Psi-Hound required Psyker
+                        disabled={
+                          isRoleRequiredPsyker ||
+                          (!isSelected && ea.name === 'Psyker' && selectedEliteAdvances.includes('Ratling')) ||
+                          (!isSelected && ea.name === 'Ratling' && selectedEliteAdvances.includes('Psyker'))
+                        }
+                        title={
+                          (!isSelected && ea.name === 'Psyker' && selectedEliteAdvances.includes('Ratling')) ||
+                          (!isSelected && ea.name === 'Ratling' && selectedEliteAdvances.includes('Psyker'))
+                            ? 'Ratlings may never gain the Psyker aptitude (Arrested Development)'
+                            : undefined
+                        }
                         onClick={() => {
                           if (isSelected) {
                             setSelectedEliteAdvances(selectedEliteAdvances.filter(n => n !== ea.name));
@@ -3545,22 +3569,38 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
                 {/* Regiment Aptitude Choice */}
                 {(() => {
-                  const curApts = getAptitudes();
-                  const regOutcome = resolveRegimentAptitude(curApts, regimentAptChoice, regimentAssocAptChoice);
+                  const aptRes = computeAptitudeResolution();
+                  const curApts = aptRes.apts;
+                  const regOutcome = resolveRegimentAptitude(curApts, regimentAptChoice, regimentAssocAptChoice, aptRes.forbidden);
                   return (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {aptRes.advisories.length > 0 && (
+                        <div style={{ fontSize: '0.74rem', color: '#fcd34d', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.4)', borderRadius: 6, padding: '6px 8px' }}>
+                          {aptRes.advisories.map((msg, idx) => <div key={idx}>⚠️ {msg}</div>)}
+                        </div>
+                      )}
+                      {aptRes.eaXpBonus > 0 && (
+                        <div style={{ fontSize: '0.75rem', color: '#86efac', fontWeight: 600 }}>
+                          ✨ Abhuman Duplicate Aptitude Bonus: +{aptRes.eaXpBonus} XP
+                        </div>
+                      )}
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <strong style={{ color: 'var(--text-color)' }}>Starting Aptitude:</strong>
-                        {(['Fieldcraft', 'Finesse'] as const).map(opt => (
-                          <button
-                            key={opt}
-                            className={`btn ${regimentAptChoice === opt ? 'btn--primary' : ''}`}
-                            style={{ fontSize: '0.75rem', padding: '3px 10px' }}
-                            onClick={() => setRegimentAptChoice(opt)}
-                          >
-                            {opt}
-                          </button>
-                        ))}
+                        {(['Fieldcraft', 'Finesse'] as const).map(opt => {
+                          const optForbidden = aptRes.forbidden.has(opt.toLowerCase());
+                          return (
+                            <button
+                              key={opt}
+                              className={`btn ${regimentAptChoice === opt && !optForbidden ? 'btn--primary' : ''}`}
+                              style={{ fontSize: '0.75rem', padding: '3px 10px', opacity: optForbidden ? 0.45 : 1 }}
+                              disabled={optForbidden}
+                              title={optForbidden ? `${opt} is forbidden by Arrested Development` : undefined}
+                              onClick={() => setRegimentAptChoice(opt)}
+                            >
+                              {opt}{optForbidden ? ' (Forbidden)' : ''}
+                            </button>
+                          );
+                        })}
                         {regOutcome.xpBonus > 0 ? (
                           <span style={{ color: '#86efac', fontSize: '0.75rem' }}>
                             (Already have Fieldcraft, Finesse &amp; all associated Aptitudes: Perception, Agility, Ballistic Skill → +{regOutcome.xpBonus} XP!)
