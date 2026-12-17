@@ -3,6 +3,7 @@ import { parseChoiceString, resolveAptitudeDuplicate, hasPickOne, ALL_APTITUDES,
 import { CHARACTERISTIC_APTITUDES } from '../data/advancementData';
 import { parseDivinationEffect, ParsedDivination } from '../data/divinationParser';
 import { createMagazine, getDefaultMagWeight } from '../data/magazineUtils';
+import { SPECIALIST_SKILL_OPTIONS, SpecialistSkillType } from '../data/specialistSkills';
 
 interface Props {
   onComplete: (data: any) => void;
@@ -123,6 +124,48 @@ const WEAPON_TRAINING_GROUPS = [
   'Bolt', 'Chain', 'Flame', 'Heavy', 'Las', 'Launcher',
   'Melta', 'Power', 'Low-Tech', 'Shock', 'Solid Projectile'
 ];
+
+const TALENT_PICK_ONE_FALLBACKS: Record<string, string[]> = {
+  'weapon training': WEAPON_TRAINING_GROUPS,
+  'exotic weapon training': ['Force', 'Needle', 'Web', 'Graviton', 'Volkite', 'Digital', 'Chain-Glaive', 'Whip'],
+  'resistance': ['Cold', 'Fear', 'Heat', 'Poisons', 'Psychic Powers', 'Radiation', 'Vacuum', 'Exhaustion', 'Interrogation'],
+  'peer': [
+    'Academics', 'Adeptus Administratum', 'Adeptus Arbites', 'Adeptus Astra Telepathica',
+    'Adeptus Mechanicus', 'Adeptus Ministorum', 'Adepta Sororitas', 'Astropaths', 'Chartist Captains',
+    'Ecclesiarchy', 'Feral Worlders', 'Government', 'Imperial Guard', 'Imperial Navy', 'Inquisition',
+    'Mercantile', 'Middle Classes', 'Military', 'Mutants', 'Nobility', 'Outcasts', 'Planetary Defence Force',
+    'Schola Progenium', 'Underworld', 'Void Born', 'Workers',
+  ],
+  'enemy': [
+    'Academics', 'Adeptus Administratum', 'Adeptus Arbites', 'Adeptus Astra Telepathica',
+    'Adeptus Mechanicus', 'Adeptus Ministorum', 'Adepta Sororitas', 'Chaos', 'Ecclesiarchy',
+    'Government', 'Heretics', 'Imperial Guard', 'Imperial Navy', 'Inquisition', 'Mutants',
+    'Nobility', 'Outcasts', 'Planetary Defence Force', 'Psykers', 'Underworld', 'Xenos',
+  ],
+  'hatred': [
+    'Chaos', 'Criminals', 'Daemons', 'Eldar', 'Heretics', 'Mutants', 'Orks',
+    'Psykers', 'Traitors', 'Tyranids', 'Underworld', 'Xenos', 'Adeptus Arbites', 'Adeptus Mechanicus',
+    'Ecclesiarchy', 'Imperial Guard', 'Inquisition', 'Nobility',
+  ],
+  'mechadendrite use': ['Utility', 'Weapon', 'Medicae', 'Optical', 'Manipulator', 'Ballistic'],
+};
+
+function getEaAptitudeOptions(ea: any): string[] {
+  if (!ea) return [];
+  const raw = [ea.aptitude1, ea.aptitude2]
+    .map((v: any) => String(v || '').trim())
+    .filter((v: string) => v && v !== '-' && v.toLowerCase() !== 'none');
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const a of raw) {
+    const low = a.toLowerCase();
+    if (!seen.has(low)) {
+      seen.add(low);
+      out.push(a);
+    }
+  }
+  return out;
+}
 
 const REGIMENT_SPECIAL_RULES: { name: string; description: string }[] = [
   {
@@ -258,6 +301,8 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
 
   // Elite Advance state
   const [selectedEliteAdvances, setSelectedEliteAdvances] = useState<string[]>([]);
+  const [eaAptChoices, setEaAptChoices] = useState<Record<string, string>>({});
+  const [eaAptManual, setEaAptManual] = useState<Record<string, string>>({});
   const [eaSkillChoices, setEaSkillChoices] = useState<Record<string, Record<number, string>>>({});
   const [eaTalentChoices, setEaTalentChoices] = useState<Record<string, Record<number, string>>>({});
   const [hwAltChosen, setHwAltChosen] = useState(false); // User explicitly chose the homeworld's alternate path
@@ -387,7 +432,77 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         }
       }
     }
+    // Include aptitudes from selected Elite Advances (e.g., Ogryn: Strength or Toughness, Ratling: Fellowship or Finesse, Felinid: Perception or Finesse, Psyker: Psyker)
+    for (const eaName of selectedEliteAdvances) {
+      const ea = eliteAdvancesData.find((e: any) => e.name === eaName);
+      const opts = getEaAptitudeOptions(ea);
+      if (opts.length === 0) continue;
+      const chosen = opts.length === 1 ? opts[0] : (eaAptChoices[eaName] || opts[0]);
+      if (chosen) {
+        const resolved = resolveAptitudeDuplicate(chosen, apts);
+        if (resolved) apts.push(resolved);
+        else if (eaAptManual[eaName]) apts.push(eaAptManual[eaName]);
+      }
+    }
     return apts;
+  };
+
+  const getPickOneOptions = (rawName: string): string[] | null => {
+    const trimmed = String(rawName || '').trim();
+    const specTypes: SpecialistSkillType[] = [
+      'Common Lore', 'Scholastic Lore', 'Forbidden Lore', 'Linguistics', 'Trade', 'Navigate', 'Operate'
+    ];
+    for (const st of specTypes) {
+      if (trimmed.toLowerCase().startsWith(st.toLowerCase())) {
+        return SPECIALIST_SKILL_OPTIONS[st];
+      }
+    }
+    const baseName = trimmed.split('(')[0].trim().toLowerCase();
+    const talentMatch = talentsData.find((t: any) => String(t?.name || '').trim().toLowerCase() === baseName);
+    if (talentMatch && Array.isArray(talentMatch.specialisations) && talentMatch.specialisations.length > 0) {
+      const cleaned = talentMatch.specialisations
+        .map((s: any) => String(s || '').trim())
+        .filter((s: string) => s && !/^(any|varies|pick one|see text)$/i.test(s));
+      if (cleaned.length > 0) return cleaned;
+    }
+    if (TALENT_PICK_ONE_FALLBACKS[baseName]) {
+      return TALENT_PICK_ONE_FALLBACKS[baseName];
+    }
+    return null;
+  };
+
+  const renderPickOneControl = (
+    rawName: string,
+    value: string,
+    onChange: (val: string) => void,
+    style: React.CSSProperties = {}
+  ) => {
+    const options = getPickOneOptions(rawName);
+    if (options && options.length > 0) {
+      return (
+        <select
+          className="input"
+          style={{ fontSize: '0.75rem', padding: '2px 6px', minWidth: 165, ...style }}
+          value={value}
+          onChange={e => onChange(e.target.value)}
+        >
+          <option value="">Select specialisation…</option>
+          {options.map(opt => (
+            <option key={opt} value={opt}>{opt}</option>
+          ))}
+        </select>
+      );
+    }
+    return (
+      <input
+        className="input"
+        style={{ fontSize: '0.75rem', padding: '2px 6px', width: 160, ...style }}
+        placeholder="type specialisation"
+        list={rawName.toLowerCase().includes('weapon training') ? 'weapon-families' : undefined}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+      />
+    );
   };
 
   const getTalentDescription = (talentStr: string): string => {
@@ -740,9 +855,7 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
       // Apply influence mod
       if (ea.inflMod) finalInfluence += ea.inflMod;
 
-      // Apply aptitudes from elite advance
-      if (ea.aptitude1 && ea.aptitude1.trim()) aptitudes.push(ea.aptitude1.trim());
-      if (ea.aptitude2 && ea.aptitude2.trim()) aptitudes.push(ea.aptitude2.trim());
+      // Note: Elite Advance aptitudes (Ogryn, Ratling, Felinid, Psyker, etc.) are already resolved via getAptitudes()
 
       // Parse and add skills
       if (ea.skills) {
@@ -1408,7 +1521,9 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
     const tlChoices = eaTalentChoices[eaName] || {};
     const allSkills = parsedSkills.choices.every((_: string[], i: number) => !!skChoices[i]);
     const allTalents = parsedTalents.choices.every((_: string[], i: number) => !!tlChoices[i]);
-    return allSkills && allTalents;
+    const aptOpts = getEaAptitudeOptions(ea);
+    const aptOk = aptOpts.length <= 1 || Boolean(eaAptChoices[eaName]);
+    return allSkills && allTalents && aptOk;
   });
 
   // Step 5: all stats entered + WP >= 40 if Psyker without Mystic/Psi-Hound (both recommend WP 35+)
@@ -1807,12 +1922,13 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               <div className="stat-edit-form__label">Skills (Auto)</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
                 {expandedHwSkills.map((s, idx) => hasPickOne(s) ? (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                     <span className="badge" style={{ fontSize: '0.75rem' }}>{s.replace(/\(Pick One\)/i, '(').replace(/\)$/, '')}</span>
-                    <input className="input" style={{ fontSize: '0.75rem', padding: '2px 6px', width: 120 }}
-                      placeholder="type specialisation"
-                      value={hwPickOneInputs[`hw-skill-auto-${idx}`] || ''}
-                      onChange={e => setHwPickOneInputs({ ...hwPickOneInputs, [`hw-skill-auto-${idx}`]: e.target.value })} />
+                    {renderPickOneControl(
+                      s,
+                      hwPickOneInputs[`hw-skill-auto-${idx}`] || '',
+                      val => setHwPickOneInputs({ ...hwPickOneInputs, [`hw-skill-auto-${idx}`]: val })
+                    )}
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>)</span>
                   </div>
                 ) : (
@@ -1836,10 +1952,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 ))}
               </div>
               {hwSkillChoices[i] && hasPickOne(hwSkillChoices[i]) && (
-                <input className="input" style={{ fontSize: '0.75rem', padding: '2px 6px', width: 200, marginTop: 4 }}
-                  placeholder="type specialisation for Pick One"
-                  value={hwPickOneInputs[`hw-skill-choice-${i}`] || ''}
-                  onChange={e => setHwPickOneInputs({ ...hwPickOneInputs, [`hw-skill-choice-${i}`]: e.target.value })} />
+                <div style={{ marginTop: 4 }}>
+                  {renderPickOneControl(
+                    hwSkillChoices[i],
+                    hwPickOneInputs[`hw-skill-choice-${i}`] || '',
+                    val => setHwPickOneInputs({ ...hwPickOneInputs, [`hw-skill-choice-${i}`]: val }),
+                    { width: 220 }
+                  )}
+                </div>
               )}
             </div>
           ))}
@@ -1850,13 +1970,13 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               <div className="stat-edit-form__label">Talents (Auto)</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
                 {expandedHwTalents.map((t, idx) => hasPickOne(t) ? (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                     <span className="badge" style={{ fontSize: '0.75rem' }}>{t.replace(/Pick One/i, '').replace(/\(\s*\)/, '(')}</span>
-                    <input className="input" style={{ fontSize: '0.75rem', padding: '2px 6px', width: 120 }}
-                      placeholder="type specialisation"
-                      list={t.toLowerCase().includes('weapon training') ? 'weapon-families' : undefined}
-                      value={hwPickOneInputs[`hw-talent-auto-${idx}`] || ''}
-                      onChange={e => setHwPickOneInputs({ ...hwPickOneInputs, [`hw-talent-auto-${idx}`]: e.target.value })} />
+                    {renderPickOneControl(
+                      t,
+                      hwPickOneInputs[`hw-talent-auto-${idx}`] || '',
+                      val => setHwPickOneInputs({ ...hwPickOneInputs, [`hw-talent-auto-${idx}`]: val })
+                    )}
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>)</span>
                   </div>
                 ) : (
@@ -1886,11 +2006,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 </div>
               )}
               {hwTalentChoices[i] && hasPickOne(hwTalentChoices[i]) && (
-                <input className="input" style={{ fontSize: '0.75rem', padding: '2px 6px', width: 200, marginTop: 4 }}
-                  placeholder="type specialisation for Pick One"
-                  list={hwTalentChoices[i].toLowerCase().includes('weapon training') ? 'weapon-families' : undefined}
-                  value={hwPickOneInputs[`hw-talent-choice-${i}`] || ''}
-                  onChange={e => setHwPickOneInputs({ ...hwPickOneInputs, [`hw-talent-choice-${i}`]: e.target.value })} />
+                <div style={{ marginTop: 4 }}>
+                  {renderPickOneControl(
+                    hwTalentChoices[i],
+                    hwPickOneInputs[`hw-talent-choice-${i}`] || '',
+                    val => setHwPickOneInputs({ ...hwPickOneInputs, [`hw-talent-choice-${i}`]: val }),
+                    { width: 220 }
+                  )}
+                </div>
               )}
             </div>
           ))}
@@ -1921,13 +2044,29 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
         <div>
           <h2 style={{ marginBottom: 'var(--space-md)' }}>Choose Background</h2>
           <div style={{ maxHeight: '60vh', overflowY: 'auto' }}>
-            {backgrounds.map((bg: any) => (
-              <div key={bg.name} className="skill-row" style={{ cursor: 'pointer' }}
-                onClick={() => { setSelBackground(bg); setBgAptChoice(bg.aptitude1); setBgSkillChoices({}); setBgTalentChoices({}); }}>
-                <span className="skill-row__name" style={{ flex: 1 }}>{bg.name}</span>
-                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{bg.aptitude1}/{bg.aptitude2}</span>
-              </div>
-            ))}
+            {backgrounds.map((bg: any) => {
+              const aptParts = [bg.aptitude1, bg.aptitude2]
+                .map((v: any) => String(v || '').trim())
+                .filter((v: string) => v && v !== '-');
+              const rawAptLabel = aptParts.join('/');
+              const displayAptLabel =
+                bg.name === 'Gene-Enhanced' || rawAptLabel.length > 36
+                  ? 'Unnatural Char. Aptitude'
+                  : rawAptLabel;
+              return (
+                <div
+                  key={bg.name}
+                  className="skill-row"
+                  style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}
+                  onClick={() => { setSelBackground(bg); setBgAptChoice(bg.aptitude1); setBgSkillChoices({}); setBgTalentChoices({}); }}
+                >
+                  <span className="skill-row__name" style={{ flexShrink: 0 }}>{bg.name}</span>
+                  <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textAlign: 'right', lineHeight: 1.3 }}>
+                    {displayAptLabel}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -2090,12 +2229,13 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               <div className="stat-edit-form__label">Skills (Auto)</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
                 {expandedBgSkills.map((s, idx) => hasPickOne(s) ? (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                     <span className="badge" style={{ fontSize: '0.75rem' }}>{s.replace(/\(Pick One\)/i, '(').replace(/\)$/, '')}</span>
-                    <input className="input" style={{ fontSize: '0.75rem', padding: '2px 6px', width: 120 }}
-                      placeholder="type specialisation"
-                      value={bgPickOneInputs[`skill-auto-${idx}`] || ''}
-                      onChange={e => setBgPickOneInputs({ ...bgPickOneInputs, [`skill-auto-${idx}`]: e.target.value })} />
+                    {renderPickOneControl(
+                      s,
+                      bgPickOneInputs[`skill-auto-${idx}`] || '',
+                      val => setBgPickOneInputs({ ...bgPickOneInputs, [`skill-auto-${idx}`]: val })
+                    )}
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>)</span>
                   </div>
                 ) : (
@@ -2119,10 +2259,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 ))}
               </div>
               {bgSkillChoices[i] && hasPickOne(bgSkillChoices[i]) && (
-                <input className="input" style={{ fontSize: '0.75rem', padding: '2px 6px', width: 200, marginTop: 4 }}
-                  placeholder="type specialisation for Pick One"
-                  value={bgPickOneInputs[`skill-choice-${i}`] || ''}
-                  onChange={e => setBgPickOneInputs({ ...bgPickOneInputs, [`skill-choice-${i}`]: e.target.value })} />
+                <div style={{ marginTop: 4 }}>
+                  {renderPickOneControl(
+                    bgSkillChoices[i],
+                    bgPickOneInputs[`skill-choice-${i}`] || '',
+                    val => setBgPickOneInputs({ ...bgPickOneInputs, [`skill-choice-${i}`]: val }),
+                    { width: 220 }
+                  )}
+                </div>
               )}
             </div>
           ))}
@@ -2133,13 +2277,13 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
               <div className="stat-edit-form__label">Talents (Auto)</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
                 {expandedBgTalents.map((t, idx) => hasPickOne(t) ? (
-                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                     <span className="badge" style={{ fontSize: '0.75rem' }}>{t.replace(/Pick One/i, '').replace(/\(\s*\)/, '(')}</span>
-                    <input className="input" style={{ fontSize: '0.75rem', padding: '2px 6px', width: 120 }}
-                      placeholder="type specialisation"
-                      list={t.toLowerCase().includes('weapon training') ? 'weapon-families' : undefined}
-                      value={bgPickOneInputs[`talent-auto-${idx}`] || ''}
-                      onChange={e => setBgPickOneInputs({ ...bgPickOneInputs, [`talent-auto-${idx}`]: e.target.value })} />
+                    {renderPickOneControl(
+                      t,
+                      bgPickOneInputs[`talent-auto-${idx}`] || '',
+                      val => setBgPickOneInputs({ ...bgPickOneInputs, [`talent-auto-${idx}`]: val })
+                    )}
                     <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>)</span>
                   </div>
                 ) : (
@@ -2169,11 +2313,14 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                 </div>
               )}
               {bgTalentChoices[i] && hasPickOne(bgTalentChoices[i]) && (
-                <input className="input" style={{ fontSize: '0.75rem', padding: '2px 6px', width: 200, marginTop: 4 }}
-                  placeholder="type specialisation for Pick One"
-                  list={bgTalentChoices[i].toLowerCase().includes('weapon training') ? 'weapon-families' : undefined}
-                  value={bgPickOneInputs[`talent-choice-${i}`] || ''}
-                  onChange={e => setBgPickOneInputs({ ...bgPickOneInputs, [`talent-choice-${i}`]: e.target.value })} />
+                <div style={{ marginTop: 4 }}>
+                  {renderPickOneControl(
+                    bgTalentChoices[i],
+                    bgPickOneInputs[`talent-choice-${i}`] || '',
+                    val => setBgPickOneInputs({ ...bgPickOneInputs, [`talent-choice-${i}`]: val }),
+                    { width: 220 }
+                  )}
+                </div>
               )}
             </div>
           ))}
@@ -2474,6 +2621,10 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                             }
                           } else {
                             setSelectedEliteAdvances([...selectedEliteAdvances, ea.name]);
+                            const aptOpts = getEaAptitudeOptions(ea);
+                            if (aptOpts.length > 0 && !eaAptChoices[ea.name]) {
+                              setEaAptChoices(prev => ({ ...prev, [ea.name]: aptOpts[0] }));
+                            }
                           }
                         }}
                       >
@@ -2523,12 +2674,78 @@ export default function ChargenWizard({ onComplete, onCancel }: Props) {
                     )}
 
                     {/* Aptitudes */}
-                    {(ea.aptitude1 || ea.aptitude2) && (
-                      <div style={{ fontSize: '0.7rem', marginBottom: 'var(--space-xs)' }}>
-                        <span style={{ color: 'var(--text-secondary)' }}>Aptitudes: </span>
-                        {[ea.aptitude1, ea.aptitude2].filter(Boolean).join(', ')}
-                      </div>
-                    )}
+                    {(() => {
+                      const aptOpts = getEaAptitudeOptions(ea);
+                      if (aptOpts.length === 0) return null;
+                      return (
+                        <div style={{ fontSize: '0.7rem', marginBottom: 'var(--space-xs)' }}>
+                          <span style={{ color: 'var(--text-secondary)' }}>Aptitude: </span>
+                          {aptOpts.join(' or ')}
+                          {isSelected && aptOpts.length > 1 && (
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4, alignItems: 'center' }}>
+                              {aptOpts.map(opt => (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  className={`btn ${(eaAptChoices[ea.name] || aptOpts[0]) === opt ? 'btn--primary' : ''}`}
+                                  style={{ fontSize: '0.72rem', padding: '2px 9px' }}
+                                  onClick={() => setEaAptChoices(prev => ({ ...prev, [ea.name]: opt }))}
+                                >
+                                  {opt}
+                                </button>
+                              ))}
+                              {(() => {
+                                const chosen = eaAptChoices[ea.name] || aptOpts[0];
+                                // Check if chosen aptitude is already owned prior to this EA
+                                const baseApts = getAptitudes();
+                                // Count occurrences — if chosen wasn't added (duplicate) and no manual replacement picked
+                                const priorApts: string[] = ['General'];
+                                if (selHomeworld && hwAptChoice) {
+                                  const r = resolveAptitudeDuplicate(hwAptChoice, priorApts);
+                                  if (r) priorApts.push(r);
+                                }
+                                if (selBackground && bgAptChoice) {
+                                  const r = resolveAptitudeDuplicate(bgAptChoice, priorApts);
+                                  if (r) priorApts.push(r);
+                                }
+                                if (selRole) {
+                                  const roleAptsRaw = selRole.aptitudes || [];
+                                  for (let ri = 0; ri < roleAptsRaw.length; ri++) {
+                                    const sl = roleAptsRaw[ri].replace(/,\s*$/, '').trim();
+                                    if (!sl) continue;
+                                    const rOpts = sl.split(' or ').map((s: string) => s.trim());
+                                    const rc = rOpts.length > 1 ? roleAptChoices[ri] : rOpts[0];
+                                    if (rc) {
+                                      const r = resolveAptitudeDuplicate(rc, priorApts);
+                                      if (r) priorApts.push(r);
+                                      else if (roleAptManual[ri]) priorApts.push(roleAptManual[ri]);
+                                    }
+                                  }
+                                }
+                                const isDup = priorApts.includes(chosen);
+                                if (!isDup) return null;
+                                const availChars = CHARACTERISTIC_APTITUDES.filter(ca => !baseApts.includes(ca) || ca === eaAptManual[ea.name]);
+                                return (
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#fcd34d' }}>
+                                    <span>(Duplicate → pick Characteristic Aptitude:</span>
+                                    <select
+                                      className="input"
+                                      style={{ fontSize: '0.72rem', padding: '1px 6px' }}
+                                      value={eaAptManual[ea.name] || ''}
+                                      onChange={e => setEaAptManual(prev => ({ ...prev, [ea.name]: e.target.value }))}
+                                    >
+                                      <option value="">Select…</option>
+                                      {availChars.map(ca => <option key={ca} value={ca}>{ca}</option>)}
+                                    </select>
+                                    <span>)</span>
+                                  </span>
+                                );
+                              })()}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* Traits */}
                     {ea.traits && (
