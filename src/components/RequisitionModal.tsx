@@ -3,6 +3,7 @@ import EditModal from './EditModal';
 import ChannelSearchSelect, { DiscordChannelOption } from './ChannelSearchSelect';
 import { resolveOperativeFlair } from '../data/operativeFlair';
 import { lookupArmorSetPiece } from '../data/armorSets';
+import { CYBERNETICS_DATA } from '../data/cybernetics';
 import {
   AVAILABILITY_LADDER,
   CRAFTSMANSHIP_MODS,
@@ -72,6 +73,7 @@ const CATEGORIES = [
   { value: 'Armor', label: 'Armor' },
   { value: 'WeaponMod', label: 'Weapon Mod' },
   { value: 'ArmorMod', label: 'Armor Mod' },
+  { value: 'Cybernetic', label: 'Cybernetic' },
   { value: 'Tools', label: 'Tools & Gear' },
   { value: 'Consumable', label: 'Consumable' },
   { value: 'Ammo', label: 'Special Ammo' },
@@ -195,7 +197,20 @@ export default function RequisitionModal({ character, onClose, onOpenSlipTracker
         if (!active) return;
         if (catRes.ok) {
           const catData = await catRes.json();
-          setCatalog(catData.catalog || {});
+          const loaded = catData.catalog || {};
+          if (!Array.isArray(loaded.Cybernetic) || loaded.Cybernetic.length === 0) {
+            loaded.Cybernetic = CYBERNETICS_DATA.map(c => ({
+              name: c.name,
+              category: 'Cybernetic',
+              availability: normalizeAvailability(c.availability || 'Average').name,
+              notes: c.craftsmanship.Common?.description
+                || c.craftsmanship.Good?.description
+                || c.craftsmanship.Best?.description
+                || c.craftsmanship.Poor?.description
+                || undefined,
+            }));
+          }
+          setCatalog(loaded);
         } else {
           setBotOnline(false);
         }
